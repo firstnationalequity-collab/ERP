@@ -67,10 +67,10 @@ Done when: a quarantined lot becomes issuable only after QC approval; a rejected
 - [x] Customers (NTN/STRN/CNIC, credit limit, terms), price lists (done 30-11-2026, 0044: lookup by date, one list per customer / currency per day, a list in force is fixed, supersede; `masters.test.ts`).
 - [x] Price list approval and MRP cap (owner 2026-11-30, task 2b; done 30-11-2026, 0045): a new or copied list starts DRAFT, ACTIVE only after the PRICE_LIST approval (Sales Manager step, creator ≠ approver); priceOn ignores non-ACTIVE lists. Product MRP per pack with effective date (history, QA countersign); a price list line, and later quotation / order lines (`catalog.checkMrp`), cannot exceed the MRP in effect on that day (service + DB); no MRP recorded = warning. `masters.test.ts`.
 - [x] Quotation with cost sheet (RM/PM, conversion, overhead, margin per 1,000), discount approval, versioning (done 30-11-2026, 0047; `modules/sales/__tests__/quotations.test.ts`).
-- [ ] Sales order with credit check (open AR + unbilled orders + this order); credit-hold queue for Finance Manager.
-- [ ] Quality-agreement block on contract products.
+- [x] Sales order with credit check (open AR + unbilled orders + this order); credit-hold queue for Finance Manager (done 30-11-2026, 0049; release screen with the other held orders, owner 30-11, 0050; `modules/sales/__tests__/orders.test.ts`).
+- [x] Quality-agreement block on contract products (done 30-11-2026, 0051; `modules/sales/__tests__/quality-agreement.test.ts`).
 
-Done when: an over-limit order waits on ON_CREDIT_HOLD until the Finance Manager approves.
+Done when: an over-limit order waits on ON_CREDIT_HOLD until the Finance Manager approves. (Tested 30-11-2026: `modules/sales/__tests__/m5-done-when.test.ts`.)
 
 ## M6 — Production (est. 3 days)
 - [ ] Production order (batch number series), release check (approved formula, approved stock, reservation).

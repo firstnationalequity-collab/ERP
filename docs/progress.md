@@ -1,6 +1,6 @@
 # Progress
 
-Current milestone: **M5 — Sales** (tasks 1–5 done, task 6 close-out next; M4 done, tag `m4`)
+Current milestone: **M5 — Sales** (tasks 1–5 done; task 6 close-out: Done-when + demo done, /check-rules next; M4 done, tag `m4`)
 
 | Milestone | Status | Started | Finished | Notes |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@ Current milestone: **M5 — Sales** (tasks 1–5 done, task 6 close-out next; M4
 | M2 Masters & engines | Done | 18-11-2026 | 19-11-2026 | All 10 tasks; rules-review fixes (disposal witness 0020, deactivation guards 0021); owner answers 19-11 recorded; CI green; tag `m2` |
 | M3 Procurement | Done | 25-11-2026 | 27-11-2026 | Tasks 1–6 + owner answers (0022–0033); check-rules fixes; CI run 45948188562 green on `900b052`; tag `m3` |
 | M4 QC | Done | 27-11-2026 | 30-11-2026 | Tasks 1–6 (0034–0042), owner corrections in; expired lots → REJECTED (0042); Done-when tested; /check-rules clean after fixes; CI green on `fe6a2d4`; tag `m4` |
-| M5 Sales | In progress | 30-11-2026 | | Task 1 lot date correction (0043); task 2 price lists by date (0044); 2b price list approval + MRP cap (0045); test clock (0046); task 3 quotations (0047); 3b formula cost + below-cost step (0048); task 4 sales orders + credit hold (0049); owner fixes: lot cost incl. landed cost, credit-hold release exposure (0050); task 5 quality-agreement block (0051) |
+| M5 Sales | In progress | 30-11-2026 | | Task 1 lot date correction (0043); task 2 price lists by date (0044); 2b price list approval + MRP cap (0045); test clock (0046); task 3 quotations (0047); 3b formula cost + below-cost step (0048); task 4 sales orders + credit hold (0049); owner fixes: lot cost incl. landed cost, credit-hold release exposure (0050); task 5 quality-agreement block (0051); task 6: Done-when test, demo/M5.md (check-rules open) |
 | M6 Production | Not started | | | |
 | M7 QA & Dispatch | Not started | | | |
 | M8 Finance & FBR | Not started | | | |
@@ -16,9 +16,9 @@ Current milestone: **M5 — Sales** (tasks 1–5 done, task 6 close-out next; M4
 | M10 Hardening & staging | Not started | | | |
 | M11 UAT & go-live | Not started | | | |
 
-## Handoff (30-11-2026, M5 tasks 1–5 done; task 6 next)
+## Handoff (30-11-2026, M5 tasks 1–5 done; task 6 half done: /check-rules first tomorrow)
 
-**State:** We work on `main`, one commit per task, pushed. API tests need the Docker DB (`docker compose up -d`). `pnpm typecheck` clean; 857 tests green after M5 task 5 (796 API, 31 web, 30 shared). Task details: `docs/progress-log.md`.
+**State:** We work on `main`, one commit per task, pushed. API tests need the Docker DB (`docker compose up -d`). `pnpm typecheck` clean; 858 tests green after M5 task 6 Done-when (797 API, 31 web, 30 shared). Task details: `docs/progress-log.md`.
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
 
 **M5 plan** (build-plan M5; M4 history in `docs/progress-log.md`):
@@ -29,9 +29,9 @@ Current milestone: **M5 — Sales** (tasks 1–5 done, task 6 close-out next; M4
 - [x] 3b. Quotation costing (0048; owner request 30-11, details agent defaults, verification-list Sales / Finance): RM / PM per 1,000 pre-filled by `engines/costing` `formulaCostPer1000` (approved formula × the latest lot's actual unit cost incl. landed cost, owner fix 30-11; `GET /sales/formula-cost`); line stores source FORMULA_COST / MANUAL + computed value + gaps (blank bucket marked; FORMULA_COST on a blank bucket = `FORMULA_COST_UNAVAILABLE`); a line below cost adds the QUOTATION_BELOW_COST step (Finance Manager) after the band (`startApproval` `addRulesOf`; DB `BELOW_COST_APPROVAL_REQUIRED`). Tests `modules/sales/__tests__/quotation-costing.test.ts`.
 - [x] 4. Sales orders + credit check (0049; agent defaults, verification-list Sales / Finance): `sales.sales_orders` + lines priced from an ACCEPTED quotation line or `priceOn` (never typed; DB `PRICE_MISMATCH`); confirm = credit check (open AR from the GL `customerBalance` + unbilled confirmed orders + this order in PKR via `rateOn`) kept in insert-only `sales.credit_checks`; over limit → ON_CREDIT_HOLD + SO_CREDIT approval on the excess (Finance Manager; rejection → DRAFT); cancel while nothing is dispatched. Sales → Sales orders, Credit hold (FM). Owner fix 30-11 (0050): the release screen (order drawer, `GET /sales/orders/:id/credit-exposure`, Release / Reject with e-sign) shows the customer's other held orders and the exposure if all were released; the release writes a RELEASE credit check with that figure (DB-recomputed). Tests `modules/sales/__tests__/orders.test.ts` (incl. the Done-when).
 - [x] 5. Quality-agreement block (0051; agent defaults, verification-list Sales / QA): a contract product needs its QA-countersigned `quality_agreement_signed_on` ≤ the document date on line save, quotation submit / approve / send / accept, order confirm / release (service `assertQualityAgreements` + DB triggers; `QUALITY_AGREEMENT_REQUIRED`); LOST / cancel never blocked. Tests `modules/sales/__tests__/quality-agreement.test.ts`.
-- [ ] 6. Close-out: Done-when test (over-limit order waits on ON_CREDIT_HOLD until the Finance Manager approves), /check-rules, demo/M5.md.
+- [ ] 6. Close-out. [x] Done-when test `modules/sales/__tests__/m5-done-when.test.ts` (approved list → accepted quotation → orders; open AR + unbilled + this order over the limit → ON_CREDIT_HOLD; while it waits no edit / re-confirm, creator, Sales Manager, CEO and a raw DB update are refused; Finance Manager release → CONFIRMED + RELEASE check). [x] demo/M5.md rewritten as one walk-through (31 lines). [x] Held orders have no time limit: PENDING OWNER + verification-list (Sales). [ ] **/check-rules since `m4` — FIRST STEP TOMORROW** (owner: not run 30-11), fix what it finds, CI green, then ask the owner about tag `m5` (not tagged).
 
-**Done 30-11:** owner fixes (lot cost incl. landed cost; credit-hold release exposure, 0050); task 5 quality-agreement block (0051). **Next:** M5 task 6 close-out (/check-rules, demo/M5.md walk-through, CI green); then ask the owner before tagging `m5`. Local dev DB: `pnpm db:migrate` + `pnpm db:seed` + `pnpm db:seed:dev` (0040–0051) before the demo.
+**Done 30-11:** owner fixes (0050); task 5 (0051); task 6 light part (Done-when test, demo/M5.md, docs). **Next (tomorrow, first step):** run `/check-rules` on M5 (since tag `m4`), fix findings, CI green; then ask the owner before tagging `m5`; then M6. Local dev DB: `pnpm db:migrate` + `pnpm db:seed` + `pnpm db:seed:dev` (0040–0051) before the demo.
 **Carried to M7** (build-plan M7): QA release conditions in the DB (every test reviewed and passed, no open OOS, batch closed for production lots); 0042 lists those moves by key only. Widen `qa.lot_rejections` to HOLD → REJECTED.
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
