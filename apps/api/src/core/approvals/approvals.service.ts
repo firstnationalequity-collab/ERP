@@ -110,6 +110,11 @@ export interface StartApprovalInput {
   docId: string;
   docNo?: string | null;
   value: ApprovalValue;
+  /**
+   * Rule sets (measure NONE) whose steps are added after the band's steps, whatever the band: e.g. the
+   * QUOTATION_BELOW_COST Finance Manager step (0048). A role already in the approval is not added again.
+   */
+  addRulesOf?: string[];
 }
 
 function toDecimal(value: string, label: string): Decimal {
@@ -175,16 +180,30 @@ export async function startApproval(tx: Tx, actor: Actor, input: StartApprovalIn
     });
   }
 
+  // Added rule sets: their steps run after the band's last step, in their own step order.
+  const routed: { rule: ApprovalRuleRow; stepNo: number }[] = band.map((rule) => ({ rule, stepNo: rule.stepNo }));
+  for (const docType of input.addRulesOf ?? []) {
+    const more = await repo.activeRules(tx, actor.companyId, docType);
+    if (more.length === 0) throw new AppError('APPROVAL_RULE_MISSING', `No approval rules are set up for ${docType}`);
+    if (more.some((r) => r.measure !== 'NONE')) throw new AppError('VALIDATION_FAILED', `${docType} rules must have the measure NONE to be added`);
+    const present = new Set(routed.map((r) => r.rule.roleId));
+    const added = more.filter((r) => !present.has(r.roleId));
+    const after = Math.max(...routed.map((r) => r.stepNo));
+    const order = [...new Set(added.map((r) => r.stepNo))].sort((x, y) => x - y);
+    for (const rule of added) routed.push({ rule, stepNo: after + order.indexOf(rule.stepNo) + 1 });
+  }
+  const routedRoles = [...new Set(routed.map((r) => r.rule.roleId))];
+
   // Defence in depth (rule 1 / architecture §3: System Admin approves nothing): even a rule written
   // around setRules cannot route a step to a role holding admin keys.
-  const adminRoles = await repo.adminRoleIds(tx, [...new Set(band.map((r) => r.roleId))]);
+  const adminRoles = await repo.adminRoleIds(tx, routedRoles);
   if (adminRoles.length > 0) {
     throw new AppError('ROLE_ADMIN_CONFLICT', `The ${input.docType} approval rule routes to an admin role; fix the approval rules`, {
       roles: adminRoles,
     });
   }
 
-  await assertLockedRoles(tx, input.docType, [...new Set(band.map((r) => r.roleId))]);
+  await assertLockedRoles(tx, input.docType, routedRoles);
 
   const approval = await repo.insertApproval(tx, {
     docType: input.docType,
@@ -202,10 +221,10 @@ export async function startApproval(tx: Tx, actor: Actor, input: StartApprovalIn
   });
   await recordInitialStatus(tx, ApprovalMoves, { entityId: approval.id, to: 'PENDING', actor });
 
-  const firstStep = Math.min(...band.map((r) => r.stepNo));
-  for (const rule of band) {
-    const status = rule.stepNo === firstStep ? 'PENDING' : 'WAITING';
-    const step = await repo.insertStep(tx, { approvalId: approval.id, stepNo: rule.stepNo, roleId: rule.roleId, ruleId: rule.id, status });
+  const firstStep = Math.min(...routed.map((r) => r.stepNo));
+  for (const { rule, stepNo } of routed) {
+    const status = stepNo === firstStep ? 'PENDING' : 'WAITING';
+    const step = await repo.insertStep(tx, { approvalId: approval.id, stepNo, roleId: rule.roleId, ruleId: rule.id, status });
     await recordInitialStatus(tx, ApprovalStepMoves, { entityId: step.id, to: status, actor });
   }
   return approval;

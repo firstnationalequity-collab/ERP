@@ -125,6 +125,10 @@ export const ErrorCodes = [
   'QUOTATION_SUPERSEDED',
   /** The quotation is past its valid-until day: it cannot be approved, sent or accepted (422). */
   'QUOTATION_EXPIRED',
+  /** 0048: a quotation with a line below its cost sheet is approved only with the QUOTATION_BELOW_COST step (422). */
+  'BELOW_COST_APPROVAL_REQUIRED',
+  /** 0048: a line asks for the formula cost but it cannot be computed (no formula, receipt cost or conversion) (422). */
+  'FORMULA_COST_UNAVAILABLE',
   'OPEN_DEVIATION',
   'DUPLICATE_REQUEST',
   'INTERNAL_ERROR',

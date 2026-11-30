@@ -103,6 +103,10 @@ export type BatchStatus = (typeof BatchStatus)[number];
 export const QuotationStatus = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT', 'ACCEPTED', 'LOST'] as const;
 export type QuotationStatus = (typeof QuotationStatus)[number];
 
+/** Where a quotation line's RM / PM cost per 1,000 came from (0048; mirrored by sales.quotation_lines CHECKs). */
+export const CostSource = ['FORMULA_COST', 'MANUAL'] as const;
+export type CostSource = (typeof CostSource)[number];
+
 export const SalesOrderStatus = [
   'DRAFT',
   'ON_CREDIT_HOLD',

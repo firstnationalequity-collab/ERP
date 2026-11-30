@@ -309,3 +309,21 @@ export async function lotsWithDatesReached(q: Queryable, today: string): Promise
     )
     .orderBy(asc(lots.id));
 }
+
+/**
+ * Per item: the latest RECEIPT of an own (not customer-owned) lot on or before `on` that is not a reversal and has
+ * not been reversed (by movement date, then id).
+ */
+export async function latestReceipts(q: Queryable, companyId: string, itemIds: string[], on: string) {
+  if (itemIds.length === 0) return [];
+  const rows = await q.execute<{ item_id: string; movement_id: string; lot_id: string; lot_no: string; movement_date: string; unit_cost: string }>(sql`
+    SELECT DISTINCT ON (l.item_id) l.item_id::text AS item_id, m.id::text AS movement_id, l.id::text AS lot_id, l.lot_no,
+           to_char(m.movement_date, 'YYYY-MM-DD') AS movement_date, m.unit_cost::text AS unit_cost
+      FROM ${stockMovements} m
+      JOIN ${lots} l ON l.id = m.lot_id
+     WHERE l.company_id = ${companyId} AND l.item_id IN (${sql.join(itemIds.map((id) => sql`${id}`), sql`, `)})
+       AND l.owner_type = 'OWN' AND m.movement_type = 'RECEIPT' AND m.reversal_of IS NULL AND m.movement_date <= ${on}
+       AND NOT EXISTS (SELECT 1 FROM ${stockMovements} r WHERE r.reversal_of = m.id)
+     ORDER BY l.item_id, m.movement_date DESC, m.id DESC`);
+  return rows.rows;
+}

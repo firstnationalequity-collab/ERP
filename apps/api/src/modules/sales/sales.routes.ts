@@ -4,7 +4,7 @@
 // Approval of a submitted quotation happens in the approvals inbox (/core/approvals/:id/approve).
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { CreateQuotationRequest, QuotationListQuery, QuotationReasonRequest, UpdateQuotationRequest } from '@albert/shared';
+import { CreateQuotationRequest, FormulaCostQuery, QuotationListQuery, QuotationReasonRequest, UpdateQuotationRequest } from '@albert/shared';
 import { requirePermission } from '../../core/rbac/require-permission';
 import { asyncHandler, authOf } from '../../core/auth/middleware';
 import { idempotent } from '../../core/idempotency/idempotency';
@@ -38,3 +38,5 @@ r.post('/quotations/:id/lost', MANAGE, once, asyncHandler(async (req, res) => {
 r.post('/quotations/:id/revise', MANAGE, once, asyncHandler(async (req, res) => {
   res.status(201).json(await quotations.reviseQuotation(authOf(req), idOf(req), QuotationReasonRequest.parse(req.body).reason));
 }));
+// Formula cost of a product unit, to pre-fill a cost sheet (read-only).
+r.get('/formula-cost', MANAGE, asyncHandler(async (req, res) => { res.json(await quotations.formulaCost(authOf(req), FormulaCostQuery.parse(req.query))); }));

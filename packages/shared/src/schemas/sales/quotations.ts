@@ -2,7 +2,7 @@
 // Status changes are action endpoints (submit, send, accept, lost, revise); PATCH replaces a DRAFT only.
 // Money, quantities and rates travel as decimal strings, never JS numbers (rule 10).
 import { z } from 'zod';
-import type { QuotationStatus } from '../../enums';
+import { CostSource, type QuotationStatus } from '../../enums';
 import { decimalString, unitRate, type MrpWarning } from '../master/masters';
 
 const id = z.string().regex(/^\d+$/, 'Invalid id');
@@ -15,7 +15,11 @@ const per1000 = (label: string) => decimalString(16, 2, label);
 const unitPrice = unitRate('Unit price').refine((v) => /[1-9]/.test(v), 'Unit price must be above zero');
 const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency: 3-letter ISO code');
 
-/** Cost sheet per 1,000 of the line's unit (in the quotation currency). */
+/**
+ * Cost sheet per 1,000 of the line's unit (in the quotation currency). RM and PM name their source (0048):
+ * FORMULA_COST = the server's formula cost on the day it is saved or submitted (the amount sent is replaced by it);
+ * MANUAL = the amount sent (Sales' override). The computed formula cost is stored next to it either way.
+ */
 export const CostSheet = z
   .object({
     rmCost: per1000('RM cost'),
@@ -23,9 +27,51 @@ export const CostSheet = z
     conversionCost: per1000('Conversion cost'),
     overheadCost: per1000('Overhead'),
     margin: per1000('Margin'),
+    rmSource: z.enum(CostSource).default('MANUAL'),
+    pmSource: z.enum(CostSource).default('MANUAL'),
   })
   .strict();
 export type CostSheet = z.infer<typeof CostSheet>;
+
+/** Formula cost of one product unit (GET /sales/formula-cost). */
+export const FormulaCostQuery = z
+  .object({ itemId: id, uomId: id, currency: currency.default('PKR') })
+  .strict();
+export type FormulaCostQuery = z.infer<typeof FormulaCostQuery>;
+
+export type CostBucket = 'RM' | 'PM';
+/** Why a formula cost (or one material of it) could not be computed. */
+export type CostGapCode = 'NO_APPROVED_FORMULA' | 'CURRENCY_NOT_PKR' | 'UNIT_NOT_CONVERTIBLE' | 'NO_RECEIPT_COST' | 'NO_MATERIALS';
+export interface CostGap {
+  code: CostGapCode;
+  bucket?: CostBucket;
+  itemId?: string;
+  itemCode?: string;
+}
+export interface FormulaCostMaterialDto {
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  bucket: CostBucket;
+  /** Base units of the material per 1,000 of the line's unit (6 dp, for display). */
+  qtyPer1000: string | null;
+  baseUomCode: string;
+  /** Latest posted receipt: unit cost per base unit, its date and lot; null when never received. */
+  unitCost: string | null;
+  receiptDate: string | null;
+  lotNo: string | null;
+  /** Cost per 1,000 of the line's unit (2 dp); null when it cannot be computed. */
+  cost: string | null;
+}
+/** RM / PM per 1,000 of the line's unit from the APPROVED formula × latest receipt costs; null = blank (see gaps). */
+export interface FormulaCostDto {
+  formulaId: string | null;
+  formulaVersion: number | null;
+  rmCost: string | null;
+  pmCost: string | null;
+  gaps: CostGap[];
+  materials: FormulaCostMaterialDto[];
+}
 
 const line = z
   .object({ itemId: id, uomId: id, qty, unitPrice, costSheet: CostSheet, notes: optText(500) })
@@ -96,8 +142,13 @@ export interface QuotationLineDto {
   /** (reference − quoted) / reference × 100, never below 0. */
   discountPercent: string;
   lineAmount: string;
-  /** The quoted price is below cost (cost per 1,000 / 1000). */
+  /** The quoted price is below cost (cost per 1,000 / 1000): adds the Finance Manager step (0048). */
   belowCost: boolean;
+  /** The formula cost computed when the line was last saved or submitted (null = blank, see costGaps). */
+  rmFormulaCost: string | null;
+  pmFormulaCost: string | null;
+  formulaId: string | null;
+  costGaps: CostGap[];
   /** MRP ceiling in this unit over the quotation's days (PKR only). */
   mrp: string | null;
   mrpWarning: MrpWarning | null;
@@ -122,6 +173,8 @@ export interface QuotationDto {
   totalAmount: string;
   /** The largest line discount: chooses the approval band (QUOTATION_DISCOUNT). */
   maxDiscountPercent: string;
+  /** A line is priced below its cost sheet: the approval adds the QUOTATION_BELOW_COST step (Finance Manager). */
+  belowCost: boolean;
   status: QuotationStatus;
   createdBy: string;
   createdByName: string;

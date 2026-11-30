@@ -1,15 +1,18 @@
 // Quotations (M5 task 3; 0047): cost sheet per 1,000 per line, discount approval in "My approvals"
 // (QUOTATION_DISCOUNT: up to 5% Sales Manager; above, then Finance Manager), versions (approved = locked; Revise).
+// 0048: RM / PM per line can be filled from the formula (latest receipt costs); a price below cost adds the Finance Manager.
 import { useState } from 'react';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { CalculatorOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CreateQuotationRequest,
   QuotationStatus,
   UpdateQuotationRequest,
+  type CostGap,
   type CostSheet,
+  type FormulaCostDto,
   type QuotationDto,
   type QuotationLineDto,
 } from '@albert/shared';
@@ -23,7 +26,8 @@ import { StatusTag } from '../../components/StatusTag';
 import { companyToday, formatDate, formatDecimal, formatRate, toBusinessDate } from '../../lib/format';
 
 const qKey = ['sales', 'quotations'];
-const SHEET_FIELDS: [keyof CostSheet, string][] = [
+type SheetAmount = 'rmCost' | 'pmCost' | 'conversionCost' | 'overheadCost' | 'margin';
+const SHEET_FIELDS: [SheetAmount, string][] = [
   ['rmCost', 'RM'],
   ['pmCost', 'PM'],
   ['conversionCost', 'Conversion'],
@@ -45,8 +49,9 @@ export function QuotationsPage() {
     <>
       <PageHeader title="Quotations" extra={can('sales.quotation.manage') && <Button type="primary" onClick={() => setEditing('new')}>New quotation</Button>}>
         Each line carries its cost sheet per 1,000 units. The discount is measured against the approved list price on the quotation date (or the
-        cost-sheet price when there is none); up to 5% needs a Sales Manager, more also the Finance Manager. An approved quotation is locked: Revise
-        makes a new version.
+        cost-sheet price when there is none); up to 5% needs a Sales Manager, more also the Finance Manager. A price below the cost sheet needs the
+        Finance Manager too, whatever the discount. RM and PM can be filled from the approved formula and the latest receipt costs. An approved
+        quotation is locked: Revise makes a new version.
       </PageHeader>
       <DataTable<QuotationDto>
         title="Quotations"
@@ -89,8 +94,22 @@ export function QuotationsPage() {
   );
 }
 
-type EditLine = { key: number; itemId?: string; uomId?: string; qty: string; unitPrice: string; costSheet: CostSheet; notes?: string | null };
-const emptySheet = (): CostSheet => ({ rmCost: '0', pmCost: '0', conversionCost: '0', overheadCost: '0', margin: '0' });
+type EditLine = { key: number; itemId?: string; uomId?: string; qty: string; unitPrice: string; costSheet: CostSheet; gaps?: CostGap[]; notes?: string | null };
+const emptySheet = (): CostSheet => ({ rmCost: '0', pmCost: '0', conversionCost: '0', overheadCost: '0', margin: '0', rmSource: 'MANUAL', pmSource: 'MANUAL' });
+
+const GAP_TEXT: Record<CostGap['code'], string> = {
+  NO_APPROVED_FORMULA: 'the product has no approved formula',
+  CURRENCY_NOT_PKR: 'receipt costs are in PKR; enter the cost in this currency by hand',
+  UNIT_NOT_CONVERTIBLE: 'no unit conversion',
+  NO_RECEIPT_COST: 'no posted receipt cost',
+  NO_MATERIALS: 'the formula has no materials of this kind',
+};
+/** One line per gap, e.g. "PM: PM-CARTON — no posted receipt cost". */
+function gapText(gaps: CostGap[], bucket?: 'RM' | 'PM'): string[] {
+  return gaps
+    .filter((g) => !bucket || !g.bucket || g.bucket === bucket)
+    .map((g) => `${g.bucket ? `${g.bucket}: ` : ''}${g.itemCode ? `${g.itemCode} — ` : ''}${GAP_TEXT[g.code]}`);
+}
 
 function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | null; onClose(): void; onSaved(id: string): Promise<void> }) {
   const [customerId, setCustomerId] = useState<string | undefined>(quote?.customerId);
@@ -98,12 +117,32 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
   const [currency, setCurrency] = useState<string>(quote?.currency ?? 'PKR');
   const [notes, setNotes] = useState<string>(quote?.notes ?? '');
   const [lines, setLines] = useState<EditLine[]>(() =>
-    (quote?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.unitPrice, costSheet: l.costSheet, notes: l.notes })),
+    (quote?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.unitPrice, costSheet: l.costSheet, gaps: l.costGaps, notes: l.notes })),
   );
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const fixedParty = !!quote?.supersedesId; // a new version keeps customer and currency
   const update = (key: number, patch: Partial<EditLine>) => setLines((cur) => cur.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  /** RM / PM from the formula; a bucket that cannot be computed is left blank and marked. */
+  const fillFromFormula = async (l: EditLine) => {
+    if (!l.itemId || !l.uomId) return;
+    try {
+      const params = new URLSearchParams({ itemId: l.itemId, uomId: l.uomId, currency });
+      const fc = await api<FormulaCostDto>(`/sales/formula-cost?${params.toString()}`);
+      update(l.key, {
+        gaps: fc.gaps,
+        costSheet: {
+          ...l.costSheet,
+          rmCost: fc.rmCost ?? '',
+          rmSource: fc.rmCost === null ? 'MANUAL' : 'FORMULA_COST',
+          pmCost: fc.pmCost ?? '',
+          pmSource: fc.pmCost === null ? 'MANUAL' : 'FORMULA_COST',
+        },
+      });
+    } catch (err) {
+      setErrors([errorText(err)]);
+    }
+  };
 
   const save = async () => {
     const body = {
@@ -111,7 +150,7 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
       validUntil,
       currency,
       notes: notes || null,
-      lines: lines.map(({ key: _k, ...l }) => ({ ...l, notes: l.notes || null })),
+      lines: lines.map(({ key: _k, gaps: _g, ...l }) => ({ ...l, notes: l.notes || null })),
     };
     const parsed = quote ? UpdateQuotationRequest.safeParse(body) : CreateQuotationRequest.safeParse(body);
     if (!parsed.success) return setErrors(issues(parsed.error));
@@ -170,18 +209,45 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
           },
           { title: 'Unit', width: 120, render: (_, l) => <RefSelect path="/master/uoms" value={l.uomId} onChange={(v) => update(l.key, { uomId: v })} aria-label="Unit" /> },
           { title: 'Quantity', width: 110, render: (_, l) => <Input aria-label="Quantity" inputMode="decimal" value={l.qty} onChange={(e) => update(l.key, { qty: e.target.value.trim() })} /> },
-          ...SHEET_FIELDS.map(([field, label]) => ({
-            title: `${label} /1,000`,
-            width: 105,
-            render: (_: unknown, l: EditLine) => (
-              <Input
-                aria-label={`${label} per 1,000`}
-                inputMode="decimal"
-                value={l.costSheet[field]}
-                onChange={(e) => update(l.key, { costSheet: { ...l.costSheet, [field]: e.target.value.trim() } })}
-              />
+          {
+            title: 'Formula',
+            width: 60,
+            render: (_, l) => (
+              <Tooltip title="Fill RM and PM from the approved formula × latest receipt costs">
+                <Button aria-label="Fill RM and PM from the formula" icon={<CalculatorOutlined />} disabled={!l.itemId || !l.uomId} onClick={() => void fillFromFormula(l)} />
+              </Tooltip>
             ),
-          })),
+          },
+          ...SHEET_FIELDS.map(([field, label]) => {
+            // RM / PM: typing a figure makes it a manual override; the formula figure stays on the line.
+            const source = field === 'rmCost' ? 'rmSource' : field === 'pmCost' ? 'pmSource' : null;
+            const bucket = field === 'rmCost' ? 'RM' : field === 'pmCost' ? 'PM' : null;
+            return {
+              title: `${label} /1,000`,
+              width: 115,
+              render: (_: unknown, l: EditLine) => {
+                const missing = bucket && l.gaps ? gapText(l.gaps, bucket) : [];
+                return (
+                  <>
+                    <Input
+                      aria-label={`${label} per 1,000`}
+                      inputMode="decimal"
+                      value={l.costSheet[field]}
+                      onChange={(e) =>
+                        update(l.key, { costSheet: { ...l.costSheet, [field]: e.target.value.trim(), ...(source ? { [source]: 'MANUAL' } : {}) } })
+                      }
+                    />
+                    {source && l.costSheet[source] === 'FORMULA_COST' && <Tag color="blue">Formula</Tag>}
+                    {missing.length > 0 && (
+                      <Tooltip title={missing.map((m) => <div key={m}>{m}</div>)}>
+                        <Tag color="orange">Not from formula</Tag>
+                      </Tooltip>
+                    )}
+                  </>
+                );
+              },
+            };
+          }),
           { title: 'Quoted unit price', width: 120, render: (_, l) => <Input aria-label="Unit price" inputMode="decimal" value={l.unitPrice} onChange={(e) => update(l.key, { unitPrice: e.target.value.trim() })} /> },
           { title: '', width: 40, render: (_, l) => <Button type="text" danger aria-label="Remove line" icon={<DeleteOutlined />} onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))} /> },
         ]}
@@ -287,6 +353,14 @@ function QuotationDrawer({
             {q.notes && <Descriptions.Item label="Notes" span={2}>{q.notes}</Descriptions.Item>}
           </Descriptions>
           {q.status === 'PENDING_APPROVAL' && <Alert style={{ marginTop: 12 }} type="info" showIcon message="Waiting for approval (My approvals). The creator and submitter cannot approve it." />}
+          {q.belowCost && (
+            <Alert
+              style={{ marginTop: 12 }}
+              type="warning"
+              showIcon
+              message="A line is priced below its cost sheet: the Finance Manager approves this quotation too, whatever the discount."
+            />
+          )}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Lines and cost sheet (per 1,000)</Typography.Title>
           <Table<QuotationLineDto>
             rowKey="id"
@@ -298,7 +372,28 @@ function QuotationDrawer({
               { title: '#', dataIndex: 'lineNo', width: 40 },
               { title: 'Product', render: (_, l) => `${l.itemCode} — ${l.itemName}` },
               { title: 'Quantity', render: (_, l) => `${formatDecimal(l.qty, 4)} ${l.uomCode}` },
-              ...SHEET_FIELDS.map(([field, label]) => ({ title: label, render: (_: unknown, l: QuotationLineDto) => formatDecimal(l.costSheet[field]) })),
+              ...SHEET_FIELDS.map(([field, label]) => ({
+                title: label,
+                render: (_: unknown, l: QuotationLineDto) => {
+                  const bucket = field === 'rmCost' ? 'RM' : field === 'pmCost' ? 'PM' : null;
+                  if (!bucket) return formatDecimal(l.costSheet[field]);
+                  const fromFormula = (bucket === 'RM' ? l.costSheet.rmSource : l.costSheet.pmSource) === 'FORMULA_COST';
+                  const computed = bucket === 'RM' ? l.rmFormulaCost : l.pmFormulaCost;
+                  const missing = gapText(l.costGaps, bucket);
+                  return (
+                    <Space size={4} wrap>
+                      {formatDecimal(l.costSheet[field])}
+                      {fromFormula ? (
+                        <Tag color="blue">Formula</Tag>
+                      ) : (
+                        <Tooltip title={computed !== null ? `Formula cost: ${formatDecimal(computed)}` : missing.map((m) => <div key={m}>{m}</div>)}>
+                          <Tag color={computed !== null ? 'gold' : 'orange'}>{computed !== null ? 'Manual' : 'Manual, no formula cost'}</Tag>
+                        </Tooltip>
+                      )}
+                    </Space>
+                  );
+                },
+              })),
               { title: 'Cost /1,000', render: (_, l) => formatDecimal(l.costPer1000) },
               { title: 'Sheet price', render: (_, l) => formatRate(l.sheetPrice) },
               { title: 'List price', render: (_, l) => (l.listPrice ? <Tooltip title={l.priceListCode}>{formatRate(l.listPrice)}</Tooltip> : '—') },

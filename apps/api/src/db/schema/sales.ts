@@ -1,6 +1,7 @@
-// Drizzle description of the `sales` schema. Source of truth: src/db/migrations/0047_sales_quotations.sql.
-import { date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { QuotationStatus } from '@albert/shared';
+// Drizzle description of the `sales` schema. Source of truth: src/db/migrations/0047_sales_quotations.sql, 0048.
+import { sql } from 'drizzle-orm';
+import { boolean, date, integer, jsonb, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
+import type { CostGap, CostSource, QuotationStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const sales = pgSchema('sales');
@@ -45,6 +46,13 @@ export const quotationLines = sales.table('quotation_lines', {
   unitPrice: numeric('unit_price', { precision: 18, scale: 6 }).notNull(),
   discountPercent: numeric('discount_percent', { precision: 9, scale: 4 }).notNull(),
   lineAmount: numeric('line_amount', { precision: 18, scale: 2 }).notNull(),
+  rmCostSource: text('rm_cost_source').$type<CostSource>().notNull().default('MANUAL'),
+  rmFormulaCost: numeric('rm_formula_cost', { precision: 18, scale: 2 }),
+  pmCostSource: text('pm_cost_source').$type<CostSource>().notNull().default('MANUAL'),
+  pmFormulaCost: numeric('pm_formula_cost', { precision: 18, scale: 2 }),
+  formulaId: bigintString('formula_id'),
+  costGaps: jsonb('cost_gaps').$type<CostGap[]>().notNull().default([]),
+  belowCost: boolean('below_cost').generatedAlwaysAs(sql`unit_price * 1000 < rm_cost + pm_cost + conversion_cost + overhead_cost`),
   notes: text('notes'),
   ...auditColumns(),
 });

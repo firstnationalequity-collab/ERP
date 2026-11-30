@@ -1312,3 +1312,24 @@ export async function markLotByDate(tx: Tx, actor: Actor, lotId: string, today: 
   const onHand = (await repo.lockBalances(tx, lot.id)).reduce((s, b) => s.plus(b.qty), new Decimal(0));
   return { lotId: lot.id, lotNo: lot.lotNo, from: lot.status, to, historyId: moved.historyId, onHand: quantity(onHand) };
 }
+
+export interface ReceiptCost {
+  itemId: string;
+  movementId: string;
+  lotId: string;
+  lotNo: string;
+  date: string;
+  /** Per base unit of the item (6 dp). */
+  unitCost: string;
+}
+
+/**
+ * Read-only, for cost estimates: per item, the unit cost of its latest posted receipt on or before `on` (own lots
+ * only, reversed receipts left out). Items never received are missing from the map.
+ */
+export async function latestReceiptCosts(q: Queryable, companyId: string, itemIds: string[], on: string): Promise<Map<string, ReceiptCost>> {
+  const rows = await repo.latestReceipts(q, companyId, [...new Set(itemIds)], on);
+  return new Map(
+    rows.map((r) => [r.item_id, { itemId: r.item_id, movementId: r.movement_id, lotId: r.lot_id, lotNo: r.lot_no, date: r.movement_date, unitCost: unitRate(r.unit_cost) }]),
+  );
+}

@@ -22,7 +22,10 @@ export interface QuotationHeaderValues {
   maxDiscountPercent: string;
 }
 
-export type QuotationLineValues = Omit<QuotationLineRow, 'id' | 'companyId' | 'quotationId' | 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy'>;
+export type QuotationLineValues = Omit<
+  QuotationLineRow,
+  'id' | 'companyId' | 'quotationId' | 'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy' | 'belowCost'
+>;
 
 export async function insertQuotation(
   q: Queryable,

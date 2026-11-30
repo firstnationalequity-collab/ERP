@@ -7,12 +7,16 @@
 //   Every PKR quoted price is within the MRP on every day from the quotation date to valid-until (catalog.checkMrp).
 //   Approved = locked; a change is a new version (revise), which starts DRAFT; the replaced version moves no more.
 //   Segregation (rule 9): whoever created or submitted a quotation approves no step (SEGREGATION_OF_DUTIES).
+//   0048: RM / PM may come from the formula (engines/costing; source FORMULA_COST, else MANUAL; the computed value
+//   is stored either way); a line below its cost sheet adds the QUOTATION_BELOW_COST step (Finance Manager).
 // The DB re-checks all of it (sales.guard_quotations, sales.guard_quotation_lines, line CHECKs).
 import { Decimal } from 'decimal.js';
 import {
   QuotationStatus,
   type CostSheet,
   type CreateQuotationRequest,
+  type FormulaCostDto,
+  type FormulaCostQuery,
   type Page,
   type QuotationDto,
   type QuotationLineDto,
@@ -28,6 +32,7 @@ import { latestApprovalIds, registerApprovalHandler, startApproval } from '../..
 import { nextDocNo } from '../../core/settings/numbering.service';
 import { userNames } from '../../core/access/access.service';
 import { checkMrp, priceOn, type MrpCheck } from '../masters/catalog.service';
+import { formulaCostPer1000 } from '../../engines/costing';
 import {
   assertSalesCustomer,
   assertSalesProducts,
@@ -42,6 +47,8 @@ import * as repo from './sales.repo';
 export const QUOTATION_TABLE = 'sales.quotations';
 /** Approval matrix doc type (seed DEFAULT_APPROVAL_RULES; architecture §3 "Quotation discount"). */
 export const QUOTATION_APPROVAL_DOC_TYPE = 'QUOTATION_DISCOUNT';
+/** Rule set added to that approval when a line is below its cost sheet (Finance Manager; 0048, seed). */
+export const QUOTATION_BELOW_COST_RULES = 'QUOTATION_BELOW_COST';
 /** Number series doc type, e.g. QT-2627-00001; every version keeps the number. */
 export const QUOTATION_SERIES = 'QUOTATION';
 /** A quotation is valid at most this long (agent default, PENDING OWNER). */
@@ -78,7 +85,12 @@ export interface LinePricing {
 }
 
 /** The cost-sheet figures of a line: sheet price, discount against the reference price, amount. */
-export function priceLine(sheet: CostSheet, qty: string, unitPrice: string, listPrice: string | null): LinePricing {
+export function priceLine(
+  sheet: Pick<CostSheet, 'rmCost' | 'pmCost' | 'conversionCost' | 'overheadCost' | 'margin'>,
+  qty: string,
+  unitPrice: string,
+  listPrice: string | null,
+): LinePricing {
   const cost = D(sheet.rmCost).plus(sheet.pmCost).plus(sheet.conversionCost).plus(sheet.overheadCost);
   const sheetPer1000 = cost.plus(sheet.margin);
   const sheetPrice = fixed(sheetPer1000.div(1000), 6);
@@ -99,7 +111,15 @@ export function priceLine(sheet: CostSheet, qty: string, unitPrice: string, list
 // ---------------------------------------------------------------- reading
 
 function sheetOf(l: repo.QuotationLineRow): CostSheet {
-  return { rmCost: l.rmCost, pmCost: l.pmCost, conversionCost: l.conversionCost, overheadCost: l.overheadCost, margin: l.margin };
+  return {
+    rmCost: l.rmCost,
+    pmCost: l.pmCost,
+    conversionCost: l.conversionCost,
+    overheadCost: l.overheadCost,
+    margin: l.margin,
+    rmSource: l.rmCostSource,
+    pmSource: l.pmCostSource,
+  };
 }
 
 /** For display: the MRP ceiling and warning of a line over the quotation's days, never throwing. */
@@ -154,6 +174,10 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.QuotationRow[]
         discountPercent: l.discountPercent,
         lineAmount: l.lineAmount,
         belowCost: pricing.belowCost,
+        rmFormulaCost: l.rmFormulaCost,
+        pmFormulaCost: l.pmFormulaCost,
+        formulaId: l.formulaId,
+        costGaps: l.costGaps,
         mrp: mrp.ceiling,
         mrpWarning: mrp.warning,
         notes: l.notes,
@@ -175,6 +199,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.QuotationRow[]
       notes: r.notes,
       totalAmount: r.totalAmount,
       maxDiscountPercent: r.maxDiscountPercent,
+      belowCost: myLines.some((l) => l.belowCost),
       status: r.status,
       createdBy: r.createdBy,
       createdByName: names.get(r.createdBy) ?? '',
@@ -246,6 +271,7 @@ async function prepare(q: Queryable, auth: AuthContext, header: HeaderInput, lin
   await assertSalesCustomer(q, auth.companyId, header.customerId);
   const products = await assertSalesProducts(q, auth.companyId, header.customerId, lines.map((l) => l.itemId));
   const rows: repo.QuotationLineValues[] = [];
+  let belowCost = false;
   for (const [i, l] of lines.entries()) {
     const product = products.get(l.itemId);
     if (!product) throw new AppError('VALIDATION_FAILED', 'The item is not a product', { field: `lines.${i}.itemId` });
@@ -253,20 +279,48 @@ async function prepare(q: Queryable, auth: AuthContext, header: HeaderInput, lin
     const unitPrice = fixed(D(l.unitPrice), 6);
     await checkMrp(q, { itemId: l.itemId, uomId: l.uomId, currency: header.currency, unitPrice, from: today, to: header.validUntil });
     const { listPrice, priceListId } = await listPriceOn(q, auth, { customerId: header.customerId, itemId: l.itemId, uomId: l.uomId, currency: header.currency, on: today });
+    // RM / PM from the formula (FORMULA_COST) or as sent (MANUAL); the computed value is kept either way (0048).
+    const formula = await formulaCostPer1000(q, auth.companyId, { itemId: l.itemId, uomId: l.uomId, currency: header.currency, on: today });
+    const fromFormula = (bucket: 'rm' | 'pm'): string => {
+      const computed = bucket === 'rm' ? formula.rmCost : formula.pmCost;
+      if (computed === null) {
+        throw new AppError(
+          'FORMULA_COST_UNAVAILABLE',
+          `Line ${i + 1}: the ${bucket.toUpperCase()} cost cannot be computed from the formula; enter it by hand`,
+          { field: `lines.${i}.costSheet.${bucket}Cost`, gaps: formula.gaps.filter((g) => !g.bucket || g.bucket === bucket.toUpperCase()) },
+        );
+      }
+      return computed;
+    };
+    const rmSource = l.costSheet.rmSource ?? 'MANUAL';
+    const pmSource = l.costSheet.pmSource ?? 'MANUAL';
     const sheet: CostSheet = {
-      rmCost: fixed(D(l.costSheet.rmCost), 2),
-      pmCost: fixed(D(l.costSheet.pmCost), 2),
+      rmCost: rmSource === 'FORMULA_COST' ? fromFormula('rm') : fixed(D(l.costSheet.rmCost), 2),
+      pmCost: pmSource === 'FORMULA_COST' ? fromFormula('pm') : fixed(D(l.costSheet.pmCost), 2),
       conversionCost: fixed(D(l.costSheet.conversionCost), 2),
       overheadCost: fixed(D(l.costSheet.overheadCost), 2),
       margin: fixed(D(l.costSheet.margin), 2),
+      rmSource,
+      pmSource,
     };
     const pricing = priceLine(sheet, l.qty, unitPrice, listPrice);
+    if (pricing.belowCost) belowCost = true;
     rows.push({
       lineNo: i + 1,
       itemId: l.itemId,
       uomId: l.uomId,
       qty: fixed(D(l.qty), 4),
-      ...sheet,
+      rmCost: sheet.rmCost,
+      pmCost: sheet.pmCost,
+      conversionCost: sheet.conversionCost,
+      overheadCost: sheet.overheadCost,
+      margin: sheet.margin,
+      rmCostSource: rmSource,
+      rmFormulaCost: formula.rmCost,
+      pmCostSource: pmSource,
+      pmFormulaCost: formula.pmCost,
+      formulaId: formula.formulaId,
+      costGaps: formula.gaps,
       sheetPrice: pricing.sheetPrice,
       priceListId,
       listPrice,
@@ -288,7 +342,7 @@ async function prepare(q: Queryable, auth: AuthContext, header: HeaderInput, lin
     totalAmount: fixed(total, 2),
     maxDiscountPercent: fixed(maxDiscount, 4),
   };
-  return { values, rows };
+  return { values, rows, belowCost };
 }
 
 async function lockQuotation(tx: Tx, companyId: string, id: string): Promise<repo.QuotationRow> {
@@ -358,7 +412,7 @@ export async function submitQuotation(auth: AuthContext, id: string): Promise<Qu
     assertStatus(row, 'DRAFT');
     const current = await repo.quotationLinesOf(tx, [id]);
     if (current.length === 0) throw new AppError('VALIDATION_FAILED', 'Add at least one line before submitting the quotation');
-    const { values, rows } = await prepare(
+    const { values, rows, belowCost } = await prepare(
       tx,
       auth,
       { customerId: row.customerId, validUntil: row.validUntil, currency: row.currency, notes: row.notes },
@@ -378,6 +432,8 @@ export async function submitQuotation(auth: AuthContext, id: string): Promise<Qu
       docId: id,
       docNo: row.version > 1 ? `${row.docNo} v${row.version}` : row.docNo,
       value: { measure: 'PERCENT', percent: values.maxDiscountPercent },
+      // A line below its cost sheet: the Finance Manager approves too, whatever the discount band (0048).
+      addRulesOf: belowCost ? [QUOTATION_BELOW_COST_RULES] : [],
     });
   });
   return getQuotation(auth, id);
@@ -460,12 +516,23 @@ export async function reviseQuotation(auth: AuthContext, id: string, reason: str
     await repo.replaceQuotationLines(
       tx,
       created,
+      // Copied as they were (formula costs included); re-priced and re-costed when saved or submitted.
       lines.map((l) => ({
         lineNo: l.lineNo,
         itemId: l.itemId,
         uomId: l.uomId,
         qty: l.qty,
-        ...sheetOf(l),
+        rmCost: l.rmCost,
+        pmCost: l.pmCost,
+        conversionCost: l.conversionCost,
+        overheadCost: l.overheadCost,
+        margin: l.margin,
+        rmCostSource: l.rmCostSource,
+        rmFormulaCost: l.rmFormulaCost,
+        pmCostSource: l.pmCostSource,
+        pmFormulaCost: l.pmFormulaCost,
+        formulaId: l.formulaId,
+        costGaps: l.costGaps,
         sheetPrice: l.sheetPrice,
         priceListId: l.priceListId,
         listPrice: l.listPrice,
@@ -479,5 +546,16 @@ export async function reviseQuotation(auth: AuthContext, id: string, reason: str
     return created;
   });
   return getQuotation(auth, newId);
+}
+
+/**
+ * The formula cost of a product in a unit, for pre-filling a cost sheet (read-only; engines/costing): RM and PM per
+ * 1,000 from the APPROVED formula × the latest receipt costs today. Blank (null) buckets are marked in `gaps`.
+ */
+export async function formulaCost(auth: AuthContext, query: FormulaCostQuery): Promise<FormulaCostDto> {
+  const product = (await salesProducts(db, auth.companyId, [query.itemId])).get(query.itemId);
+  if (!product?.active) throw new AppError('VALIDATION_FAILED', 'The item is not an active product', { field: 'itemId' });
+  await assertSalesUnit(db, auth.companyId, product, query.uomId);
+  return formulaCostPer1000(db, auth.companyId, { ...query, on: companyToday() });
 }
 
