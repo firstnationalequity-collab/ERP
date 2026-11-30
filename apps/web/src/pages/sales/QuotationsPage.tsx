@@ -1,6 +1,6 @@
 // Quotations (M5 task 3; 0047): cost sheet per 1,000 per line, discount approval in "My approvals"
 // (QUOTATION_DISCOUNT: up to 5% Sales Manager; above, then Finance Manager), versions (approved = locked; Revise).
-// 0048: RM / PM per line can be filled from the formula (latest receipt costs); a price below cost adds the Finance Manager.
+// 0048: RM / PM per line can be filled from the formula (latest lot cost incl. landed cost, owner 30-11); a price below cost adds the Finance Manager.
 import { useState } from 'react';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
@@ -50,7 +50,7 @@ export function QuotationsPage() {
       <PageHeader title="Quotations" extra={can('sales.quotation.manage') && <Button type="primary" onClick={() => setEditing('new')}>New quotation</Button>}>
         Each line carries its cost sheet per 1,000 units. The discount is measured against the approved list price on the quotation date (or the
         cost-sheet price when there is none); up to 5% needs a Sales Manager, more also the Finance Manager. A price below the cost sheet needs the
-        Finance Manager too, whatever the discount. RM and PM can be filled from the approved formula and the latest receipt costs. An approved
+        Finance Manager too, whatever the discount. RM and PM can be filled from the approved formula and each material’s latest lot cost (receipt price plus duty, freight and other landed cost). An approved
         quotation is locked: Revise makes a new version.
       </PageHeader>
       <DataTable<QuotationDto>
@@ -99,12 +99,12 @@ const emptySheet = (): CostSheet => ({ rmCost: '0', pmCost: '0', conversionCost:
 
 const GAP_TEXT: Record<CostGap['code'], string> = {
   NO_APPROVED_FORMULA: 'the product has no approved formula',
-  CURRENCY_NOT_PKR: 'receipt costs are in PKR; enter the cost in this currency by hand',
+  CURRENCY_NOT_PKR: 'lot costs are in PKR; enter the cost in this currency by hand',
   UNIT_NOT_CONVERTIBLE: 'no unit conversion',
-  NO_RECEIPT_COST: 'no posted receipt cost',
+  NO_RECEIPT_COST: 'never received (no lot cost)',
   NO_MATERIALS: 'the formula has no materials of this kind',
 };
-/** One line per gap, e.g. "PM: PM-CARTON — no posted receipt cost". */
+/** One line per gap, e.g. "PM: PM-CARTON — never received (no lot cost)". */
 function gapText(gaps: CostGap[], bucket?: 'RM' | 'PM'): string[] {
   return gaps
     .filter((g) => !bucket || !g.bucket || g.bucket === bucket)
@@ -213,7 +213,7 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
             title: 'Formula',
             width: 60,
             render: (_, l) => (
-              <Tooltip title="Fill RM and PM from the approved formula × latest receipt costs">
+              <Tooltip title="Fill RM and PM from the approved formula × latest lot costs (incl. landed cost)">
                 <Button aria-label="Fill RM and PM from the formula" icon={<CalculatorOutlined />} disabled={!l.itemId || !l.uomId} onClick={() => void fillFromFormula(l)} />
               </Tooltip>
             ),

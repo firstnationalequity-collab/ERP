@@ -190,6 +190,17 @@ export async function unbilledOrders(q: Queryable, companyId: string, customerId
   return rows.rows[0]?.v ?? '0.00';
 }
 
+/** The customer's other orders on ON_CREDIT_HOLD, oldest first, with their amount in PKR at their confirm rate. */
+export async function heldOrders(q: Queryable, companyId: string, customerId: string, exceptOrderId: string) {
+  const rows = await q.execute<{ id: string; doc_no: string; order_date: string; currency: string; total_amount: string; amount_pkr: string }>(sql`
+    SELECT o.id::text AS id, o.doc_no, to_char(o.order_date, 'YYYY-MM-DD') AS order_date, o.currency, o.total_amount::text AS total_amount,
+           round(o.total_amount * o.exchange_rate, 2)::numeric(18,2)::text AS amount_pkr
+      FROM sales.sales_orders o
+     WHERE o.company_id = ${companyId} AND o.customer_id = ${customerId} AND o.id <> ${exceptOrderId} AND o.status = 'ON_CREDIT_HOLD'
+     ORDER BY o.id`);
+  return rows.rows;
+}
+
 export async function insertCreditCheck(q: Queryable, v: Omit<typeof creditChecks.$inferInsert, 'id' | 'companyId'>): Promise<CreditCheckRow> {
   const [row] = await q.insert(creditChecks).values(v).returning();
   if (!row) throw new Error('credit check insert returned no row');

@@ -56,6 +56,7 @@ r.get('/formula-cost', MANAGE, asyncHandler(async (req, res) => { res.json(await
 const ORDERS = requirePermission('sales.order.manage');
 r.get('/orders', VIEW, asyncHandler(async (req, res) => { res.json(await orders.listSalesOrders(authOf(req), SalesOrderListQuery.parse(req.query))); }));
 r.get('/orders/:id', VIEW, asyncHandler(async (req, res) => { res.json(await orders.getSalesOrder(authOf(req), idOf(req))); }));
+r.get('/orders/:id/credit-exposure', VIEW, asyncHandler(async (req, res) => { res.json(await orders.getCreditExposure(authOf(req), idOf(req))); }));
 r.post('/orders', ORDERS, asyncHandler(async (req, res) => {
   res.status(201).json(await orders.createSalesOrder(authOf(req), CreateSalesOrderRequest.parse(req.body)));
 }));

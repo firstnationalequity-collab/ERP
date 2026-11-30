@@ -1,4 +1,4 @@
-// Drizzle description of the `sales` schema. Source of truth: src/db/migrations/0047_sales_quotations.sql, 0048, 0049_sales_orders.sql.
+// Drizzle description of the `sales` schema. Source of truth: src/db/migrations/0047_sales_quotations.sql, 0048, 0049_sales_orders.sql, 0050_credit_release_exposure.sql.
 import { sql } from 'drizzle-orm';
 import { boolean, date, integer, jsonb, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
 import type { CostGap, CostSource, PriceSource, QuotationStatus, SalesOrderStatus } from '@albert/shared';
@@ -109,5 +109,8 @@ export const creditChecks = sales.table('credit_checks', {
   exposure: numeric('exposure', { precision: 18, scale: 2 }).notNull(),
   excess: numeric('excess', { precision: 18, scale: 2 }).notNull(),
   result: text('result').$type<'PASS' | 'HOLD'>().notNull(),
+  kind: text('kind').$type<'CONFIRM' | 'RELEASE'>().notNull(),
+  otherHeldAmount: numeric('other_held_amount', { precision: 18, scale: 2 }),
+  exposureAllReleased: numeric('exposure_all_released', { precision: 18, scale: 2 }),
   ...auditColumns(),
 });

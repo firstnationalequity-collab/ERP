@@ -56,14 +56,18 @@ export interface FormulaCostMaterialDto {
   /** Base units of the material per 1,000 of the line's unit (6 dp, for display). */
   qtyPer1000: string | null;
   baseUomCode: string;
-  /** Latest posted receipt: unit cost per base unit, its date and lot; null when never received. */
+  /**
+   * Latest received lot: its actual unit cost per base unit (receipt price + landed cost; owner 30-11-2026), the
+   * receipt price, the receipt date and the lot; null when never received.
+   */
   unitCost: string | null;
+  receiptUnitCost: string | null;
   receiptDate: string | null;
   lotNo: string | null;
   /** Cost per 1,000 of the line's unit (2 dp); null when it cannot be computed. */
   cost: string | null;
 }
-/** RM / PM per 1,000 of the line's unit from the APPROVED formula × latest receipt costs; null = blank (see gaps). */
+/** RM / PM per 1,000 of the line's unit from the APPROVED formula × latest lot costs; null = blank (see gaps). */
 export interface FormulaCostDto {
   formulaId: string | null;
   formulaVersion: number | null;

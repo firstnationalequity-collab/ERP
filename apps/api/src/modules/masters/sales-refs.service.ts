@@ -90,10 +90,42 @@ export async function salesProducts(q: Queryable, companyId: string, itemIds: st
 }
 
 /**
- * Items on a quotation or order: each an active product; a contract (toll) product only for its own customer
- * (VALIDATION_FAILED). The DB re-checks (sales.assert_item_quotable).
+ * M5 task 5 (0051, agent default PENDING OWNER): a contract (toll) product is quoted or ordered only under a quality
+ * agreement signed (QA-countersigned date on the product) on or before `on`, the document's date
+ * (QUALITY_AGREEMENT_REQUIRED). Own products are not affected. The DB re-checks (sales.assert_quality_agreement).
  */
-export async function assertSalesProducts(q: Queryable, companyId: string, customerId: string, itemIds: string[]): Promise<Map<string, SalesProductRef>> {
+export function assertQualityAgreements(products: Iterable<SalesProductRef>, on: string): void {
+  for (const p of products) {
+    if (p.customerId === null) continue;
+    if (p.qualityAgreementSignedOn === null || p.qualityAgreementSignedOn > on) {
+      throw new AppError(
+        'QUALITY_AGREEMENT_REQUIRED',
+        p.qualityAgreementSignedOn === null
+          ? `${p.code} is a contract product with no signed quality agreement`
+          : `${p.code} is a contract product whose quality agreement was signed on ${p.qualityAgreementSignedOn}, after ${on}`,
+        { itemId: p.itemId, itemCode: p.code, qualityAgreementSignedOn: p.qualityAgreementSignedOn, on },
+      );
+    }
+  }
+}
+
+/** assertQualityAgreements for items already on a document (status moves after DRAFT). */
+export async function assertQualityAgreementsOf(q: Queryable, companyId: string, itemIds: string[], on: string): Promise<void> {
+  assertQualityAgreements((await salesProducts(q, companyId, itemIds)).values(), on);
+}
+
+/**
+ * Items on a quotation or order: each an active product; a contract (toll) product only for its own customer
+ * (VALIDATION_FAILED) and, with `on`, only under a quality agreement signed by then (QUALITY_AGREEMENT_REQUIRED).
+ * The DB re-checks (sales.assert_item_quotable, sales.assert_quality_agreement).
+ */
+export async function assertSalesProducts(
+  q: Queryable,
+  companyId: string,
+  customerId: string,
+  itemIds: string[],
+  on?: string,
+): Promise<Map<string, SalesProductRef>> {
   const found = await salesProducts(q, companyId, itemIds);
   for (const itemId of new Set(itemIds)) {
     const p = found.get(itemId);
@@ -103,6 +135,7 @@ export async function assertSalesProducts(q: Queryable, companyId: string, custo
       throw new AppError('VALIDATION_FAILED', `${p.code} is a contract product of another customer`, { field: 'itemId', id: itemId });
     }
   }
+  if (on !== undefined) assertQualityAgreements(found.values(), on);
   return found;
 }
 

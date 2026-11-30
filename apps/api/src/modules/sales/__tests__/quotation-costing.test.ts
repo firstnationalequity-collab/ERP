@@ -1,5 +1,5 @@
 // Quotation costing (0048; owner request 30-11-2026):
-//   1. RM / PM per 1,000 pre-filled from the APPROVED formula × each material's latest posted receipt unit cost
+//   1. RM / PM per 1,000 pre-filled from the APPROVED formula × each material's latest lot's actual unit cost (landed cost included, owner 30-11)
 //      (engines/costing, read-only); Sales may override; the line stores source + computed value; a material with
 //      no receipt cost leaves its bucket blank and marked.
 //   2. A line priced below its cost sheet adds the Finance Manager step (QUOTATION_BELOW_COST), whatever the band.
@@ -219,7 +219,7 @@ describe('formula cost (engines/costing, read-only)', () => {
     // Per 1,000 tablets: API 0.5 kg × 1,200 = 600; EXC 0.3 kg × 200 = 60 → RM 660. Blisters 100 × 2 = 200 → PM.
     expect(res.body).toMatchObject({ formulaId: ids.formula, formulaVersion: 1, rmCost: '660.00', pmCost: '200.00', gaps: [] });
     expect(res.body.materials).toEqual([
-      expect.objectContaining({ itemCode: 'API-X', bucket: 'RM', qtyPer1000: '0.500000', baseUomCode: 'KG', unitCost: '1200.000000', receiptDate: TODAY, cost: '600.00' }),
+      expect.objectContaining({ itemCode: 'API-X', bucket: 'RM', qtyPer1000: '0.500000', baseUomCode: 'KG', unitCost: '1200.000000', receiptUnitCost: '1200.000000', receiptDate: TODAY, cost: '600.00' }),
       expect.objectContaining({ itemCode: 'EXC-Y', bucket: 'RM', qtyPer1000: '0.300000', unitCost: '200.000000', cost: '60.00' }),
       expect.objectContaining({ itemCode: 'PM-BLISTER', bucket: 'PM', qtyPer1000: '100.000000', unitCost: '2.000000', cost: '200.00' }),
     ]);

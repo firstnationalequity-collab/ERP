@@ -139,6 +139,7 @@ beforeAll(async () => {
       ['cust2', 'METRO', 'ACTIVE', '50000'],
       ['cust3', 'TOWN', 'ACTIVE', '1000000'],
       ['export', 'GULF', 'ACTIVE', '1000000'],
+      ['holdCust', 'HOLDCO', 'ACTIVE', '100000'],
       ['draftCust', 'NEWCO', 'DRAFT', '1000000'],
     ] as const) {
       ids[key] = await one(`INSERT INTO master.customers (code, name, ntn, status, credit_limit) VALUES ($1, $1, '1234567', $2, $3) RETURNING id`, [code, status, limit]);
@@ -347,6 +348,108 @@ describe('confirm runs the credit check (open AR + unbilled confirmed orders + t
   });
 });
 
+describe('credit-hold release shows the customer’s other held orders (owner 2026-11-30, 0050)', () => {
+  it('shows the exposure if all held orders were released, and the release keeps that figure in its credit check', async () => {
+    // HOLDCO, limit 100,000: 60,000 confirmed; then 50,000 and 45,000 both wait on credit hold.
+    const base = await confirmed(order({ customerId: ids.holdCust, lines: [line({ qty: '6000' })] }));
+    expect(base.status).toBe('CONFIRMED');
+    const a = await confirmed(order({ customerId: ids.holdCust, lines: [line({ qty: '5000' })] }));
+    expect(a).toMatchObject({ status: 'ON_CREDIT_HOLD', creditCheck: { kind: 'CONFIRM', exposure: '110000.00', otherHeldAmount: '0.00', exposureAllReleased: '110000.00' } });
+    const b = await confirmed(order({ customerId: ids.holdCust, lines: [line({ qty: '4500' })] }));
+    expect(b).toMatchObject({ status: 'ON_CREDIT_HOLD', creditCheck: { kind: 'CONFIRM', exposure: '105000.00', otherHeldAmount: '50000.00', exposureAllReleased: '155000.00' } });
+
+    // The release screen of A: its own figures, B waiting too, and 155,000 if both were released.
+    const screen = await get('fm', `/sales/orders/${a.id}/credit-exposure`);
+    expectOk(screen);
+    expect(screen.body).toEqual({
+      orderId: a.id,
+      asOf: TODAY,
+      creditLimit: '100000.00',
+      openAr: '0.00',
+      unbilledOrders: '60000.00',
+      orderAmount: '50000.00',
+      exposure: '110000.00',
+      excess: '10000.00',
+      otherHeld: [{ id: b.id, docNo: b.docNo, orderDate: TODAY, currency: 'PKR', totalAmount: '45000.00', amountPkr: '45000.00' }],
+      otherHeldAmount: '45000.00',
+      exposureAllReleased: '155000.00',
+      excessAllReleased: '55000.00',
+    });
+    // Only for an order on credit hold.
+    expectError(await get('fm', `/sales/orders/${base.id}/credit-exposure`), 409, 'INVALID_TRANSITION');
+    expectError(await get('fm', '/sales/orders/999999/credit-exposure'), 404, 'NOT_FOUND');
+
+    // Released by the Finance Manager: a RELEASE check with today's figures and the all-released exposure.
+    expectOk(await approve(a.approvalId as string, 'fm'));
+    const released = (await get('se', `/sales/orders/${a.id}`)).body;
+    expect(released).toMatchObject({ status: 'CONFIRMED' });
+    expect(released.creditCheck).toMatchObject({
+      kind: 'RELEASE',
+      checkedOn: TODAY,
+      checkedBy: userIds.fm,
+      unbilledOrders: '60000.00',
+      orderAmount: '50000.00',
+      exposure: '110000.00',
+      excess: '10000.00',
+      result: 'HOLD',
+      otherHeldAmount: '45000.00',
+      exposureAllReleased: '155000.00',
+    });
+    const { rows } = await client.query<{ kind: string; n: number }>(
+      `SELECT kind, count(*)::int AS n FROM sales.credit_checks WHERE order_id = $1 GROUP BY kind ORDER BY kind`,
+      [a.id],
+    );
+    expect(rows).toEqual([{ kind: 'CONFIRM', n: 1 }, { kind: 'RELEASE', n: 1 }]);
+    const { rows: why } = await client.query<{ reason: string }>(
+      `SELECT reason FROM core.status_history WHERE entity_table = 'sales.sales_orders' AND entity_id = $1 AND to_status = 'CONFIRMED'`,
+      [a.id],
+    );
+    expect(why[0]!.reason).toMatch(/exposure 110000\.00; 155000\.00 if all 2 held orders were released/);
+
+    // B now: A counts as unbilled, nothing else is held.
+    expect((await get('fm', `/sales/orders/${b.id}/credit-exposure`)).body).toMatchObject({
+      unbilledOrders: '110000.00',
+      exposure: '155000.00',
+      otherHeld: [],
+      otherHeldAmount: '0.00',
+      exposureAllReleased: '155000.00',
+      excessAllReleased: '55000.00',
+    });
+  });
+
+  it('the database releases a hold only with a matching RELEASE check, then only through the approval', async () => {
+    const held = await confirmed(order({ customerId: ids.holdCust, lines: [line({ qty: '100' })] }));
+    expect(held.status).toBe('ON_CREDIT_HOLD');
+    const release = `UPDATE sales.sales_orders SET status = 'CONFIRMED' WHERE id = $1`;
+    const releaseCheck = (exposure: string, otherHeld: string | null, all: string | null) =>
+      client.query(
+        `INSERT INTO sales.credit_checks (order_id, checked_on, credit_limit, open_ar, unbilled_orders, order_amount, exposure, excess, result,
+                                          kind, other_held_amount, exposure_all_released)
+         VALUES ($1, $2, 100000, 0, $3::numeric - 1000, 1000, $3, $3::numeric - 100000, 'HOLD', 'RELEASE', $4, $5)`,
+        [held.id, TODAY, exposure, otherHeld, all],
+      );
+    const attempt = (work: () => Promise<unknown>) =>
+      inTx(userIds.fm!, async () => {
+        await work();
+        await history('sales.sales_orders', held.id as string, 'ON_CREDIT_HOLD', 'CONFIRMED', userIds.fm);
+        await client.query(release, [held.id]);
+      });
+    // No release check (only the confirm check).
+    await expect(attempt(async () => undefined)).rejects.toThrow(/CREDIT_CHECK_REQUIRED/);
+    // A release check must carry the other held orders.
+    await expect(inTx(userIds.fm!, () => releaseCheck('111000.00', null, null))).rejects.toThrow(/credit_checks_release_figures_check/);
+    // Unbilled 110,000 (60,000 + A) + this 1,000 = 111,000, but B (45,000, still held) left out: does not match.
+    await expect(attempt(() => releaseCheck('111000.00', '0.00', '111000.00'))).rejects.toThrow(/CREDIT_CHECK_REQUIRED/);
+    // Matching figures (111,000; 156,000 with B) but no approval.
+    const exposure = (await get('fm', `/sales/orders/${held.id}/credit-exposure`)).body as Body;
+    expect(exposure).toMatchObject({ exposure: '111000.00', otherHeldAmount: '45000.00', exposureAllReleased: '156000.00' });
+    await expect(
+      attempt(() => releaseCheck(exposure.exposure as string, exposure.otherHeldAmount as string, exposure.exposureAllReleased as string)),
+    ).rejects.toThrow(/SEGREGATION_OF_DUTIES/);
+    expect((await get('se', `/sales/orders/${held.id}`)).body.status).toBe('ON_CREDIT_HOLD');
+  });
+});
+
 describe('cancel while nothing is dispatched', () => {
   it('cancels a held order (its approval withdrawn) and a confirmed one; a cancelled order no longer counts', async () => {
     const o = await post('se', '/sales/orders', order({ customerId: ids.cust3, lines: [line({ qty: '90000' })] })); // 900,000
@@ -385,8 +488,9 @@ describe('the database refuses the shortcuts (0049)', () => {
     await expect(
       inTx('1', async () => {
         await client.query(
-          `INSERT INTO sales.credit_checks (order_id, checked_on, credit_limit, open_ar, unbilled_orders, order_amount, exposure, excess, result)
-           VALUES ($1, $2, 1000000, 0, 0, 100, 100, 0, 'PASS')`,
+          `INSERT INTO sales.credit_checks (order_id, checked_on, credit_limit, open_ar, unbilled_orders, order_amount, exposure, excess, result,
+                                            kind, other_held_amount, exposure_all_released)
+           VALUES ($1, $2, 1000000, 0, 0, 100, 100, 0, 'PASS', 'CONFIRM', 0, 100)`,
           [draft.id, TODAY],
         );
         await history('sales.sales_orders', draft.id as string, 'DRAFT', 'CONFIRMED');

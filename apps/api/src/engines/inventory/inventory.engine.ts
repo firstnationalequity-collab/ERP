@@ -1313,23 +1313,40 @@ export async function markLotByDate(tx: Tx, actor: Actor, lotId: string, today: 
   return { lotId: lot.id, lotNo: lot.lotNo, from: lot.status, to, historyId: moved.historyId, onHand: quantity(onHand) };
 }
 
-export interface ReceiptCost {
+export interface LotCost {
   itemId: string;
   movementId: string;
   lotId: string;
   lotNo: string;
+  /** The receipt's date. */
   date: string;
-  /** Per base unit of the item (6 dp). */
+  /**
+   * The lot's actual unit cost now, per base unit (6 dp): the receipt price plus capitalised landed cost and every
+   * later landed-cost bill or correction that went into the lot (postValueAdjustment resets inv.lots.unit_cost).
+   */
   unitCost: string;
+  /** The receipt movement's unit cost (the price received at, landed cost known at GRN included). */
+  receiptUnitCost: string;
 }
 
 /**
- * Read-only, for cost estimates: per item, the unit cost of its latest posted receipt on or before `on` (own lots
- * only, reversed receipts left out). Items never received are missing from the map.
+ * Read-only, for cost estimates (owner 30-11-2026): per item, the latest own lot received on or before `on` (posted
+ * receipt, not a reversal and not reversed) and that lot's actual unit cost now. Items never received are missing.
  */
-export async function latestReceiptCosts(q: Queryable, companyId: string, itemIds: string[], on: string): Promise<Map<string, ReceiptCost>> {
+export async function latestLotCosts(q: Queryable, companyId: string, itemIds: string[], on: string): Promise<Map<string, LotCost>> {
   const rows = await repo.latestReceipts(q, companyId, [...new Set(itemIds)], on);
   return new Map(
-    rows.map((r) => [r.item_id, { itemId: r.item_id, movementId: r.movement_id, lotId: r.lot_id, lotNo: r.lot_no, date: r.movement_date, unitCost: unitRate(r.unit_cost) }]),
+    rows.map((r) => [
+      r.item_id,
+      {
+        itemId: r.item_id,
+        movementId: r.movement_id,
+        lotId: r.lot_id,
+        lotNo: r.lot_no,
+        date: r.movement_date,
+        unitCost: unitRate(r.lot_unit_cost),
+        receiptUnitCost: unitRate(r.receipt_unit_cost),
+      },
+    ]),
   );
 }

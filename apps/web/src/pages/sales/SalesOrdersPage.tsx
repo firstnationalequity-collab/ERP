@@ -1,15 +1,18 @@
 // Sales orders (M5 task 4; 0049): prices come from an ACCEPTED quotation or the price list (never typed); Confirm
 // runs the credit check (open AR + unbilled confirmed orders + this order vs the limit); over the limit the order
-// waits on ON_CREDIT_HOLD until the Finance Manager approves it in "My approvals". `creditHold` = the hold queue.
+// waits on ON_CREDIT_HOLD until the Finance Manager releases it (here or in "My approvals"). `creditHold` = the hold
+// queue. Owner 30-11-2026 (0050): the release screen shows the customer's other held orders and the exposure if all
+// were released; the release keeps that figure in its credit check.
 import { useState } from 'react';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
 import {
   CreateSalesOrderRequest,
   SalesOrderStatus,
+  type CreditExposureDto,
+  type HeldOrderDto,
   type Page,
   type QuotationDto,
   type SalesOrderDto,
@@ -18,6 +21,7 @@ import {
 import { api, errorText, newIdempotencyKey } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { DataTable, statusFilter } from '../../components/DataTable';
+import { ESignModal, type ESignResult } from '../../components/ESignModal';
 import { PageHeader } from '../../components/PageHeader';
 import { ReasonModal } from '../../components/ReasonModal';
 import { RefSelect } from '../../components/RefSelect';
@@ -43,7 +47,7 @@ export function SalesOrdersPage({ creditHold = false }: { creditHold?: boolean }
         extra={!creditHold && can('sales.order.manage') && <Button type="primary" onClick={() => setEditing('new')}>New order</Button>}
       >
         {creditHold
-          ? 'Orders over their customer’s credit limit. Open one to see the check (open AR + unbilled confirmed orders + this order); approve or reject it in My approvals.'
+          ? 'Orders over their customer’s credit limit. Open one to see today’s exposure, the customer’s other held orders and the exposure if all were released; release or reject it there or in My approvals.'
           : 'Prices come from an accepted quotation or the price list on the order date. Confirm runs the credit check: within the limit the order is CONFIRMED, over it it waits on ON_CREDIT_HOLD for the Finance Manager.'}
       </PageHeader>
       <DataTable<SalesOrderDto>
@@ -214,15 +218,29 @@ function OrderEditor({ order, onClose, onSaved }: { order: SalesOrderDto | null;
 function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): void; onEdit(o: SalesOrderDto): void; onChanged(): Promise<void> }) {
   const { can } = useAuth();
   const { message, modal } = App.useApp();
-  const navigate = useNavigate();
   const qc = useQueryClient();
   const detail = useQuery({ queryKey: [...qKey, 'detail', id], queryFn: () => api<SalesOrderDto>(`/sales/orders/${id}`) });
   const [cancelling, setCancelling] = useState(false);
+  const [decision, setDecision] = useState<'approve' | 'reject' | null>(null);
   const o = detail.data;
+  const onHold = o?.status === 'ON_CREDIT_HOLD';
+  const exposure = useQuery({
+    queryKey: [...qKey, 'exposure', id],
+    queryFn: () => api<CreditExposureDto>(`/sales/orders/${id}/credit-exposure`),
+    enabled: onHold,
+  });
   const manage = can('sales.order.manage');
+  const releaser = can('sales.order.credit_override');
   const reload = async () => {
     await qc.invalidateQueries({ queryKey: qKey });
     await onChanged();
+  };
+  const decide = async (r: ESignResult) => {
+    if (!o?.approvalId || !decision) return;
+    await api(`/core/approvals/${o.approvalId}/${decision}`, { method: 'POST', body: { signature: r.signature }, idempotencyKey: newIdempotencyKey() });
+    void message.success(decision === 'approve' ? 'Credit hold released' : 'Rejected: the order is back in DRAFT');
+    setDecision(null);
+    await reload();
   };
   const confirm = () =>
     modal.confirm({
@@ -252,7 +270,8 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
           <Space>
             {manage && o.status === 'DRAFT' && <Button onClick={() => onEdit(o)}>Edit</Button>}
             {manage && o.status === 'DRAFT' && <Button type="primary" onClick={confirm}>Confirm</Button>}
-            {o.status === 'ON_CREDIT_HOLD' && can('sales.order.credit_override') && <Button type="primary" onClick={() => navigate('/approvals')}>Decide in My approvals</Button>}
+            {onHold && releaser && o.approvalId && <Button type="primary" onClick={() => setDecision('approve')}>Release</Button>}
+            {onHold && releaser && o.approvalId && <Button onClick={() => setDecision('reject')}>Reject</Button>}
             {manage && ['DRAFT', 'ON_CREDIT_HOLD', 'CONFIRMED'].includes(o.status) && <Button danger onClick={() => setCancelling(true)}>Cancel order</Button>}
           </Space>
         )
@@ -274,7 +293,7 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
           {chk && (
             <>
               <Typography.Title level={5} style={{ marginTop: 16 }}>
-                Credit check of {formatDate(chk.checkedOn)} by {chk.checkedByName} <Tag color={chk.result === 'PASS' ? 'green' : 'red'}>{chk.result === 'PASS' ? 'Within limit' : 'Over limit'}</Tag>
+                {chk.kind === 'RELEASE' ? 'Released' : 'Credit check'} of {formatDate(chk.checkedOn)} by {chk.checkedByName} <Tag color={chk.result === 'PASS' ? 'green' : 'red'}>{chk.result === 'PASS' ? 'Within limit' : 'Over limit'}</Tag>
               </Typography.Title>
               <Descriptions size="small" column={3} bordered>
                 <Descriptions.Item label="Open AR">{formatDecimal(chk.openAr)}</Descriptions.Item>
@@ -283,11 +302,15 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
                 <Descriptions.Item label="Exposure">{formatDecimal(chk.exposure)}</Descriptions.Item>
                 <Descriptions.Item label="Credit limit">{formatDecimal(chk.creditLimit)}</Descriptions.Item>
                 <Descriptions.Item label="Over by">{formatDecimal(chk.excess)}</Descriptions.Item>
+                {chk.otherHeldAmount !== null && <Descriptions.Item label="Other held orders">{formatDecimal(chk.otherHeldAmount)}</Descriptions.Item>}
+                {chk.exposureAllReleased !== null && <Descriptions.Item label="Exposure if all released">{formatDecimal(chk.exposureAllReleased)}</Descriptions.Item>}
               </Descriptions>
             </>
           )}
-          {o.status === 'ON_CREDIT_HOLD' && (
-            <Alert style={{ marginTop: 12 }} type="warning" showIcon message="On credit hold: the Finance Manager approves or rejects it in My approvals. Whoever created or confirmed it cannot." />
+          {onHold && exposure.data && <ReleaseExposure e={exposure.data} />}
+          {onHold && exposure.error && <Alert style={{ marginTop: 12 }} type="error" showIcon message={errorText(exposure.error)} />}
+          {onHold && (
+            <Alert style={{ marginTop: 12 }} type="warning" showIcon message="On credit hold: the Finance Manager releases or rejects it (here or in My approvals). Whoever created or confirmed it cannot." />
           )}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Lines</Typography.Title>
           <Table<SalesOrderLineDto>
@@ -304,6 +327,19 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
               { title: 'Amount', render: (_, l) => formatDecimal(l.lineAmount) },
               { title: 'Dispatched', render: (_, l) => formatDecimal(l.dispatchedQty, 4) },
             ]}
+          />
+          <ESignModal
+            open={decision !== null}
+            title={decision === 'approve' ? `Release ${o.docNo} from credit hold` : `Reject the credit hold of ${o.docNo}`}
+            meaning={decision === 'approve' ? 'APPROVED' : 'REJECTED'}
+            summary={
+              decision === 'approve' && exposure.data
+                ? `Exposure after release ${formatDecimal(exposure.data.exposure)} against a limit of ${formatDecimal(exposure.data.creditLimit)}; ${formatDecimal(exposure.data.exposureAllReleased)} if all ${exposure.data.otherHeld.length + 1} held orders of the customer were released.`
+                : 'The order goes back to DRAFT so Sales can reduce it.'
+            }
+            okText={decision === 'approve' ? 'Release' : 'Reject'}
+            onCancel={() => setDecision(null)}
+            onSubmit={decide}
           />
           <ReasonModal
             open={cancelling}
@@ -322,5 +358,45 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
         </>
       )}
     </Drawer>
+  );
+}
+
+/** The release screen (owner 30-11-2026): today's exposure, the customer's other held orders, and all of them released. */
+function ReleaseExposure({ e }: { e: CreditExposureDto }) {
+  return (
+    <>
+      <Typography.Title level={5} style={{ marginTop: 16 }}>
+        If released today ({formatDate(e.asOf)})
+      </Typography.Title>
+      <Descriptions size="small" column={3} bordered>
+        <Descriptions.Item label="Open AR">{formatDecimal(e.openAr)}</Descriptions.Item>
+        <Descriptions.Item label="Unbilled confirmed orders">{formatDecimal(e.unbilledOrders)}</Descriptions.Item>
+        <Descriptions.Item label="This order (PKR)">{formatDecimal(e.orderAmount)}</Descriptions.Item>
+        <Descriptions.Item label="Exposure">{formatDecimal(e.exposure)}</Descriptions.Item>
+        <Descriptions.Item label="Credit limit">{formatDecimal(e.creditLimit)}</Descriptions.Item>
+        <Descriptions.Item label="Over by">{formatDecimal(e.excess)}</Descriptions.Item>
+      </Descriptions>
+      <Typography.Title level={5} style={{ marginTop: 16 }}>
+        Other orders of this customer on credit hold
+      </Typography.Title>
+      <Table<HeldOrderDto>
+        rowKey="id"
+        size="small"
+        pagination={false}
+        dataSource={e.otherHeld}
+        locale={{ emptyText: 'None: this is the only held order' }}
+        columns={[
+          { title: 'Order', dataIndex: 'docNo' },
+          { title: 'Date', render: (_, h) => formatDate(h.orderDate) },
+          { title: 'Total', render: (_, h) => `${h.currency} ${formatDecimal(h.totalAmount)}` },
+          { title: 'PKR', render: (_, h) => formatDecimal(h.amountPkr) },
+        ]}
+      />
+      <Descriptions size="small" column={3} bordered style={{ marginTop: 12 }}>
+        <Descriptions.Item label="Other held orders">{formatDecimal(e.otherHeldAmount)}</Descriptions.Item>
+        <Descriptions.Item label="Exposure if all released">{formatDecimal(e.exposureAllReleased)}</Descriptions.Item>
+        <Descriptions.Item label="Over the limit by">{formatDecimal(e.excessAllReleased)}</Descriptions.Item>
+      </Descriptions>
+    </>
   );
 }

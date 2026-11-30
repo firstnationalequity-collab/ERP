@@ -270,7 +270,8 @@ describe('quotations (sales.quotation.manage)', () => {
     expectError(await post('se', '/sales/quotations', quote({ customerId: ids.draftCust })), 422, 'CUSTOMER_NOT_ACTIVE');
     expectError(await post('se', '/sales/quotations', quote({ lines: [tabLine({ itemId: ids.fgBare })] })), 400, 'VALIDATION_FAILED');
     expectError(await post('se', '/sales/quotations', quote({ lines: [tabLine({ itemId: ids.fgToll })] })), 400, 'VALIDATION_FAILED'); // another customer's contract product
-    expectOk(await post('se', '/sales/quotations', quote({ customerId: ids.toll, lines: [tabLine({ itemId: ids.fgToll })] })), 201);
+    // Its own customer, but no signed quality agreement (M5 task 5, 0051; quality-agreement.test.ts).
+    expectError(await post('se', '/sales/quotations', quote({ customerId: ids.toll, lines: [tabLine({ itemId: ids.fgToll })] })), 422, 'QUALITY_AGREEMENT_REQUIRED');
     expectError(await post('se', '/sales/quotations', quote({ lines: [tabLine({ uomId: ids.kg })] })), 400, 'VALIDATION_FAILED');
     // The MRP caps every PKR price: 15.00 per tablet, 150 per pack.
     expectError(await post('se', '/sales/quotations', quote({ lines: [tabLine({ unitPrice: '15.01' })] })), 422, 'PRICE_ABOVE_MRP');

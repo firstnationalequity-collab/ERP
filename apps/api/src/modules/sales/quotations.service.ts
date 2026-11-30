@@ -35,6 +35,7 @@ import { checkMrp, priceOn, type MrpCheck } from '../masters/catalog.service';
 import { formulaCostPer1000 } from '../../engines/costing';
 import {
   assertSalesCustomer,
+  assertQualityAgreementsOf,
   assertSalesProducts,
   assertSalesUnit,
   priceListCodes,
@@ -269,7 +270,7 @@ async function prepare(q: Queryable, auth: AuthContext, header: HeaderInput, lin
     throw new AppError('VALIDATION_FAILED', `A quotation is valid for at most ${MAX_VALIDITY_DAYS} days`, { field: 'validUntil' });
   }
   await assertSalesCustomer(q, auth.companyId, header.customerId);
-  const products = await assertSalesProducts(q, auth.companyId, header.customerId, lines.map((l) => l.itemId));
+  const products = await assertSalesProducts(q, auth.companyId, header.customerId, lines.map((l) => l.itemId), today);
   const rows: repo.QuotationLineValues[] = [];
   let belowCost = false;
   for (const [i, l] of lines.entries()) {
@@ -460,6 +461,7 @@ registerApprovalHandler(QUOTATION_APPROVAL_DOC_TYPE, {
     assertValid(row);
     await assertSalesCustomer(tx, actor.companyId, row.customerId);
     await assertWithinMrp(tx, row);
+    await assertQualityAgreementsOf(tx, actor.companyId, (await repo.quotationLinesOf(tx, [row.id])).map((l) => l.itemId), row.quotationDate);
     await transition(tx, QuotationMoves, { entityId: row.id, to: 'APPROVED', actor });
   },
   async onRejected(tx, approval, actor, reason) {
@@ -475,7 +477,10 @@ async function move(auth: AuthContext, id: string, to: 'SENT' | 'ACCEPTED' | 'LO
     const row = await lockQuotation(tx, auth.companyId, id);
     await assertLatest(tx, row);
     assertStatus(row, ...from[to]);
-    if (to !== 'LOST') assertValid(row);
+    if (to !== 'LOST') {
+      assertValid(row);
+      await assertQualityAgreementsOf(tx, auth.companyId, (await repo.quotationLinesOf(tx, [id])).map((l) => l.itemId), row.quotationDate);
+    }
     await transition(tx, QuotationMoves, { entityId: id, to, actor: auth, reason });
   });
   return getQuotation(auth, id);
@@ -550,7 +555,7 @@ export async function reviseQuotation(auth: AuthContext, id: string, reason: str
 
 /**
  * The formula cost of a product in a unit, for pre-filling a cost sheet (read-only; engines/costing): RM and PM per
- * 1,000 from the APPROVED formula × the latest receipt costs today. Blank (null) buckets are marked in `gaps`.
+ * 1,000 from the APPROVED formula × the latest lot costs today (landed cost included). Blank (null) buckets are marked in `gaps`.
  */
 export async function formulaCost(auth: AuthContext, query: FormulaCostQuery): Promise<FormulaCostDto> {
   const product = (await salesProducts(db, auth.companyId, [query.itemId])).get(query.itemId);

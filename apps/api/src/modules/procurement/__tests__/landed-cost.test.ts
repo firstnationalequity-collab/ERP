@@ -13,7 +13,8 @@ import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { systemContext, withTransaction } from '../../../db/client';
 import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import type { Actor } from '../../../core/transition/transition';
-import { postMovement, postValueAdjustment } from '../../../engines/inventory';
+import { latestLotCosts, postMovement, postValueAdjustment } from '../../../engines/inventory';
+import { formulaCostPer1000 } from '../../../engines/costing';
 import { postStockJournal } from '../../../engines/posting';
 import { allocateCharge, splitByWeights } from '../landed-costs.service';
 
@@ -29,7 +30,7 @@ const GRN_DATE = '2026-11-24';
 const BILL_DATE = '2026-11-25';
 let keyNo = 0;
 
-function call(who: string, method: 'get' | 'post' | 'patch', url: string, body?: object) {
+function call(who: string, method: 'get' | 'post' | 'patch' | 'put', url: string, body?: object) {
   const r = request(app)[method](`/api/v1${url}`).set('Authorization', `Bearer ${tokens[who]}`);
   return body ? r.send(body) : r;
 }
@@ -212,6 +213,7 @@ beforeAll(async () => {
     ['wm', ['WAREHOUSE_MANAGER']],
     ['qa', ['QA_MANAGER']],
     ['buyfm', ['PURCHASE_OFFICER', 'FINANCE_MANAGER']],
+    ['pdm', ['PRODUCTION_MANAGER']],
   ] as const) {
     users[name] = await createTestUser({ username: `lc_${name}`, roleCodes: [...roles] });
     const res = await request(app).post('/api/v1/core/auth/login').send({ username: `lc_${name}`, password: TEST_PASSWORD });
@@ -688,5 +690,55 @@ describe('GRN posting re-checks the vendor after a reversal (owner 2026-11-25, 4
     expect((await call('pm', 'post', `/master/vendors/${vendorId}/deactivate`, { reason: 'Vendor stopped trading' })).status).toBe(200);
     const res = await act('store', `/purch/grns/${again.id}/post`);
     expect([res.status, res.body.error.code]).toEqual([422, 'VENDOR_NOT_ACTIVE']);
+  });
+});
+
+// ---------------------------------------------------------------- owner 2026-11-30: quotation cost = the lot's actual cost
+
+describe("quotation formula cost reads the latest lot's actual cost, landed cost included (owner 2026-11-30)", () => {
+  it('an import material with duty and freight costs more than its receipt price; a later bill and its correction follow the lot', async () => {
+    // FG-IMP: a batch of 1,000 kg takes 1 kg of API-1, so RM per 1,000 kg = one kg of API-1 at its lot cost.
+    const fg = await item('FG-IMP', 'FG');
+    const product = await inTx('1', () => one(`INSERT INTO master.products (item_id) VALUES ($1) RETURNING id`, [fg]));
+    const f = await call('pdm', 'post', '/master/formulas', { productId: product, batchSize: '1000', batchUomId: ids.uom });
+    expect([f.status, f.body.error]).toEqual([201, undefined]);
+    const lines = [{ itemId: ids.api1, qtyPerBatch: '1', uomId: ids.uom }];
+    expect((await call('pdm', 'put', `/master/formulas/${f.body.id}/lines`, { lines })).status).toBe(200);
+    const sub = await call('pdm', 'post', `/master/formulas/${f.body.id}/submit`, {});
+    expect([sub.status, sub.body.error]).toEqual([200, undefined]);
+    expect((await call('qa', 'post', `/core/approvals/${sub.body.approvalId}/approve`, sign('APPROVED', 'Formula checked'))).status).toBe(200);
+
+    // Import: 10 kg at USD 10 × 280 = PKR 2,800 / kg; customs duty 5,000 (GD) and freight 1,000 with the GRN → 3,400 / kg.
+    const po = await approvedPo([{ itemId: ids.api1!, qty: '10', unitPrice: '10' }], { vendorId: ids.usdVendor, currency: 'USD' });
+    const dates = { mfrBatchNo: 'MB-IMP', mfgDate: '2026-06-01', expiryDate: '2028-05-31', retestDate: '2027-05-31' };
+    const grn = await draftGrn(po.id, [{ poLineId: po.lineIds[0], qty: '10', approvedSourceId: ids.src1, ...dates }]);
+    const gd = [{ poLineId: po.lineIds[0], gdAmount: '5000' }];
+    const cd = await call('buyer', 'post', '/purch/landed-costs', charge(grn.id, 'CD', '5000', { basis: 'GD_AMOUNTS', inputs: gd, vendorId: ids.customs }));
+    const fr = await call('buyer', 'post', '/purch/landed-costs', charge(grn.id, 'FREIGHT', '1000', { basis: 'WEIGHT', inputs: [{ poLineId: po.lineIds[0], weightKg: '25' }] }));
+    expect([cd.status, fr.status]).toEqual([201, 201]);
+    const posted = await postGrn(grn.id);
+    const lotId = posted.lines[0]!.lotId;
+
+    const on = tomorrow();
+    const costNow = () => withTransaction(systemContext('test'), (tx) => formulaCostPer1000(tx, '1', { itemId: fg, uomId: ids.uom!, currency: 'PKR', on }));
+    const lotCost = (await withTransaction(systemContext('test'), (tx) => latestLotCosts(tx, '1', [ids.api1!], on))).get(ids.api1!);
+    expect(lotCost).toMatchObject({ lotId, unitCost: '3400.000000', receiptUnitCost: '2800.000000', date: GRN_DATE });
+    const first = await costNow();
+    expect(first).toMatchObject({ rmCost: '3400.00', gaps: [{ code: 'NO_MATERIALS', bucket: 'PM' }] });
+    expect(first.materials[0]).toMatchObject({ itemCode: 'API-1', unitCost: '3400.000000', receiptUnitCost: '2800.000000', lotNo: posted.lines[0]!.lotNo, cost: '3400.00' });
+
+    // A later clearing bill of 2,000 on the lot (all still held) → 3,600 / kg.
+    const bill = await call('buyer', 'post', '/purch/landed-costs', charge(grn.id, 'CLEARING', '2000', { chargeDate: BILL_DATE, vendorId: ids.vendor }));
+    expect(bill.status).toBe(201);
+    expect((await act('buyer', `/purch/landed-costs/${bill.body.id}/post`)).status).toBe(200);
+    expect((await costNow()).rmCost).toBe('3600.00');
+
+    // Its correction (credit note of 500, Finance Manager e-signature) → 3,550 / kg.
+    const c = await correct('buyer', bill.body.id, '-500');
+    expect(c.status).toBe(201);
+    expect((await approve('fm', c.body.id)).status).toBe(200);
+    expect((await costNow()).rmCost).toBe('3550.00');
+    expect(await lotOf(lotId)).toMatchObject({ unit_cost: '3550.000000', value: '35500.00' });
+    await glEqualsLedger();
   });
 });

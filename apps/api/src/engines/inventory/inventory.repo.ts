@@ -316,9 +316,17 @@ export async function lotsWithDatesReached(q: Queryable, today: string): Promise
  */
 export async function latestReceipts(q: Queryable, companyId: string, itemIds: string[], on: string) {
   if (itemIds.length === 0) return [];
-  const rows = await q.execute<{ item_id: string; movement_id: string; lot_id: string; lot_no: string; movement_date: string; unit_cost: string }>(sql`
+  const rows = await q.execute<{
+    item_id: string;
+    movement_id: string;
+    lot_id: string;
+    lot_no: string;
+    movement_date: string;
+    lot_unit_cost: string;
+    receipt_unit_cost: string;
+  }>(sql`
     SELECT DISTINCT ON (l.item_id) l.item_id::text AS item_id, m.id::text AS movement_id, l.id::text AS lot_id, l.lot_no,
-           to_char(m.movement_date, 'YYYY-MM-DD') AS movement_date, m.unit_cost::text AS unit_cost
+           to_char(m.movement_date, 'YYYY-MM-DD') AS movement_date, l.unit_cost::text AS lot_unit_cost, m.unit_cost::text AS receipt_unit_cost
       FROM ${stockMovements} m
       JOIN ${lots} l ON l.id = m.lot_id
      WHERE l.company_id = ${companyId} AND l.item_id IN (${sql.join(itemIds.map((id) => sql`${id}`), sql`, `)})

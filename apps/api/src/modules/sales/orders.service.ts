@@ -8,12 +8,15 @@
 //     exposure = open AR (GL, ACCOUNTS_RECEIVABLE of the customer) + unbilled confirmed orders + this order in PKR
 //     (exports at fin.exchange_rates on the order date: rateOn); exposure ≤ credit limit → CONFIRMED.
 //   Segregation (rule 9): whoever created or confirmed the order approves no step of its credit hold.
+//   Release (owner 30-11-2026, 0050): the release screen shows the customer's other ON_CREDIT_HOLD orders and the
+//   exposure if all were released (getCreditExposure); the release writes a RELEASE credit check with that figure.
 // The DB re-checks all of it (sales.guard_sales_orders recomputes the exposure; sales.guard_sales_order_lines).
 import { Decimal } from 'decimal.js';
 import {
   SalesOrderStatus,
   type CreateSalesOrderRequest,
   type CreditCheckDto,
+  type CreditExposureDto,
   type Page,
   type SalesOrderDto,
   type SalesOrderLineDto,
@@ -31,7 +34,7 @@ import { userNames } from '../../core/access/access.service';
 import { customerBalance } from '../../engines/posting';
 import { checkMrp, priceOn } from '../masters/catalog.service';
 import { rateOn } from '../finance/rates.service';
-import { assertSalesCustomer, assertSalesProducts, assertSalesUnit, priceListCodes, salesCustomers, salesProducts, uomCodes } from '../masters/sales-refs.service';
+import { assertQualityAgreementsOf, assertSalesCustomer, assertSalesProducts, assertSalesUnit, priceListCodes, salesCustomers, salesProducts, uomCodes } from '../masters/sales-refs.service';
 import * as repo from './sales.repo';
 
 export const SALES_ORDER_TABLE = 'sales.sales_orders';
@@ -85,6 +88,37 @@ export function creditFigures(v: { creditLimit: string; openAr: string; unbilled
   };
 }
 
+/** The customer's other held orders on top of an exposure: what Finance would carry if all were released. */
+export function allReleased(v: { creditLimit: string; exposure: string; otherHeld: { amountPkr: string }[] }) {
+  const other = v.otherHeld.reduce((sum, o) => sum.plus(o.amountPkr), new Decimal(0));
+  const all = D(v.exposure).plus(other);
+  return {
+    otherHeldAmount: fixed(other, 2),
+    exposureAllReleased: fixed(all, 2),
+    excessAllReleased: fixed(Decimal.max(0, all.minus(v.creditLimit)), 2),
+  };
+}
+
+/** Today's figures for releasing a held order (its amount in PKR at its confirm rate) and the customer's other held orders. */
+async function releaseFigures(q: Queryable, companyId: string, row: repo.SalesOrderRow) {
+  const customer = await assertSalesCustomer(q, companyId, row.customerId);
+  const figures = creditFigures({
+    creditLimit: customer.creditLimit,
+    openAr: await customerBalance(q, companyId, 'ACCOUNTS_RECEIVABLE', row.customerId),
+    unbilledOrders: await repo.unbilledOrders(q, companyId, row.customerId, row.id),
+    orderAmount: fixed(D(row.totalAmount).times(row.exchangeRate), 2),
+  });
+  const otherHeld = (await repo.heldOrders(q, companyId, row.customerId, row.id)).map((o) => ({
+    id: o.id,
+    docNo: o.doc_no,
+    orderDate: o.order_date,
+    currency: o.currency,
+    totalAmount: o.total_amount,
+    amountPkr: o.amount_pkr,
+  }));
+  return { figures, otherHeld, ...allReleased({ creditLimit: figures.creditLimit, exposure: figures.exposure, otherHeld }) };
+}
+
 // ---------------------------------------------------------------- reading
 
 async function toDtos(q: Queryable, companyId: string, rows: repo.SalesOrderRow[]): Promise<SalesOrderDto[]> {
@@ -114,6 +148,9 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.SalesOrderRow[
           exposure: chk.exposure,
           excess: chk.excess,
           result: chk.result,
+          kind: chk.kind,
+          otherHeldAmount: chk.otherHeldAmount,
+          exposureAllReleased: chk.exposureAllReleased,
           checkedBy: chk.createdBy,
           checkedByName: names.get(chk.createdBy) ?? '',
         }
@@ -187,6 +224,30 @@ export async function getSalesOrder(auth: AuthContext, id: string): Promise<Sale
   return dto;
 }
 
+/** The release screen of a held order: today's figures, the customer's other held orders, the exposure if all were released. */
+export async function getCreditExposure(auth: AuthContext, id: string): Promise<CreditExposureDto> {
+  const row = await repo.findSalesOrder(db, auth.companyId, id);
+  if (!row) throw new AppError('NOT_FOUND', 'Sales order not found');
+  if (row.status !== 'ON_CREDIT_HOLD') {
+    throw new AppError('INVALID_TRANSITION', `Sales order ${row.docNo} is ${row.status}, not on credit hold`, { status: row.status });
+  }
+  const r = await releaseFigures(db, auth.companyId, row);
+  return {
+    orderId: row.id,
+    asOf: companyToday(),
+    creditLimit: r.figures.creditLimit,
+    openAr: r.figures.openAr,
+    unbilledOrders: r.figures.unbilledOrders,
+    orderAmount: r.figures.orderAmount,
+    exposure: r.figures.exposure,
+    excess: r.figures.excess,
+    otherHeld: r.otherHeld,
+    otherHeldAmount: r.otherHeldAmount,
+    exposureAllReleased: r.exposureAllReleased,
+    excessAllReleased: r.excessAllReleased,
+  };
+}
+
 // ---------------------------------------------------------------- writing
 
 type OrderInput = CreateSalesOrderRequest;
@@ -214,7 +275,7 @@ async function prepare(q: Queryable, auth: AuthContext, input: OrderInput) {
     throw new AppError('VALIDATION_FAILED', 'The requested delivery date cannot be before today', { field: 'requestedDeliveryDate' });
   }
   await assertSalesCustomer(q, auth.companyId, input.customerId);
-  const products = await assertSalesProducts(q, auth.companyId, input.customerId, input.lines.map((l) => l.itemId));
+  const products = await assertSalesProducts(q, auth.companyId, input.customerId, input.lines.map((l) => l.itemId), today);
   const fromQuote = input.quotationId ? await orderableQuotation(q, auth.companyId, input.quotationId, input.customerId, today) : null;
   const currency = fromQuote ? fromQuote.quote.currency : input.currency;
   if (fromQuote && input.currency !== currency) {
@@ -322,7 +383,16 @@ export async function confirmSalesOrder(auth: AuthContext, id: string): Promise<
       unbilledOrders: await repo.unbilledOrders(tx, auth.companyId, row.customerId, id),
       orderAmount: fixed(D(values.totalAmount).times(exchangeRate), 2),
     });
-    await repo.insertCreditCheck(tx, { orderId: id, checkedOn: values.orderDate, ...figures });
+    const otherHeld = (await repo.heldOrders(tx, auth.companyId, row.customerId, id)).map((o) => ({ amountPkr: o.amount_pkr }));
+    const all = allReleased({ creditLimit: figures.creditLimit, exposure: figures.exposure, otherHeld });
+    await repo.insertCreditCheck(tx, {
+      orderId: id,
+      checkedOn: values.orderDate,
+      kind: 'CONFIRM',
+      ...figures,
+      otherHeldAmount: all.otherHeldAmount,
+      exposureAllReleased: all.exposureAllReleased,
+    });
     const confirmation = {
       confirmed_by: auth.userId,
       confirmed_at: new Date().toISOString(),
@@ -362,8 +432,25 @@ registerApprovalHandler(SO_CREDIT_DOC_TYPE, {
   async onApproved(tx, approval, actor) {
     const row = await lockOrder(tx, actor.companyId, approval.docId);
     assertStatus(row, 'ON_CREDIT_HOLD');
-    await assertSalesCustomer(tx, actor.companyId, row.customerId);
-    await transition(tx, SalesOrderMoves, { entityId: row.id, to: 'CONFIRMED', actor, reason: 'Credit hold released by the Finance Manager' });
+    // Owner 30-11-2026 (0050): the release is kept as a RELEASE check with today's figures, the customer's other held
+    // orders and the exposure if all were released.
+    await repo.lockCustomerCredit(tx, row.customerId);
+    await assertQualityAgreementsOf(tx, actor.companyId, (await repo.salesOrderLinesOf(tx, [row.id])).map((l) => l.itemId), row.orderDate);
+    const r = await releaseFigures(tx, actor.companyId, row);
+    await repo.insertCreditCheck(tx, {
+      orderId: row.id,
+      checkedOn: companyToday(),
+      kind: 'RELEASE',
+      ...r.figures,
+      otherHeldAmount: r.otherHeldAmount,
+      exposureAllReleased: r.exposureAllReleased,
+    });
+    await transition(tx, SalesOrderMoves, {
+      entityId: row.id,
+      to: 'CONFIRMED',
+      actor,
+      reason: `Credit hold released by the Finance Manager (exposure ${r.figures.exposure}; ${r.exposureAllReleased} if all ${r.otherHeld.length + 1} held orders were released)`,
+    });
   },
   async onRejected(tx, approval, actor, reason) {
     const row = await lockOrder(tx, actor.companyId, approval.docId);

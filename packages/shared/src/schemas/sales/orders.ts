@@ -80,8 +80,44 @@ export interface CreditCheckDto {
   exposure: string;
   excess: string;
   result: 'PASS' | 'HOLD';
+  /** CONFIRM: made on confirm; RELEASE: made when the Finance Manager released the hold (owner 30-11-2026, 0050). */
+  kind: 'CONFIRM' | 'RELEASE';
+  /** The customer's other ON_CREDIT_HOLD orders (PKR) and the exposure if all were released; null before 0050. */
+  otherHeldAmount: string | null;
+  exposureAllReleased: string | null;
   checkedBy: string;
   checkedByName: string;
+}
+
+/** Another order of the customer waiting on credit hold (amount in PKR at its confirm rate). */
+export interface HeldOrderDto {
+  id: string;
+  docNo: string;
+  orderDate: string;
+  currency: string;
+  totalAmount: string;
+  amountPkr: string;
+}
+
+/**
+ * The credit-hold release screen (owner 30-11-2026): today's figures for releasing this order, the customer's other
+ * ON_CREDIT_HOLD orders and the exposure if all of them were released.
+ */
+export interface CreditExposureDto {
+  orderId: string;
+  asOf: string;
+  creditLimit: string;
+  openAr: string;
+  unbilledOrders: string;
+  orderAmount: string;
+  /** Exposure if this order is released. */
+  exposure: string;
+  excess: string;
+  otherHeld: HeldOrderDto[];
+  otherHeldAmount: string;
+  /** Exposure if this and every other held order were released. */
+  exposureAllReleased: string;
+  excessAllReleased: string;
 }
 
 export interface SalesOrderDto {

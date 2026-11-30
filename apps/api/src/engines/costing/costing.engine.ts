@@ -2,9 +2,11 @@
 // 30-11-2026, details agent defaults PENDING OWNER):
 //   RM and PM per 1,000 of the line's unit = Σ over the APPROVED master formula's lines of
 //     qty per batch (in the material's base unit) × 1,000 × (batch units per line unit) / batch size
-//     × the material's latest posted receipt unit cost (own lots; reversed receipts left out).
+//     × the actual unit cost of the material's latest received lot (own lots; reversed receipts left out). Owner
+//     30-11-2026: the lot's cost = receipt price + capitalised landed cost (duty, freight, ...) + later landed-cost
+//     bills / corrections that went into the lot (inv.lots.unit_cost); not the receipt price alone.
 //   PM = materials of type PM; RM = every other material (RM, API, EXCIPIENT, ...).
-//   A bucket is left blank (null) and marked in `gaps` when any of its materials has no receipt cost or no unit
+//   A bucket is left blank (null) and marked in `gaps` when any of its materials was never received or no unit
 //   conversion, or when it has no materials. Whole sheet blank: no approved formula, no conversion from the line's
 //   unit to the batch unit, or a currency other than PKR (receipt costs are PKR).
 // Writes nothing; posts nothing.
@@ -12,7 +14,7 @@ import { Decimal } from 'decimal.js';
 import type { CostBucket, CostGap, FormulaCostDto, FormulaCostMaterialDto } from '@albert/shared';
 import type { Queryable } from '../../db/client';
 import { approvedFormulaOf, unitFactor } from '../../modules/masters/costing-refs.service';
-import { latestReceiptCosts } from '../inventory';
+import { latestLotCosts } from '../inventory';
 
 export interface FormulaCostInput {
   /** The product's FG item. */
@@ -45,7 +47,7 @@ export async function formulaCostPer1000(q: Queryable, companyId: string, input:
   if (!perLineUnit) return blank([{ code: 'UNIT_NOT_CONVERTIBLE' }], formula);
   const scale = perLineUnit.times(1000).div(formula.batchSize);
 
-  const receipts = await latestReceiptCosts(q, companyId, formula.lines.map((l) => l.itemId), input.on);
+  const receipts = await latestLotCosts(q, companyId, formula.lines.map((l) => l.itemId), input.on);
   const gaps: CostGap[] = [];
   const totals: Record<CostBucket, Decimal> = { RM: new Decimal(0), PM: new Decimal(0) };
   const complete: Record<CostBucket, boolean> = { RM: true, PM: true };
@@ -70,6 +72,7 @@ export async function formulaCostPer1000(q: Queryable, companyId: string, input:
       qtyPer1000: qty ? qty.toDecimalPlaces(6, Decimal.ROUND_HALF_UP).toFixed(6) : null,
       baseUomCode: l.baseUomCode,
       unitCost: receipt?.unitCost ?? null,
+      receiptUnitCost: receipt?.receiptUnitCost ?? null,
       receiptDate: receipt?.date ?? null,
       lotNo: receipt?.lotNo ?? null,
       cost: cost ? money(cost) : null,

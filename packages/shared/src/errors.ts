@@ -135,6 +135,8 @@ export const ErrorCodes = [
   'QUOTATION_NOT_ORDERABLE',
   /** The DB confirms an order only with the credit check of that confirmation (422). */
   'CREDIT_CHECK_REQUIRED',
+  /** M5 task 5 (0051): a contract (toll) product needs its quality agreement signed on or before the document date (422). */
+  'QUALITY_AGREEMENT_REQUIRED',
   'OPEN_DEVIATION',
   'DUPLICATE_REQUEST',
   'INTERNAL_ERROR',
