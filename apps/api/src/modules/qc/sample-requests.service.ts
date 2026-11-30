@@ -5,7 +5,7 @@
 import { SampleRequestStatus, type PermissionKey } from '@albert/shared';
 import type { Queryable, Tx } from '../../db/client';
 import { AppError } from '../../core/errors';
-import { defineTransitions, recordInitialStatus, transition, type Actor, type TransitionMap } from '../../core/transition/transition';
+import { defineTransitions, recordInitialStatus, SYSTEM, transition, type Actor, type TransitionMap } from '../../core/transition/transition';
 import * as repo from './sample-requests.repo';
 
 export const SAMPLE_REQUEST_TABLE = 'qc.sample_requests';
@@ -76,4 +76,34 @@ export async function cancelGrnSampleRequests(tx: Tx, actor: Actor, input: { grn
 /** For other modules' screens: the sample requests of these lots. */
 export async function sampleRequestsOfLots(q: Queryable, companyId: string, lotIds: string[]): Promise<SampleRequestRef[]> {
   return (await repo.byLots(q, companyId, lotIds)).map(toRef);
+}
+
+// ---------------------------------------------------------------- re-test requests (nightly job; M4 task 5; 0041)
+
+/**
+ * Build plan M4 task 5: a lot reaching its retest date opens a RETEST sample request, so it appears in QC's sample
+ * queue. Opened, and cancelled when the lot expires before it is sampled, only by the SYSTEM actor; the database
+ * checks both (0041).
+ */
+const RetestRequestMoves = defineTransitions<SampleRequestStatus>({
+  entityTable: SAMPLE_REQUEST_TABLE,
+  statuses: SampleRequestStatus,
+  moves: [
+    { from: null, to: 'OPEN', permission: SYSTEM },
+    { from: 'OPEN', to: 'CANCELLED', permission: SYSTEM, reasonRequired: true },
+  ],
+});
+
+/** Inside the job's transaction: an OPEN RETEST request for a lot just moved to RETEST_DUE (`statusHistoryId` = that move). */
+export async function openRetestSampleRequest(tx: Tx, actor: Actor, input: { lotId: string; statusHistoryId: string }): Promise<SampleRequestRef> {
+  const row = await repo.insertSampleRequest(tx, { lotId: input.lotId, refDocType: 'RETEST', refDocId: input.statusHistoryId });
+  await recordInitialStatus(tx, RetestRequestMoves, { entityId: row.id, to: 'OPEN', actor });
+  return toRef(row);
+}
+
+/** Inside the job's transaction: cancel the lot's OPEN RETEST request when the lot expires before it was sampled. */
+export async function cancelRetestSampleRequests(tx: Tx, actor: Actor, input: { lotId: string; reason: string }): Promise<number> {
+  const rows = (await repo.byLots(tx, actor.companyId, [input.lotId], true)).filter((r) => r.refDocType === 'RETEST' && r.status === 'OPEN');
+  for (const r of rows) await transition(tx, RetestRequestMoves, { entityId: r.id, to: 'CANCELLED', actor, reason: input.reason });
+  return rows.length;
 }

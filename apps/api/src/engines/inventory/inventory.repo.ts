@@ -289,3 +289,18 @@ export async function setLotQcValues(tx: Tx, lotId: string, values: { assayPct?:
   if (Object.keys(values).length === 0) return;
   await tx.update(lots).set(values).where(eq(lots.id, lotId));
 }
+
+/**
+ * Lots the nightly job moves (0041): APPROVED with the expiry or retest date reached, RETEST_DUE with the expiry
+ * reached. Every company, oldest first. `today` is the company's business date.
+ */
+export async function lotsWithDatesReached(q: Queryable, today: string): Promise<{ id: string; companyId: string }[]> {
+  return q
+    .select({ id: lots.id, companyId: lots.companyId })
+    .from(lots)
+    .where(
+      sql`(${lots.status} = 'APPROVED' AND (${lots.expiryDate} <= ${today} OR ${lots.retestDate} <= ${today}))
+          OR (${lots.status} = 'RETEST_DUE' AND ${lots.expiryDate} <= ${today})`,
+    )
+    .orderBy(asc(lots.id));
+}

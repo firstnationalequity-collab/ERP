@@ -149,7 +149,8 @@ Three status chains hold the system together: lot status (QC approves and reject
 | HOLD | REJECTED | QC Manager, e-signature | `qc.lot.change_status` | **Material lots** only. Reason, reason category and description required (0038) |
 | HOLD | REJECTED | QA Manager, e-signature | `qa.lot.reject_fg` | **FG and return lots** only. Reason required (owner 2026-11-18) |
 | HOLD | RELEASED | QA Manager re-releases a **return lot**, e-signature | `qa.batch.release` | Return lots only; mandatory assessment reason (owner 2026-11-18) |
-| APPROVED | RETEST\_DUE / EXPIRED | Nightly job (SYSTEM user) | (system job) | Retest or expiry date reached |
+| APPROVED | RETEST\_DUE / EXPIRED | Nightly job (SYSTEM user), 00:30 Asia/Karachi | (system job) | Retest or expiry date reached (expiry wins). RETEST\_DUE opens a RETEST sample request when the lot has stock. Database: SYSTEM only, date reached (0041) |
+| RETEST\_DUE | EXPIRED | Nightly job (SYSTEM user) | (system job) | Expiry date reached; cancels the lot's OPEN RETEST request (0041) |
 | RETEST\_DUE | UNDER\_TEST | QC Analyst | `qc.result.enter` | Re-sample; new assay updates the lot |
 | REJECTED | DESTROYED / RETURNED | Warehouse Manager, plus QA Manager witness e-signature | `inv.lot.dispose` + witness `qa.lot.witness` | Stock moved out, value written off or debit note. The status changes in the same transaction as the DESTROY / RETURN_TO_VENDOR movement that empties the lot, with that movement's witness signature (one signature covers both; see **Disposal witness** below). Owner 2026-11-19 |
 | UNDER\_TEST (FG only) | RELEASED | QA Manager via batch release, e-signature | `qa.batch.release` | Owner 2026-11-27: QA releases the FG lot directly from UNDER\_TEST (there is no QC APPROVED step for FG). Refused unless every test of the pinned spec has a reviewed, passing latest result and no failed result is open. See batch release below. Built in M6 / M7 |

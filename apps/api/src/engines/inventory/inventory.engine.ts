@@ -42,7 +42,7 @@ import type { Queryable, Tx } from '../../db/client';
 import type { stockMovements } from '../../db/schema/inv';
 import { AppError, fromDbError } from '../../core/errors';
 import { companyToday } from '../../core/dates';
-import { defineTransitions, recordInitialStatus, transition, type Actor, type TransitionMap, type TransitionResult } from '../../core/transition/transition';
+import { defineTransitions, recordInitialStatus, SYSTEM, transition, type Actor, type TransitionMap, type TransitionResult } from '../../core/transition/transition';
 import { permissionKeysForUser } from '../../core/auth/auth.repo';
 import { recordSignature, type SignatureProof, type SignatureRecord } from '../../core/esign/esign.service';
 import {
@@ -1230,4 +1230,61 @@ export async function lotsTouchedSinceReceipt(
       ...(t.reservations > 0 ? [`${t.reservations} reservation(s)`] : []),
     ],
   }));
+}
+
+// ---------------------------------------------------------------- dates reached (nightly job; M4 task 5; 0041)
+
+/**
+ * Architecture §4: "APPROVED → RETEST_DUE / EXPIRED, nightly job (SYSTEM user), retest or expiry date reached", and
+ * RETEST_DUE → EXPIRED when the expiry is reached (build plan M4 task 5). Only the SYSTEM actor makes these moves;
+ * the database (0041) refuses them from anyone else and before the date.
+ */
+export const LotDateMoves = defineTransitions<LotStatus>({
+  entityTable: LOT_TABLE,
+  statuses: LotStatus,
+  moves: [
+    { from: 'APPROVED', to: 'RETEST_DUE', permission: SYSTEM, reasonRequired: true },
+    { from: 'APPROVED', to: 'EXPIRED', permission: SYSTEM, reasonRequired: true },
+    { from: 'RETEST_DUE', to: 'EXPIRED', permission: SYSTEM, reasonRequired: true },
+  ],
+});
+
+/** The status a lot's dates call for on `today`, or null when it stays (expiry wins over retest). */
+export function statusByDate(lot: Pick<Lot, 'status' | 'expiryDate' | 'retestDate'>, today: string): LotStatus | null {
+  const expired = lot.expiryDate !== null && lot.expiryDate <= today;
+  if (lot.status === 'RETEST_DUE') return expired ? 'EXPIRED' : null;
+  if (lot.status !== 'APPROVED') return null;
+  if (expired) return 'EXPIRED';
+  return lot.retestDate !== null && lot.retestDate <= today ? 'RETEST_DUE' : null;
+}
+
+/** Read-only, for the nightly job: lots (every company) whose status their dates now change. */
+export async function lotsWithDatesReached(q: Queryable, today: string = companyToday()): Promise<{ id: string; companyId: string }[]> {
+  return repo.lotsWithDatesReached(q, today);
+}
+
+export interface LotDateChange {
+  lotId: string;
+  lotNo: string;
+  from: LotStatus;
+  to: LotStatus;
+  historyId: string;
+  /** Stock on hand at the time of the move (4 dp). */
+  onHand: string;
+}
+
+/**
+ * Inside the caller's transaction, as the SYSTEM actor: lock the lot, re-read its status and dates, and make the move
+ * they call for. Returns null when nothing is due any more (another run moved it, or QC changed it meanwhile).
+ */
+export async function markLotByDate(tx: Tx, actor: Actor, lotId: string, today: string = companyToday()): Promise<LotDateChange | null> {
+  const lot = await repo.lockLot(tx, actor.companyId, lotId);
+  if (!lot) throw new AppError('NOT_FOUND', `Lot ${lotId} not found`);
+  const to = statusByDate(lot, today);
+  if (to === null) return null;
+  const reason =
+    to === 'EXPIRED' ? `Expiry date ${dmy(lot.expiryDate ?? '')} reached (nightly job)` : `Retest date ${dmy(lot.retestDate ?? '')} reached (nightly job)`;
+  const moved = await transition(tx, LotDateMoves, { entityId: lot.id, to, actor, reason });
+  const onHand = (await repo.lockBalances(tx, lot.id)).reduce((s, b) => s.plus(b.qty), new Decimal(0));
+  return { lotId: lot.id, lotNo: lot.lotNo, from: lot.status, to, historyId: moved.historyId, onHand: quantity(onHand) };
 }

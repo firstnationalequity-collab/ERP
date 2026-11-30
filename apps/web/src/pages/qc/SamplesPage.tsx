@@ -20,6 +20,8 @@ import { formatDate, formatDateTime, formatDecimal } from '../../lib/format';
 import { limitText } from './SpecsPage';
 
 const queryKey = ['qc', 'samples'];
+/** Where a sample request came from: a GRN, an FG output, or the nightly job when the retest date was reached (0041). */
+const sourceLabel = (t: string) => (t === 'GRN' ? 'GRN' : t === 'RETEST' ? 'Re-test due' : 'FG output');
 
 export function SamplesPage({ reviewQueue = false }: { reviewQueue?: boolean }) {
   const [openId, setOpenId] = useState<string | null>(null);
@@ -43,7 +45,7 @@ export function SamplesPage({ reviewQueue = false }: { reviewQueue?: boolean }) 
           { key: 'lotNo', title: 'Lot' },
           { key: 'itemCode', title: 'Item', render: (r) => `${r.itemCode} — ${r.itemName}`, exportValue: (r) => `${r.itemCode} — ${r.itemName}` },
           { key: 'itemType', title: 'Type' },
-          { key: 'refDocType', title: 'From', render: (r) => (r.refDocType === 'GRN' ? 'GRN' : 'FG output') },
+          { key: 'refDocType', title: 'From', render: (r) => sourceLabel(r.refDocType) },
           { key: 'requestedAt', title: 'Requested', render: (r) => formatDateTime(r.requestedAt), exportValue: (r) => formatDateTime(r.requestedAt) },
           { key: 'status', title: 'Request', render: (r) => <StatusTag status={r.status} /> },
           { key: 'lotStatus', title: 'Lot status', render: (r) => <StatusTag status={r.lotStatus} /> },
@@ -89,7 +91,7 @@ function SampleDrawer({ id, onClose }: { id: string; onClose(): void }) {
               {s.lotNo} <StatusTag status={s.lotStatus} />
             </Descriptions.Item>
             <Descriptions.Item label="Request">
-              <StatusTag status={s.status} /> from {s.refDocType === 'GRN' ? `GRN ${s.refDocId}` : `FG output ${s.refDocId}`}
+              <StatusTag status={s.status} /> from {s.refDocType === 'RETEST' ? 'Re-test (retest date reached)' : `${sourceLabel(s.refDocType)} ${s.refDocId}`}
             </Descriptions.Item>
             <Descriptions.Item label="Expiry / retest">{`${formatDate(s.expiryDate) || '—'} / ${formatDate(s.retestDate) || '—'}`}</Descriptions.Item>
             {s.status !== 'OPEN' && (
