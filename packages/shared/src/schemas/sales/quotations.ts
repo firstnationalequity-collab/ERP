@@ -1,0 +1,133 @@
+// Sales: quotations with a cost sheet, discount approval and versions (/api/v1/sales/quotations). M5 task 3; 0047.
+// Status changes are action endpoints (submit, send, accept, lost, revise); PATCH replaces a DRAFT only.
+// Money, quantities and rates travel as decimal strings, never JS numbers (rule 10).
+import { z } from 'zod';
+import type { QuotationStatus } from '../../enums';
+import { decimalString, unitRate, type MrpWarning } from '../master/masters';
+
+const id = z.string().regex(/^\d+$/, 'Invalid id');
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date: YYYY-MM-DD');
+const optText = (max: number) => z.string().trim().max(max).nullable().optional();
+const reason = z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500);
+const qty = decimalString(14, 4, 'Quantity').refine((v) => /[1-9]/.test(v), 'Quantity must be above zero');
+/** A cost-sheet amount per 1,000 of the line's unit: money NUMERIC(18,2), zero or more. */
+const per1000 = (label: string) => decimalString(16, 2, label);
+const unitPrice = unitRate('Unit price').refine((v) => /[1-9]/.test(v), 'Unit price must be above zero');
+const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency: 3-letter ISO code');
+
+/** Cost sheet per 1,000 of the line's unit (in the quotation currency). */
+export const CostSheet = z
+  .object({
+    rmCost: per1000('RM cost'),
+    pmCost: per1000('PM cost'),
+    conversionCost: per1000('Conversion cost'),
+    overheadCost: per1000('Overhead'),
+    margin: per1000('Margin'),
+  })
+  .strict();
+export type CostSheet = z.infer<typeof CostSheet>;
+
+const line = z
+  .object({ itemId: id, uomId: id, qty, unitPrice, costSheet: CostSheet, notes: optText(500) })
+  .strict()
+  .refine((l) => ['rmCost', 'pmCost', 'conversionCost', 'overheadCost'].some((k) => /[1-9]/.test(l.costSheet[k as keyof CostSheet])), {
+    path: ['costSheet'],
+    message: 'Fill in the cost sheet (RM, PM, conversion or overhead)',
+  });
+
+const fields = {
+  customerId: id,
+  validUntil: isoDate,
+  currency: currency.default('PKR'),
+  notes: optText(1000),
+  lines: z.array(line).min(1, 'Add at least one line').max(999),
+};
+
+export const CreateQuotationRequest = z.object(fields).strict();
+export type CreateQuotationRequest = z.infer<typeof CreateQuotationRequest>;
+
+/** Replaces the whole DRAFT (header and lines). A new version keeps its customer and currency. */
+export const UpdateQuotationRequest = CreateQuotationRequest;
+export type UpdateQuotationRequest = CreateQuotationRequest;
+
+/** LOST and revise need a reason. */
+export const QuotationReasonRequest = z.object({ reason }).strict();
+export type QuotationReasonRequest = z.infer<typeof QuotationReasonRequest>;
+
+export const QuotationListQuery = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(200).default(25),
+  search: z.string().trim().max(100).optional(),
+  status: z.string().trim().max(30).optional(),
+  customerId: id.optional(),
+  /** true: only the latest version of each quotation. */
+  latestOnly: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+});
+export type QuotationListQuery = z.infer<typeof QuotationListQuery>;
+
+// ---------------------------------------------------------------- responses
+
+export interface QuotationLineDto {
+  id: string;
+  lineNo: number;
+  itemId: string;
+  itemCode: string;
+  itemName: string;
+  uomId: string;
+  uomCode: string;
+  qty: string;
+  costSheet: CostSheet;
+  /** RM + PM + conversion + overhead, per 1,000. */
+  costPer1000: string;
+  /** Cost + margin per 1,000. */
+  sheetPer1000: string;
+  /** Sheet price per unit (sheetPer1000 / 1000, 6 dp). */
+  sheetPrice: string;
+  /** The approved price list price on the quotation date (customer list first, then general), if any. */
+  listPrice: string | null;
+  priceListId: string | null;
+  priceListCode: string | null;
+  /** What the discount is measured against: the list price, else the sheet price. */
+  referencePrice: string;
+  unitPrice: string;
+  /** (reference − quoted) / reference × 100, never below 0. */
+  discountPercent: string;
+  lineAmount: string;
+  /** The quoted price is below cost (cost per 1,000 / 1000). */
+  belowCost: boolean;
+  /** MRP ceiling in this unit over the quotation's days (PKR only). */
+  mrp: string | null;
+  mrpWarning: MrpWarning | null;
+  notes: string | null;
+}
+
+export interface QuotationDto {
+  id: string;
+  docNo: string;
+  version: number;
+  /** The version this one replaces, and the one that replaced it. */
+  supersedesId: string | null;
+  supersededById: string | null;
+  revisionReason: string | null;
+  customerId: string;
+  customerCode: string;
+  customerName: string;
+  quotationDate: string;
+  validUntil: string;
+  currency: string;
+  notes: string | null;
+  totalAmount: string;
+  /** The largest line discount: chooses the approval band (QUOTATION_DISCOUNT). */
+  maxDiscountPercent: string;
+  status: QuotationStatus;
+  createdBy: string;
+  createdByName: string;
+  createdAt: string;
+  submittedBy: string | null;
+  submittedAt: string | null;
+  approvalId: string | null;
+  lines: QuotationLineDto[];
+}

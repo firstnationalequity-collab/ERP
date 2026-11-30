@@ -1,0 +1,151 @@
+// Master data the sales module needs, exported so modules/sales never reads master tables itself
+// (CLAUDE.md "Modules talk to each other only through exported service functions"). Run inside the caller's
+// query or transaction; no permission checks here (the calling module's route did them).
+import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import type { PartyStatus } from '@albert/shared';
+import type { Queryable } from '../../db/client';
+import { AppError } from '../../core/errors';
+import { customers, items, priceLists, products, uomConversions, uoms } from '../../db/schema/masters';
+
+export interface SalesCustomerRef {
+  id: string;
+  code: string;
+  name: string;
+  status: PartyStatus;
+  creditLimit: string;
+  paymentTermsDays: number;
+  isTollCustomer: boolean;
+}
+
+export async function salesCustomers(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, SalesCustomerRef>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await q
+    .select({
+      id: customers.id,
+      code: customers.code,
+      name: customers.name,
+      status: customers.status,
+      creditLimit: customers.creditLimit,
+      paymentTermsDays: customers.paymentTermsDays,
+      isTollCustomer: customers.isTollCustomer,
+    })
+    .from(customers)
+    .where(and(eq(customers.companyId, companyId), inArray(customers.id, unique)));
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
+/** The customer of a sales document: must exist and be ACTIVE (CUSTOMER_NOT_ACTIVE). */
+export async function assertSalesCustomer(q: Queryable, companyId: string, customerId: string): Promise<SalesCustomerRef> {
+  const c = (await salesCustomers(q, companyId, [customerId])).get(customerId);
+  if (!c) throw new AppError('VALIDATION_FAILED', 'Customer does not exist', { field: 'customerId', id: customerId });
+  if (c.status !== 'ACTIVE') throw new AppError('CUSTOMER_NOT_ACTIVE', `Customer ${c.code} is not active`, { customerId });
+  return c;
+}
+
+export interface SalesProductRef {
+  itemId: string;
+  code: string;
+  name: string;
+  baseUomId: string;
+  /** Item ACTIVE and product record active. */
+  active: boolean;
+  /** A contract (toll) product belongs to this customer; null = own product. */
+  customerId: string | null;
+  qualityAgreementSignedOn: string | null;
+}
+
+/** Products (FG items with a product record) by item id. */
+export async function salesProducts(q: Queryable, companyId: string, itemIds: string[]): Promise<Map<string, SalesProductRef>> {
+  const unique = [...new Set(itemIds)];
+  if (unique.length === 0) return new Map();
+  const rows = await q
+    .select({
+      itemId: items.id,
+      code: items.code,
+      name: items.name,
+      baseUomId: items.baseUomId,
+      itemStatus: items.status,
+      productActive: products.isActive,
+      customerId: products.customerId,
+      qualityAgreementSignedOn: products.qualityAgreementSignedOn,
+    })
+    .from(products)
+    .innerJoin(items, eq(items.id, products.itemId))
+    .where(and(eq(products.companyId, companyId), inArray(products.itemId, unique)));
+  return new Map(
+    rows.map((r) => [
+      r.itemId,
+      {
+        itemId: r.itemId,
+        code: r.code,
+        name: r.name,
+        baseUomId: r.baseUomId,
+        active: r.itemStatus === 'ACTIVE' && r.productActive,
+        customerId: r.customerId,
+        qualityAgreementSignedOn: r.qualityAgreementSignedOn,
+      },
+    ]),
+  );
+}
+
+/**
+ * Items on a quotation or order: each an active product; a contract (toll) product only for its own customer
+ * (VALIDATION_FAILED). The DB re-checks (sales.assert_item_quotable).
+ */
+export async function assertSalesProducts(q: Queryable, companyId: string, customerId: string, itemIds: string[]): Promise<Map<string, SalesProductRef>> {
+  const found = await salesProducts(q, companyId, itemIds);
+  for (const itemId of new Set(itemIds)) {
+    const p = found.get(itemId);
+    if (!p) throw new AppError('VALIDATION_FAILED', 'The item is not a product', { field: 'itemId', id: itemId });
+    if (!p.active) throw new AppError('VALIDATION_FAILED', `${p.code} is not an active product`, { field: 'itemId', id: itemId });
+    if (p.customerId !== null && p.customerId !== customerId) {
+      throw new AppError('VALIDATION_FAILED', `${p.code} is a contract product of another customer`, { field: 'itemId', id: itemId });
+    }
+  }
+  return found;
+}
+
+export async function uomCodes(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await q.select({ id: uoms.id, code: uoms.code }).from(uoms).where(and(eq(uoms.companyId, companyId), inArray(uoms.id, unique)));
+  return new Map(rows.map((r) => [r.id, r.code]));
+}
+
+/**
+ * A sales unit must be the product's base unit or linked to it by an active conversion (item-specific or general),
+ * so an order in that unit can later be dispatched in base units (VALIDATION_FAILED).
+ */
+export async function assertSalesUnit(q: Queryable, companyId: string, product: SalesProductRef, uomId: string): Promise<void> {
+  if (uomId === product.baseUomId) return;
+  const [link] = await q
+    .select({ id: uomConversions.id })
+    .from(uomConversions)
+    .where(
+      and(
+        eq(uomConversions.companyId, companyId),
+        eq(uomConversions.isActive, true),
+        or(isNull(uomConversions.itemId), eq(uomConversions.itemId, product.itemId)),
+        or(
+          and(eq(uomConversions.fromUomId, uomId), eq(uomConversions.toUomId, product.baseUomId)),
+          and(eq(uomConversions.fromUomId, product.baseUomId), eq(uomConversions.toUomId, uomId)),
+        ),
+      ),
+    )
+    .limit(1);
+  if (!link) {
+    throw new AppError('VALIDATION_FAILED', `No unit conversion links this unit to ${product.code}'s base unit`, { field: 'uomId', id: uomId });
+  }
+}
+
+/** Price list codes by id (for showing where a quoted list price came from). */
+export async function priceListCodes(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await q
+    .select({ id: priceLists.id, code: priceLists.code })
+    .from(priceLists)
+    .where(and(eq(priceLists.companyId, companyId), inArray(priceLists.id, unique)));
+  return new Map(rows.map((r) => [r.id, r.code]));
+}

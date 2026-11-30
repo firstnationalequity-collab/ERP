@@ -24,6 +24,7 @@ import { PriceLookupPage } from './pages/sales/PriceLookupPage';
 import { AccountsPage, CostCentersPage, JournalsPage, PostingRulesPage } from './pages/fin/FinancePages';
 import { ExchangeRatesPage } from './pages/fin/ExchangeRatesPage';
 import { PurchaseOrdersPage, RequisitionsPage } from './pages/purch/PurchasingPages';
+import { QuotationsPage } from './pages/sales/QuotationsPage';
 import { GrnPage } from './pages/purch/GrnPage';
 import { LandedCostPage } from './pages/purch/LandedCostPage';
 import { VendorInvoicesPage } from './pages/purch/VendorInvoicesPage';
@@ -62,6 +63,7 @@ export function App() {
         <Route path="/master/products" element={<RequirePermission anyOf={['master.view']}><ProductsPage /></RequirePermission>} />
         <Route path="/master/customers" element={<RequirePermission anyOf={['master.view']}><CustomersPage /></RequirePermission>} />
         <Route path="/master/price-lists" element={<RequirePermission anyOf={['master.view']}><PriceListsPage /></RequirePermission>} />
+        <Route path="/sales/quotations" element={<RequirePermission anyOf={['sales.view']}><QuotationsPage /></RequirePermission>} />
         <Route path="/sales/price-lookup" element={<RequirePermission anyOf={['master.view', 'sales.view']}><PriceLookupPage /></RequirePermission>} />
         <Route path="/master/vendors" element={<RequirePermission anyOf={['master.view']}><VendorsPage /></RequirePermission>} />
         <Route path="/master/approved-sources" element={<RequirePermission anyOf={['master.view']}><ApprovedSourcesPage /></RequirePermission>} />

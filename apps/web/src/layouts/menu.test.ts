@@ -48,6 +48,11 @@ describe('permission-driven sidebar', () => {
     expect(keys(['purch.view'])).not.toContain('price-lookup');
   });
 
+  it('shows quotations to sales.view only (M5 task 3)', () => {
+    expect(visibleMenu(['sales.view', 'master.view']).filter((m) => m.group === 'Sales').map((m) => m.key)).toEqual(['customers', 'price-lists', 'price-lookup', 'quotations']);
+    expect(keys(['master.view'])).not.toContain('quotations');
+  });
+
   it('highlights the entry a nested page belongs to', () => {
     expect(selectedMenuPath('/master/items')).toBe('/master/items');
     expect(selectedMenuPath('/master/items/12')).toBe('/master/items');

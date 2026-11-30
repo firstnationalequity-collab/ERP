@@ -1,6 +1,6 @@
 # Progress
 
-Current milestone: **M5 — Sales** (tasks 1–2b done; M4 done, tag `m4`)
+Current milestone: **M5 — Sales** (tasks 1–3 done; M4 done, tag `m4`)
 
 | Milestone | Status | Started | Finished | Notes |
 | --- | --- | --- | --- | --- |
@@ -8,7 +8,7 @@ Current milestone: **M5 — Sales** (tasks 1–2b done; M4 done, tag `m4`)
 | M2 Masters & engines | Done | 18-11-2026 | 19-11-2026 | All 10 tasks; rules-review fixes (disposal witness 0020, deactivation guards 0021); owner answers 19-11 recorded; CI green; tag `m2` |
 | M3 Procurement | Done | 25-11-2026 | 27-11-2026 | Tasks 1–6 + owner answers (0022–0033); check-rules fixes; CI run 45948188562 green on `900b052`; tag `m3` |
 | M4 QC | Done | 27-11-2026 | 30-11-2026 | Tasks 1–6 (0034–0042), owner corrections in; expired lots → REJECTED (0042); Done-when tested; /check-rules clean after fixes; CI green on `fe6a2d4`; tag `m4` |
-| M5 Sales | In progress | 30-11-2026 | | Task 1 lot date correction (0043); task 2 price lists by date (0044); 2b price list approval + MRP cap (0045) |
+| M5 Sales | In progress | 30-11-2026 | | Task 1 lot date correction (0043); task 2 price lists by date (0044); 2b price list approval + MRP cap (0045); test clock (0046); task 3 quotations (0047) |
 | M6 Production | Not started | | | |
 | M7 QA & Dispatch | Not started | | | |
 | M8 Finance & FBR | Not started | | | |
@@ -25,12 +25,12 @@ Current milestone: **M5 — Sales** (tasks 1–2b done; M4 done, tag `m4`)
 - [x] 1. Lot date correction (0043; owner confirmed 30-11, CLAUDE.md rule 1 reworded): QC Manager (`qc.lot.correct_dates`), QUARANTINE / UNDER_TEST material lots, e-sign APPROVED (subject = new dates), reason, supplier CoA attached to the sample request (`qc.sample_requests` now a GMP attachment target); `qc.lot_date_corrections` insert-only; DB locks mfg / expiry (and retest) except with a correction. QC → Lot disposition → "Date correction". Tests `modules/qc/__tests__/lot-dates.test.ts`; demo/M5.md.
 - [x] 2. Customers and price lists (0044; agent defaults, verification-list Sales): customers complete from M2. Price lists: one active list per customer / currency per day (DB exclusion), lookup `GET /master/prices` (customer list, then general; `catalog.priceOn` for quotations / orders), a list in force is fixed (DB guards), no backdating, "New prices" = supersede. Sales menu group + Price lookup page. Tests in `masters.test.ts`.
 - [x] 2b. Price list approval + MRP cap (0045; owner request 30-11, details agent defaults, verification-list Sales / Regulatory): lists DRAFT → PENDING_APPROVAL → ACTIVE (PRICE_LIST approval, Sales Manager, `master.price.approve`; creator / submitter ≠ approver; approved = locked; "New prices" = DRAFT copy, old list ends on approval). `master.product_mrps` (per pack, from a day, insert-only, QA countersign); `catalog.checkMrp` caps every PKR price (lines, submit, approval, lookup; DB too); no MRP = warning. Products → MRP drawer; price list Submit + MRP column. Tests in `masters.test.ts`.
-- [ ] 3. Quotations (`sales` schema): cost sheet per 1,000 (RM/PM, conversion, overhead, margin), discount approval (approval engine, `sales.quotation.approve`), versions (approved = locked; change = new version).
+- [x] 3. Quotations (0047; agent defaults, verification-list Sales): `sales.quotations` + lines with a cost sheet per 1,000 per line (amounts); discount vs list price on the quotation date (`catalog.priceOn`), else the sheet price; QUOTATION_DISCOUNT approval on the largest line discount (≤5% SM, >5% SM then FM; creator / submitter ≠ approver); MRP cap over quotation date … valid-until; DRAFT → PENDING_APPROVAL → APPROVED → SENT → ACCEPTED / LOST; Revise = new DRAFT version, old one `QUOTATION_SUPERSEDED`. Sales → Quotations. Tests `modules/sales/__tests__/quotations.test.ts`.
 - [ ] 4. Sales order + credit check on confirm (open AR + unbilled confirmed orders + this order vs limit) → ON_CREDIT_HOLD queue for the Finance Manager (`sales.order.credit_override`).
 - [ ] 5. Quality-agreement block on contract (toll) products.
 - [ ] 6. Close-out: Done-when test (over-limit order waits on ON_CREDIT_HOLD until the Finance Manager approves), /check-rules, demo/M5.md.
 
-**Done 30-11:** test clock (0046, owner request; see decisions). **Next:** M5 task 3 (quotations: price from `catalog.priceOn` or the approved quotation; every PKR line through `catalog.checkMrp` on the quotation date). Local dev DB: `pnpm db:migrate` + `pnpm db:seed` + `pnpm db:seed:dev` (0040–0045; adds demo.sales_manager2) before the demo.
+**Done 30-11:** test clock (0046, owner request); task 3 quotations (0047). **Next:** M5 task 4 (sales order from an ACCEPTED quotation or the price list; credit check on confirm; `checkMrp` on the order date). Local dev DB: `pnpm db:migrate` + `pnpm db:seed` + `pnpm db:seed:dev` (0040–0047; adds demo.sales_manager2, QUOTATION series) before the demo.
 **Carried to M7** (build-plan M7): QA release conditions in the DB (every test reviewed and passed, no open OOS, batch closed for production lots); 0042 lists those moves by key only. Widen `qa.lot_rejections` to HOLD → REJECTED.
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
@@ -49,6 +49,7 @@ Current milestone: **M5 — Sales** (tasks 1–2b done; M4 done, tag `m4`)
 - Lot moves (0042): every lot status change must match `inv.lot_moves()` (key, e-sign meaning, reason). Tests walk lots with `moveLotForTest` (test/lot-fixtures.ts), never raw SQL as SYSTEM. FG lots go UNDER_TEST → RELEASED (no APPROVED). A lot's mfg / expiry dates change only with a QC date correction (0043, QUARANTINE / UNDER_TEST); never after approval.
 - Prices (0044): price a line with `catalog.priceOn(q, auth, { customerId, itemId, uomId, currency, on })` (customer list, then general; `PRICE_NOT_FOUND`). A list whose first day is before today is fixed (`PRICE_LIST_IN_FORCE`); tests make a list "in the past" with `atDay(n, ...)` in masters.test.ts.
 - Price lists / MRP (0045): only ACTIVE (approved) lists price anything; approve in tests with `approveList()` (sm submits, sm2 approves). Check every PKR sales price with `catalog.checkMrp(q, { itemId, uomId, currency, unitPrice, from, to })` (`PRICE_ABOVE_MRP`, `MRP_UNIT_NOT_CONVERTIBLE`; warning `MRP_MISSING`).
+- Quotations (0047): `sales` module (`modules/sales`), master data only through `masters/sales-refs.service.ts`. Doc type QUOTATION_DISCOUNT, table `sales.quotations`; a version with a newer version moves no more.
 - Test clock (0046): one clock, `core.today()` (DB) / `companyToday()` (TS). Tests move the day with `setTestToday(date)` / `setTestToday(null)` (NODE_ENV=test only; reaches the DB through `withTransaction`). Never disable a trigger in a test.
 - Roles: `pnpm db:seed` adds keys from `docs/roles.md` that roles are missing. If it stops with `RoleBundleDriftError`, ask the owner per key and never remove keys yourself.
 

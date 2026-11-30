@@ -121,6 +121,10 @@ export const ErrorCodes = [
   'MRP_BACKDATED',
   /** The MRP is per another unit and no unit conversion links the two (422). */
   'MRP_UNIT_NOT_CONVERTIBLE',
+  /** Quotations (M5 task 3; 0047): a version that has a newer version moves no more (409). */
+  'QUOTATION_SUPERSEDED',
+  /** The quotation is past its valid-until day: it cannot be approved, sent or accepted (422). */
+  'QUOTATION_EXPIRED',
   'OPEN_DEVIATION',
   'DUPLICATE_REQUEST',
   'INTERNAL_ERROR',
