@@ -81,6 +81,8 @@ export const QcLotMoves = defineTransitions<LotStatus>({
     { from: 'HOLD', to: 'REJECTED', permission: DECIDE_KEY, esign: ['REJECTED'], reasonRequired: true },
     // 0038 (owner 2026-11-27): rejection before sampling (e.g. a damaged container), with a reason category.
     { from: 'QUARANTINE', to: 'REJECTED', permission: DECIDE_KEY, esign: ['REJECTED'], reasonRequired: true },
+    // 0042 (owner 2026-11-30): an expired material lot is rejected (category EXPIRED) before its witnessed disposal.
+    { from: 'EXPIRED', to: 'REJECTED', permission: DECIDE_KEY, esign: ['REJECTED'], reasonRequired: true },
   ],
 });
 

@@ -48,7 +48,7 @@ async function inTx<T>(userId: string, work: () => Promise<T>): Promise<T> {
 }
 const one = async (text: string, params: unknown[] = []) => (await client.query<{ id: string }>(text, params)).rows[0]!.id;
 const history = (table: string, id: string, from: string | null, to: string, actor: string) =>
-  client.query(`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id) VALUES ($1, $2, $3, $4, $5)`, [
+  client.query(`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id, reason) VALUES ($1, $2, $3, $4, $5, 'Test')`, [
     table, id, from, to, actor,
   ]);
 const lotStatus = async (lotId: string) => (await client.query<{ status: string }>(`SELECT status FROM inv.lots WHERE id = $1`, [lotId])).rows[0]!.status;

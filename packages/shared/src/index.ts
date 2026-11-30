@@ -23,3 +23,4 @@ export * from './schemas/qc/samples';
 export * from './schemas/qc/dispositions';
 export * from './schemas/qc/coas';
 export * from './schemas/qc/oos';
+export * from './schemas/qa/lots';

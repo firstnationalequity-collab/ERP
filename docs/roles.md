@@ -78,7 +78,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `qa.batch.release` | action | Release or reject batches; release FG lots; re-release return lots (e-signature + assessment reason) | existing (owner 2026-11-18: also return-lot re-release) |
 | `qa.lot.hold` | action | Place or lift HOLD on a lot | new |
 | `qa.lot.witness` | action | Witness e-signature for lot destruction / return | accepted (owner 2026-11-17) |
-| `qa.lot.reject_fg` | action | Reject finished-goods and return lots (HOLD → REJECTED), e-signature required; QA-controlled | new (owner 2026-11-18) |
+| `qa.lot.reject_fg` | action | Reject finished-goods and return lots (HOLD / EXPIRED → REJECTED), e-signature required; QA-controlled | new (owner 2026-11-18; EXPIRED owner 2026-11-30) |
 | `qa.access.countersign` | action | E-signature countersign for role changes touching QA-controlled keys | accepted (owner 2026-11-17) |
 | `qa.product.countersign` | action | Countersign product registration no., artwork version and quality-agreement changes | new (M2) |
 | `qa.attachment.countersign` | action | E-sign the voiding of a file attached to a GMP record (AVL evidence, QC records, batch documents); QA Manager | new (owner 2026-11-25, answer 1) |

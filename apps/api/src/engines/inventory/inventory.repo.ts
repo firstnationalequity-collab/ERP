@@ -300,7 +300,7 @@ export async function lotsWithDatesReached(q: Queryable, today: string): Promise
     .from(lots)
     .where(
       sql`(${lots.status} = 'APPROVED' AND (${lots.expiryDate} <= ${today} OR ${lots.retestDate} <= ${today}))
-          OR (${lots.status} = 'RETEST_DUE' AND ${lots.expiryDate} <= ${today})`,
+          OR (${lots.status} IN ('RETEST_DUE', 'RELEASED') AND ${lots.expiryDate} <= ${today})`,
     )
     .orderBy(asc(lots.id));
 }

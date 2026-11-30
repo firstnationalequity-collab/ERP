@@ -7,6 +7,8 @@
 //                  retest date is reached). Closes the sample request (SAMPLED → CLOSED).
 //  - rejectLot():  UNDER_TEST → REJECTED when every result is reviewed (closes the request); QUARANTINE → REJECTED
 //                  before sampling (cancels the OPEN request); HOLD → REJECTED for a material lot QA put on hold.
+//                  EXPIRED → REJECTED (owner 2026-11-30; 0042) with reason category EXPIRED, before the witnessed
+//                  disposal; category EXPIRED only once the expiry date is reached (LOT_NOT_EXPIRED).
 //                  Reason = the signature's reason. A rejection no failed latest result supports (QUARANTINE, HOLD, or
 //                  UNDER_TEST with no failure) needs a reason category and a description (owner 2026-11-27; 0038).
 // OOS (owner 2026-11-27; 0040): approval is refused while an OOS investigation of the lot is open (OOS_OPEN) or a
@@ -154,8 +156,8 @@ const needsCategory = (a: Assessment) => a.lot.status !== 'UNDER_TEST' || a.fail
 
 interface DecisionInput {
   retestDate: string | null;
-  /** A reason category (with its description) was given. */
-  categorised: boolean;
+  /** The reason category given (with its description, optional for EXPIRED), if any. */
+  category: RejectLotRequest['category'];
 }
 
 const reached = (date: string | null, today: string) => date !== null && date <= today;
@@ -172,7 +174,7 @@ function assertDecision(a: Assessment, decision: Decision, actorId: string, inpu
   if (decision === 'APPROVED' && lot.status === 'HOLD') {
     throw new AppError('INVALID_TRANSITION', `Lot ${lot.lotNo} is on HOLD: only QA lifts a hold (QC may reject the lot)`, details);
   }
-  const allowed = decision === 'APPROVED' ? ['UNDER_TEST'] : ['QUARANTINE', 'UNDER_TEST', 'HOLD'];
+  const allowed = decision === 'APPROVED' ? ['UNDER_TEST'] : ['QUARANTINE', 'UNDER_TEST', 'HOLD', 'EXPIRED'];
   if (!allowed.includes(lot.status)) {
     throw new AppError('INVALID_TRANSITION', `Lot ${lot.lotNo} is ${lot.status}; QC ${decision === 'APPROVED' ? 'approves' : 'rejects'} a lot that is ${allowed.join(' or ')}`, details);
   }
@@ -187,8 +189,16 @@ function assertDecision(a: Assessment, decision: Decision, actorId: string, inpu
     if (a.unreviewed > 0) throw new AppError('QC_RESULTS_NOT_REVIEWED', `${a.unreviewed} result(s) of this sample are not reviewed yet`, details);
   }
   if (decision === 'REJECTED') {
-    if (input !== 'PREVIEW' && !input.categorised && needsCategory(a)) {
+    if (input === 'PREVIEW') return;
+    if (input.category === undefined && needsCategory(a)) {
       throw new AppError('QC_REJECT_CATEGORY_REQUIRED', `No failed result supports rejecting lot ${lot.lotNo}: give a reason category and a description`, { ...details, field: 'category' });
+    }
+    // 0042 (owner 2026-11-30): an EXPIRED lot is rejected as EXPIRED, and only a lot past its expiry date is.
+    if (lot.status === 'EXPIRED' && input.category !== 'EXPIRED') {
+      throw new AppError('VALIDATION_FAILED', `Lot ${lot.lotNo} is EXPIRED: reject it with the reason category EXPIRED`, { ...details, field: 'category' });
+    }
+    if (input.category === 'EXPIRED' && !reached(lot.expiryDate, today)) {
+      throw new AppError('LOT_NOT_EXPIRED', `Lot ${lot.lotNo} has not reached its expiry date; choose another reason category`, { ...details, field: 'category' });
     }
     return;
   }
@@ -262,9 +272,9 @@ function lotDto(a: Assessment, actorId: string, today: string): DispositionLotDt
   };
 }
 
-/** The decision queue: material lots UNDER_TEST (sampled) and on HOLD; QUARANTINE (not sampled) on request. FG lots are QA's. */
+/** The decision queue: material lots UNDER_TEST (sampled), on HOLD and EXPIRED (0042); QUARANTINE on request. FG lots are QA's. */
 export async function listDispositionLots(auth: AuthContext, query: DispositionListQuery): Promise<Page<DispositionLotDto>> {
-  let ids = await lotIdsByStatus(db, auth.companyId, query.status ? [query.status] : ['UNDER_TEST', 'HOLD'], 2000);
+  let ids = await lotIdsByStatus(db, auth.companyId, query.status ? [query.status] : ['UNDER_TEST', 'HOLD', 'EXPIRED'], 2000);
   if (query.search) {
     const hit = new Set([
       ...(await lotIdsMatching(db, auth.companyId, query.search)),
@@ -314,7 +324,7 @@ async function decide(
   input: { retestDate: string | null; category: RejectLotRequest['category']; description: string | undefined },
   meta: RequestMeta,
 ): Promise<DispositionLotDto> {
-  const decisionInput: DecisionInput = { retestDate: input.retestDate, categorised: input.category !== undefined };
+  const decisionInput: DecisionInput = { retestDate: input.retestDate, category: input.category };
   if (signature.meaning !== decision) throw new AppError('VALIDATION_FAILED', `This decision is signed with the meaning ${decision}`);
   if (!auth.permissions.has(DISPOSITION_KEY)) {
     throw new AppError('FORBIDDEN', 'You do not have permission to approve or reject lots', { permission: DISPOSITION_KEY });
@@ -331,12 +341,14 @@ async function decide(
   await withTransaction(txContext(auth, `QC ${decision === 'APPROVED' ? 'approval' : 'rejection'} of lot ${lotId}: ${signature.reason}`), async (tx) => {
     const a = await check(tx);
     const sig = await recordSignature(tx, proof, { table: LOT_TABLE, id: a.lot.id }, [decision]);
-    const from = a.lot.status as 'QUARANTINE' | 'UNDER_TEST' | 'HOLD';
+    const from = a.lot.status as 'QUARANTINE' | 'UNDER_TEST' | 'HOLD' | 'EXPIRED';
+    // HOLD and EXPIRED lots have no sample request under decision.
+    const withRequest = from === 'QUARANTINE' || from === 'UNDER_TEST';
     const values =
       decision === 'APPROVED' ? { assayPct: a.assay, waterPct: a.water, retestDate: input.retestDate } : { assayPct: null, waterPct: null, retestDate: null };
     await repo.insertDisposition(tx, {
       lotId: a.lot.id,
-      sampleRequestId: from === 'HOLD' ? null : a.request!.id,
+      sampleRequestId: withRequest ? a.request!.id : null,
       fromStatus: from,
       decision,
       ...values,
@@ -347,7 +359,7 @@ async function decide(
     });
     await transition(tx, QcLotMoves, { entityId: a.lot.id, to: decision, actor: auth, signature: sig });
     if (decision === 'APPROVED') await recordLotQcValues(tx, a.lot.id, values);
-    if (from !== 'HOLD') {
+    if (withRequest) {
       const to = from === 'QUARANTINE' ? 'CANCELLED' : 'CLOSED';
       await transition(tx, SamplingMoves, { entityId: a.request!.id, to, actor: auth, reason: `Lot ${decision} (${sig.reason})`.slice(0, 500) });
     }

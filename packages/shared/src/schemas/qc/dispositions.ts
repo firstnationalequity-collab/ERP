@@ -14,9 +14,9 @@ export const DispositionListQuery = z.object({
   /**
    * UNDER_TEST: sampled lots waiting for approval / rejection; HOLD: material lots QA put on hold (QC may reject);
    * QUARANTINE: lots not sampled yet (QC may reject one without a test, e.g. a damaged container; 0038). The default
-   * list is UNDER_TEST and HOLD.
+   * list is UNDER_TEST and HOLD. EXPIRED: expired material lots, rejected with category EXPIRED before disposal (0042).
    */
-  status: z.enum(['QUARANTINE', 'UNDER_TEST', 'HOLD']).optional(),
+  status: z.enum(['QUARANTINE', 'UNDER_TEST', 'HOLD', 'EXPIRED']).optional(),
 });
 export type DispositionListQuery = z.infer<typeof DispositionListQuery>;
 
@@ -39,7 +39,12 @@ export const RejectLotRequest = z
     signature: ESignRequest,
   })
   .strict()
-  .refine((v) => (v.category === undefined) === (v.description === undefined), { message: 'Give the reason category and the description together', path: ['description'] });
+  // EXPIRED (0042): the expiry date is the evidence, a description is optional; any other category needs one.
+  .refine((v) => v.description === undefined || v.category !== undefined, { message: 'Choose the reason category for the description', path: ['category'] })
+  .refine((v) => v.category === undefined || v.category === 'EXPIRED' || v.description !== undefined, {
+    message: 'Give the reason category and the description together',
+    path: ['description'],
+  });
 export type RejectLotRequest = z.infer<typeof RejectLotRequest>;
 
 /** One test of the pinned spec with its latest result (a re-test is a newer row, task 4). */

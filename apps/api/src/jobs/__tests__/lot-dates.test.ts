@@ -48,7 +48,7 @@ async function inTx<T>(userId: string, work: () => Promise<T>): Promise<T> {
 }
 const one = async (text: string, params: unknown[] = []) => (await client.query<{ id: string }>(text, params)).rows[0]!.id;
 const history = (table: string, id: string, from: string | null, to: string, actor: string) =>
-  one(`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`, [table, id, from, to, actor]);
+  one(`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id, reason) VALUES ($1, $2, $3, $4, $5, 'Test') RETURNING id`, [table, id, from, to, actor]);
 const lotStatus = async (lotId: string) => (await client.query<{ status: string }>(`SELECT status FROM inv.lots WHERE id = $1`, [lotId])).rows[0]!.status;
 const requestsOf = async (lotId: string) =>
   (await client.query<{ id: string; ref_doc_type: string; ref_doc_id: string; status: string }>(
@@ -173,7 +173,10 @@ describe('statusByDate', () => {
     expect(d('APPROVED', null, null)).toBeNull();
     expect(d('RETEST_DUE', '2026-11-30', '2026-11-01')).toBe('EXPIRED');
     expect(d('RETEST_DUE', '2027-01-01', '2026-11-01')).toBeNull();
-    for (const s of ['QUARANTINE', 'UNDER_TEST', 'HOLD', 'REJECTED', 'RELEASED', 'EXPIRED']) expect(d(s, '2026-01-01', '2026-01-01')).toBeNull();
+    for (const s of ['QUARANTINE', 'UNDER_TEST', 'HOLD', 'REJECTED', 'EXPIRED']) expect(d(s, '2026-01-01', '2026-01-01')).toBeNull();
+    // 0042: a RELEASED FG / return lot expires too (its retest date plays no part).
+    expect(d('RELEASED', '2026-12-01', '2026-01-01')).toBe('EXPIRED');
+    expect(d('RELEASED', '2026-12-02', '2026-01-01')).toBeNull();
   });
 });
 
@@ -234,8 +237,14 @@ describe('nightly job', () => {
     const lotId = await approvedLot({ expiryDate: addDays(TODAY, 30), retestDate: addDays(TODAY, -5) });
     await runLotDateSweep();
     expect(await lotStatus(lotId)).toBe('RETEST_DUE');
-    // Time passes: the expiry date is now reached (test fixture; nothing in the system changes an expiry date).
-    await inTx('1', () => client.query(`UPDATE inv.lots SET expiry_date = $2 WHERE id = $1`, [lotId, addDays(TODAY, -1)]));
+    // Time passes: the expiry date is now reached. The test cannot move the clock, so it moves the date instead, with
+    // 0042's expiry lock switched off inside this one transaction (nothing in the system changes an expiry date; the
+    // lock itself is tested in modules/qa/__tests__/expired-lots.test.ts).
+    await inTx('1', async () => {
+      await client.query('ALTER TABLE inv.lots DISABLE TRIGGER guard_lot_expiry_fixed');
+      await client.query(`UPDATE inv.lots SET expiry_date = $2 WHERE id = $1`, [lotId, addDays(TODAY, -1)]);
+      await client.query('ALTER TABLE inv.lots ENABLE TRIGGER guard_lot_expiry_fixed');
+    });
     const run = await runLotDateSweep();
     expect(run.changed.find((c) => c.lotId === lotId)).toMatchObject({ from: 'RETEST_DUE', to: 'EXPIRED', cancelledRequests: 1 });
     expect(await lotStatus(lotId)).toBe('EXPIRED');

@@ -95,7 +95,7 @@ export const dispositions = qc.table('dispositions', {
   companyId: companyId(),
   lotId: bigintString('lot_id').notNull(),
   sampleRequestId: bigintString('sample_request_id'),
-  fromStatus: text('from_status').$type<'QUARANTINE' | 'UNDER_TEST' | 'HOLD'>().notNull(),
+  fromStatus: text('from_status').$type<'QUARANTINE' | 'UNDER_TEST' | 'HOLD' | 'EXPIRED'>().notNull(),
   decision: text('decision').$type<'APPROVED' | 'REJECTED'>().notNull(),
   assayPct: numeric('assay_pct', { precision: 9, scale: 4 }),
   waterPct: numeric('water_pct', { precision: 9, scale: 4 }),

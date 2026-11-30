@@ -149,11 +149,18 @@ Three status chains hold the system together: lot status (QC approves and reject
 | HOLD | REJECTED | QC Manager, e-signature | `qc.lot.change_status` | **Material lots** only. Reason, reason category and description required (0038) |
 | HOLD | REJECTED | QA Manager, e-signature | `qa.lot.reject_fg` | **FG and return lots** only. Reason required (owner 2026-11-18) |
 | HOLD | RELEASED | QA Manager re-releases a **return lot**, e-signature | `qa.batch.release` | Return lots only; mandatory assessment reason (owner 2026-11-18) |
-| APPROVED | RETEST\_DUE / EXPIRED | Nightly job (SYSTEM user), 00:30 Asia/Karachi | (system job) | Retest or expiry date reached (expiry wins). RETEST\_DUE opens a RETEST sample request when the lot has stock. Database: SYSTEM only, date reached (0041) |
+| APPROVED | RETEST\_DUE / EXPIRED | Nightly job (SYSTEM user), 00:30 Asia/Karachi | (system job) | Retest or expiry date reached (expiry wins). RETEST\_DUE opens a RETEST sample request when the lot has stock. Database: SYSTEM only, date reached (0041). Lots in QUARANTINE / UNDER\_TEST / HOLD are not moved (blocked at use); a lot with no stock goes RETEST\_DUE without a sample request (owner confirmed 2026-11-30) |
 | RETEST\_DUE | EXPIRED | Nightly job (SYSTEM user) | (system job) | Expiry date reached; cancels the lot's OPEN RETEST request (0041) |
+| RELEASED | EXPIRED | Nightly job (SYSTEM user) | (system job) | FG / return lot, expiry date reached (owner confirmed 2026-11-30; 0042) |
 | RETEST\_DUE | UNDER\_TEST | QC Analyst | `qc.result.enter` | Re-sample; new assay updates the lot |
+| EXPIRED | REJECTED | QC Manager, e-signature | `qc.lot.change_status` | **Material lots.** Reason category EXPIRED (description optional), no sample request; a `qc.dispositions` row from EXPIRED (owner 2026-11-30; 0042) |
+| EXPIRED | REJECTED | QA Manager, e-signature | `qa.lot.reject_fg` | **FG and return lots.** Reason category EXPIRED (description optional); a `qa.lot_rejections` row (QA → Expired lots, `POST /api/v1/qa/lots/:id/reject`; owner 2026-11-30; 0042) |
 | REJECTED | DESTROYED / RETURNED | Warehouse Manager, plus QA Manager witness e-signature | `inv.lot.dispose` + witness `qa.lot.witness` | Stock moved out, value written off or debit note. The status changes in the same transaction as the DESTROY / RETURN_TO_VENDOR movement that empties the lot, with that movement's witness signature (one signature covers both; see **Disposal witness** below). Owner 2026-11-19 |
 | UNDER\_TEST (FG only) | RELEASED | QA Manager via batch release, e-signature | `qa.batch.release` | Owner 2026-11-27: QA releases the FG lot directly from UNDER\_TEST (there is no QC APPROVED step for FG). Refused unless every test of the pinned spec has a reviewed, passing latest result and no failed result is open. See batch release below. Built in M6 / M7 |
+
+**Expired lots** (owner 2026-11-30; 0042): an EXPIRED lot has one move, to REJECTED (rows above), and then the normal witnessed DESTROY / RETURN\_TO\_VENDOR. EXPIRED never returns to APPROVED or RELEASED. A lot's expiry date never changes after the lot is created (DB `EXPIRY_LOCKED`); only the retest date moves, after a passing re-test and a QC approval. Category EXPIRED is accepted only once the expiry date is reached (`LOT_NOT_EXPIRED`).
+
+**Lot moves by key in the database** (0042): `inv.lot_moves()` lists every allowed lot move with its scope (material / FG / return), the key the actor must hold (SYSTEM for the nightly job), the e-signature meaning and whether a reason is needed. The DB refuses any lot status change whose `core.status_history` row matches none of them. It already lists the M7 QA moves (FG release / rejection, return-lot re-release, hold and lift) by key only; their release conditions are added to the DB in M7.
 
 **Disposal witness** (rule 1; owner 2026-11-19; migration 0020). How the witness is passed:
 

@@ -18,7 +18,7 @@ import { permissionKeysForUser } from '../core/auth/auth.repo';
 import type { Actor } from '../core/transition/transition';
 import { verifyWitness } from '../core/esign/esign.service';
 import { createTestUser, TEST_PASSWORD } from '../test/factories';
-import { rejectLotForTest } from '../test/lot-fixtures';
+import { rejectLotForTest, moveLotForTest } from '../test/lot-fixtures';
 import {
   closeBatchCost,
   closeDisposedLot,
@@ -67,19 +67,8 @@ async function actorFor(username: string, roleCodes: string[]): Promise<Actor> {
 const as = <T>(who: string, work: (tx: Tx, actor: Actor) => Promise<T>) =>
   withTransaction({ userId: actors[who]!.userId, companyId: '1' }, (tx) => work(tx, actors[who]!));
 
-/** QC / QA status moves (their modules come later), history first as core/transition does. */
-async function setLot(lotId: string, ...path: string[]): Promise<void> {
-  await withTransaction(systemContext('test'), async (tx) => {
-    const { rows } = await tx.execute<{ status: string }>(sql`SELECT status FROM inv.lots WHERE id = ${lotId}`);
-    let from = rows[0]!.status;
-    for (const to of path) {
-      await tx.execute(sql`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id)
-                           VALUES ('inv.lots', ${lotId}, ${from}, ${to}, 1)`);
-      await tx.execute(sql`UPDATE inv.lots SET status = ${to} WHERE id = ${lotId}`);
-      from = to;
-    }
-  });
-}
+/** Walks a lot as a holder of each move's key (0042; test/lot-fixtures.ts). */
+const setLot = moveLotForTest;
 
 const doc = () => String(++docSeq);
 /** DISPATCH and SALES_RETURN name a customer (0018): the toll customer for its own stock, else CUST1. */
@@ -326,7 +315,7 @@ describe('M2 Done when', () => {
     const fg = await as('sup', (tx, a) => createLot(tx, a, { source: 'PRODUCTION_OUTPUT', itemId: ids.fg!, lotNo: 'DW-TOLL-FG', ownerCustomerId: ids.toll, unitCost: '0' }));
     const out = await postDoc('sup', [{ type: 'OUTPUT', lotId: fg.id, qty: '200', value: '0.00' }], 'PROD_ORDER');
     const close = await as('pm', (tx, a) => closeBatchCost(tx, a, { lotId: fg.id, batchCost: '0.00', date: DATE, refDocType: 'PROD_ORDER', refDocId: doc() }));
-    await setLot(fg.id, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(fg.id, 'UNDER_TEST', 'RELEASED');
     const dsp = await postDoc('store', [{ type: 'DISPATCH', lotId: fg.id, qty: '150', customerId: ids.toll }], 'DELIVERY');
     const ret = await as('store', (tx, a) => createReturnLot(tx, a, { originalLotId: fg.id }));
     const back = await postDoc('store', [{ type: 'SALES_RETURN', lotId: ret.id, qty: '10', locationId: ids.ret, customerId: ids.toll }], 'SALES_RETURN');
@@ -400,7 +389,7 @@ describe('M2 Done when', () => {
     await expectGlEqualsLedger('VALUE_ADJUSTMENT');
 
     // DISPATCH (released, batch closed), then SALES_RETURN into AP26-0001-R1 (owner Q9).
-    await setLot(fg.id, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(fg.id, 'UNDER_TEST', 'RELEASED');
     const dsp = await postDoc('store', [{ type: 'DISPATCH', lotId: fg.id, qty: '400' }], 'DELIVERY');
     expect(dsp.movements[0]!.value).toBe('-1200.00');
     await expectGlEqualsLedger('DISPATCH');

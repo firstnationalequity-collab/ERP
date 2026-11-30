@@ -101,7 +101,7 @@ export const Permissions = {
   'qa.batch.release': qaAction('Release or reject batches; release FG lots; re-release return lots'),
   'qa.lot.hold': qaAction('Place or lift HOLD on a lot'),
   'qa.lot.witness': qaAction('Witness e-signature for lot destruction / return'),
-  'qa.lot.reject_fg': qaAction('Reject finished-goods and return lots (HOLD → REJECTED), with e-signature'),
+  'qa.lot.reject_fg': qaAction('Reject finished-goods and return lots (HOLD / EXPIRED → REJECTED), with e-signature'),
   'qa.access.countersign': qaAction('Countersign role changes touching QA-controlled keys'),
   'qa.product.countersign': qaAction('Countersign product registration no., artwork version and quality agreement changes'),
   'qa.attachment.countersign': qaAction('E-sign the voiding of a file attached to a GMP record (AVL evidence, QC records, batch documents)'),

@@ -11,6 +11,7 @@ import { systemContext, withTransaction } from '../../../db/client';
 import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import type { Actor } from '../../../core/transition/transition';
 import { reserve, transfer } from '../../../engines/inventory';
+import { companyToday } from '../../../core/dates';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -22,7 +23,7 @@ const PO_DATE = '2026-11-20';
 const GRN_DATE = '2026-11-24';
 let keyNo = 0;
 
-function call(who: string, method: 'get' | 'post' | 'patch', url: string, body?: object) {
+function call(who: string, method: 'get' | 'post' | 'patch' | 'put', url: string, body?: object) {
   const r = request(app)[method](`/api/v1${url}`).set('Authorization', `Bearer ${tokens[who]}`);
   return body ? r.send(body) : r;
 }
@@ -140,6 +141,8 @@ beforeAll(async () => {
     ['pmstore', ['PURCHASE_MANAGER', 'STOREKEEPER']],
     ['wm', ['WAREHOUSE_MANAGER']],
     ['qa', ['QA_MANAGER']],
+    ['analyst', ['QC_ANALYST']],
+    ['qcm', ['QC_MANAGER']],
   ] as const) {
     users[name] = await createTestUser({ username: `grn_${name}`, roleCodes: [...roles] });
     const res = await request(app).post('/api/v1/core/auth/login').send({ username: `grn_${name}`, password: TEST_PASSWORD });
@@ -680,6 +683,44 @@ describe('GRN reversal (owner 2026-11-25, answer 5)', () => {
     expect([reserved.status, reserved.body.error.code]).toEqual([422, 'GRN_LOTS_IN_USE']);
     // Nothing changed.
     expect((await call('store', 'get', `/purch/grns/${g.id}`)).body.status).toBe('POSTED');
+  });
+
+  it('refuses with GRN_LOTS_IN_USE once QC has taken a sample (carried over from M3; M4 task 6)', async () => {
+    // Sampling is dated today: make sure an OPEN period covers it.
+    const today = companyToday();
+    if ((await count(`SELECT count(*) AS n FROM core.fiscal_periods WHERE $1::date BETWEEN start_date AND end_date`, [today])) === 0) {
+      const [y, m] = today.split('-').map(Number) as [number, number];
+      const fy = m >= 7 ? y : y - 1;
+      await inTx(users.fm!, async () => {
+        const p = await one(
+          `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
+          [`${fy}-${String((fy + 1) % 100).padStart(2, '0')}`, ((m + 5) % 12) + 1, `P-${today.slice(0, 7)}`, `${today.slice(0, 7)}-01`, new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)],
+        );
+        await history('core.fiscal_periods', p, null, 'OPEN', users.fm!);
+      });
+    }
+    // The item needs an APPROVED spec before QC samples it (0034).
+    const spec = await call('analyst', 'post', '/qc/specs', { itemId: ids.rm });
+    await call('analyst', 'put', `/qc/specs/${spec.body.id}/tests`, { tests: [{ name: 'Assay', resultType: 'NUMERIC', minValue: '98', maxValue: '102', unit: '%', isAssay: true }] });
+    await call('analyst', 'post', `/qc/specs/${spec.body.id}/submit`);
+    const approved = await call('qcm', 'post', `/qc/specs/${spec.body.id}/approve`, { signature: { password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Checked against BP' } });
+    expect([approved.status, approved.body.error]).toEqual([200, undefined]);
+
+    const po = await approvedPo([{ itemId: ids.rm!, qty: '5', unitPrice: '2' }]);
+    const g = await postedGrn(po, [rmLine(po.lineIds[0]!, '5')]);
+    const requestId = (await call('store', 'get', `/purch/grns/${g.id}`)).body.lines[0].sampleRequest.id as string;
+    const taken = await request(app)
+      .post(`/api/v1/qc/samples/${requestId}/take`)
+      .set('Authorization', `Bearer ${tokens.analyst}`)
+      .set('Idempotency-Key', `grn-sampled-${Date.now()}`)
+      .send({ locationId: ids.loc, testQty: '0.5' });
+    expect([taken.status, taken.body.error]).toEqual([200, undefined]);
+
+    const res = await reverse('wm', g.id);
+    expect([res.status, res.body.error.code]).toEqual([422, 'GRN_LOTS_IN_USE']);
+    expect(res.body.error.details.lots[0].lotNo).toBe(g.lines[0].lotNo);
+    expect((await call('store', 'get', `/purch/grns/${g.id}`)).body.status).toBe('POSTED');
+    expect((await client.query<{ status: string }>(`SELECT status FROM qc.sample_requests WHERE id = $1`, [requestId])).rows[0]!.status).toBe('SAMPLED');
   });
 
   it('database guards: REVERSED needs mirrored receipts and cancelled requests; a request is cancelled only with its GRN reversed', async () => {

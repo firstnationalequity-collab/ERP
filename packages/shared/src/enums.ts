@@ -224,10 +224,15 @@ export type QcSpecStatus = (typeof QcSpecStatus)[number];
 export const QcResultType = ['NUMERIC', 'TEXT'] as const;
 /**
  * Why the QC Manager rejects a material lot without a failed test (owner 2026-11-27; 0038): required, with a
- * description, on every rejection that no failed latest result supports. SQL: qc.dispositions.reject_category CHECK.
+ * description, on every rejection that no failed latest result supports. EXPIRED (owner 2026-11-30; 0042): only for a
+ * lot whose expiry date is reached, required to reject an EXPIRED lot, description optional.
+ * SQL: qc.dispositions.reject_category CHECK.
  */
-export const QcRejectCategory = ['DAMAGED_CONTAINER', 'LABELLING', 'SEAL_BROKEN', 'CONTAMINATION', 'COA_MISMATCH', 'VENDOR_ISSUE', 'OTHER'] as const;
+export const QcRejectCategory = ['DAMAGED_CONTAINER', 'LABELLING', 'SEAL_BROKEN', 'CONTAMINATION', 'COA_MISMATCH', 'VENDOR_ISSUE', 'EXPIRED', 'OTHER'] as const;
 export type QcRejectCategory = (typeof QcRejectCategory)[number];
+/** Why QA rejects a finished-goods or return lot (0042: EXPIRED only; M7 adds the HOLD rejection). SQL: qa.lot_rejections CHECK. */
+export const QaRejectCategory = ['EXPIRED'] as const;
+export type QaRejectCategory = (typeof QaRejectCategory)[number];
 export type QcResultType = (typeof QcResultType)[number];
 
 /**

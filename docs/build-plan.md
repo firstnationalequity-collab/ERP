@@ -53,13 +53,14 @@ Done when: a test receipt posts a stock movement AND a balanced journal in one t
 Done when: PO → GRN → invoice → payment posts the GL exactly as architecture §6; non-AVL vendor PO refused.
 
 ## M4 — QC (est. 2 days)
-- [ ] Specs + tests (versioned, QC Manager approval); sample queue; result entry; review (reviewer ≠ analyst).
-- [ ] Disposition: APPROVED / REJECTED with e-signature; writes assay/water to lot.
-- [ ] Re-test as new row (original never edited); CoA PDF.
-- [ ] Nightly pg-boss job: APPROVED → RETEST_DUE / EXPIRED.
-- [ ] FG lot failing QC (owner 2026-11-18, architecture §4): recording a failed result on an FG lot moves it UNDER_TEST → HOLD automatically under `qc.result.enter`; QC never rejects an FG lot (`qc.lot.change_status` refuses FG lots). Tests: failed FG result → HOLD; QC Manager rejecting an FG lot refused.
+- [x] Specs + tests (versioned, QC Manager approval); sample queue; result entry; review (reviewer ≠ analyst).
+- [x] Disposition: APPROVED / REJECTED with e-signature; writes assay/water to lot.
+- [x] Re-test as new row (original never edited); CoA PDF.
+- [x] Nightly pg-boss job: APPROVED → RETEST_DUE / EXPIRED.
+- [x] FG lot failing QC (owner 2026-11-18, architecture §4): recording a failed result on an FG lot moves it UNDER_TEST → HOLD automatically under `qc.result.enter`; QC never rejects an FG lot (`qc.lot.change_status` refuses FG lots). Tests: failed FG result → HOLD; QC Manager rejecting an FG lot refused.
+- [x] Owner decision 2026-11-30: expired lots go EXPIRED → REJECTED (QC for material, QA for FG / return; reason category EXPIRED, e-signature) before the witnessed disposal; expiry never extended; RELEASED FG lots expire too; every lot move checked by key in the DB (0042). Done 30-11-2026.
 
-Done when: a quarantined lot becomes issuable only after QC approval; a rejected lot cannot move except destroy/return.
+Done when: a quarantined lot becomes issuable only after QC approval; a rejected lot cannot move except destroy/return. Tested 30-11-2026 (`modules/qc/__tests__/m4-done-when.test.ts`; GRN reversal refused once sampled in `grn.test.ts`).
 
 ## M5 — Sales (est. 2 days)
 - [ ] Customers (NTN/STRN/CNIC, credit limit, terms), price lists.
@@ -89,6 +90,7 @@ Done when: release blocked if any material is not approved; API quantity compute
 - [ ] Lot decisions by QA (owner 2026-11-18, rule 1 clarification; keys and role segregation tests built in M2): return lot HOLD → RELEASED (`qa.batch.release`, e-signature, mandatory assessment reason); FG / return lot HOLD → REJECTED (`qa.lot.reject_fg`, QA Manager, e-signature); material lot HOLD → REJECTED stays `qc.lot.change_status`. The lot transition map refuses each key on the other kind of lot; HTTP tests for each move and each refusal (QC Manager rejecting an FG lot, QA rejecting a material lot, re-release without reason).
 - [ ] FG lot after a failed QC result (owner 2026-11-18, architecture §4/§7.8): QA rejects it (HOLD → REJECTED, `qa.lot.reject_fg`) after the OOS investigation; QA release is refused while a failed result is open, unless the investigation closes it as invalid and a retest passes. Tests for each.
 - [ ] Dispatch posts stock out + COGS and creates the sales invoice draft; dispatch only to an ACTIVE customer (engine + DB built in M2, 0019).
+- [ ] QA release conditions in the database (owner 2026-11-30): 0042 `inv.lot_moves()` lists FG UNDER_TEST → RELEASED / REJECTED and return-lot HOLD → RELEASED by key and e-signature only; add the DB check that every test of the pinned spec has a reviewed, passing latest result, no OOS investigation of the lot is open, and the batch is closed for production lots. Also widen `qa.lot_rejections` to HOLD → REJECTED.
 
 Done when: unreleased FG cannot be picked; QA release blocked by an open deviation.
 

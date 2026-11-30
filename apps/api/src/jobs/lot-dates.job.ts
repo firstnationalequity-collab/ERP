@@ -2,6 +2,7 @@
 //   APPROVED   → EXPIRED     expiry date reached (expiry wins when both dates are reached)
 //   APPROVED   → RETEST_DUE  retest date reached; opens a RETEST sample request when the lot still has stock
 //   RETEST_DUE → EXPIRED     expiry date reached; cancels the lot's OPEN RETEST request
+//   RELEASED   → EXPIRED     FG / return lot, expiry date reached (0042; QA then rejects it)
 // Statuses only: issue, reservation and dispatch already refuse a lot whose date is reached (0035). One transaction
 // per lot, as the SYSTEM user, so one bad lot does not stop the others. Running it twice changes nothing.
 import { Decimal } from 'decimal.js';

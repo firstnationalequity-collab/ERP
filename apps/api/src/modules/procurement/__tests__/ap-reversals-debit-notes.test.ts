@@ -10,6 +10,7 @@ import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { companyToday } from '../../../core/dates';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { rejectLotForTest } from '../../../test/lot-fixtures';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -172,6 +173,7 @@ beforeAll(async () => {
     ['acct', ['ACCOUNTANT']],
     ['ap', ['AP_OFFICER']],
     ['qa', ['QA_MANAGER']],
+    ['qcm', ['QC_MANAGER']],
     ['acctfm', ['ACCOUNTANT', 'FINANCE_MANAGER']],
   ] as const) {
     users[name] = await createTestUser({ username: `ap5b_${name}`, roleCodes: [...roles] });
@@ -547,10 +549,8 @@ describe('debit note: return of a rejected lot (owner 2026-11-26; rule 1)', () =
     const notRejected = await call('acct', 'post', '/purch/debit-notes', body);
     expect([notRejected.status, notRejected.body.error.code]).toEqual([409, 'INVALID_TRANSITION']);
     // QC rejects the lot (M4 builds the screen; here the status move as QC's would be).
-    await inTx(users.qa!, async () => {
-      await history('inv.lots', lotId, 'APPROVED', 'REJECTED', users.qa!);
-      await client.query(`UPDATE inv.lots SET status = 'REJECTED' WHERE id = $1`, [lotId]);
-    });
+    // 0042: APPROVED → HOLD (QA) → REJECTED (QC Manager's disposition), the moves the system allows.
+    await rejectLotForTest(lotId, { qaUserId: users.qa!, qcManagerUserId: users.qcm! });
     const eleven = await call('acct', 'post', '/purch/debit-notes', { ...body, lines: [{ invoiceLineId: lineId, qty: '11' }] });
     expect([eleven.status, eleven.body.error.code]).toEqual([422, 'AMOUNT_EXCEEDS_OPEN']);
     const twoLines = await call('acct', 'post', '/purch/debit-notes', { ...body, lines: [{ invoiceLineId: lineId, qty: '1' }, { invoiceLineId: lineId, qty: '1' }] });
@@ -651,10 +651,8 @@ describe('task 5b: the remaining refusals', () => {
     const v = await vendor('V-DN-LOC');
     const { poId, grnLineId, lotId } = await received('3', '100', v);
     const inv = await invoice(poId, grnLineId, '3', '100');
-    await inTx(users.qa!, async () => {
-      await history('inv.lots', lotId, 'APPROVED', 'REJECTED', users.qa!);
-      await client.query(`UPDATE inv.lots SET status = 'REJECTED' WHERE id = $1`, [lotId]);
-    });
+    // 0042: APPROVED → HOLD (QA) → REJECTED (QC Manager's disposition), the moves the system allows.
+    await rejectLotForTest(lotId, { qaUserId: users.qa!, qcManagerUserId: users.qcm! });
     const note = await approvedNote({ invoiceId: inv.id, reason: 'RETURN_TO_VENDOR', dnDate: DN_DATE, lines: [{ invoiceLineId: inv.lines[0]!.id, qty: '3' }] });
     const noLoc = await act('wm', `/purch/debit-notes/${note.id}/post`, { witness: witness() });
     expect([noLoc.status, noLoc.body.error.details.field]).toEqual([400, 'locationId']);
@@ -765,10 +763,8 @@ describe('debit note reversal (owner 2026-11-27): Finance Manager, e-signature; 
     const { poId, grnLineId, lotId } = await received('10', '100', v);
     const inv = await invoice(poId, grnLineId, '10', '100');
     const lineId = inv.lines[0]!.id;
-    await inTx(users.qa!, async () => {
-      await history('inv.lots', lotId, 'APPROVED', 'REJECTED', users.qa!);
-      await client.query(`UPDATE inv.lots SET status = 'REJECTED' WHERE id = $1`, [lotId]);
-    });
+    // 0042: APPROVED → HOLD (QA) → REJECTED (QC Manager's disposition), the moves the system allows.
+    await rejectLotForTest(lotId, { qaUserId: users.qa!, qcManagerUserId: users.qcm! });
     const held = async () => (await client.query(`SELECT coalesce(sum(qty), 0)::text AS q FROM inv.stock_balances WHERE lot_id = $1`, [lotId])).rows[0]!.q as string;
     const lotStatus = async () => (await client.query(`SELECT status FROM inv.lots WHERE id = $1`, [lotId])).rows[0]!.status as string;
     const body = { invoiceId: inv.id, reason: 'RETURN_TO_VENDOR', dnDate: DN_DATE, lines: [{ invoiceLineId: lineId, qty: '4' }] };

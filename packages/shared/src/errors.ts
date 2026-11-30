@@ -90,6 +90,12 @@ export const ErrorCodes = [
   'QC_REJECT_CATEGORY_REQUIRED',
   /** QC does not approve or reject a finished-goods lot; QA decides (build-plan M4). */
   'FG_LOT_QA_DECIDES',
+  /** QA does not reject a material lot; the QC Manager does (0042). */
+  'MATERIAL_LOT_QC_DECIDES',
+  /** Reason category EXPIRED for a lot whose expiry date is not reached (owner 2026-11-30; 0042). */
+  'LOT_NOT_EXPIRED',
+  /** A lot's expiry date is never changed or extended (owner 2026-11-30; 0042). */
+  'EXPIRY_LOCKED',
   /** OOS (owner 2026-11-27; 0040): an OOS investigation of the lot is open: no QC approval (rejection allowed). */
   'OOS_OPEN',
   /** A failed result is re-tested only after review opened its OOS investigation and it was closed INVALIDATED. */

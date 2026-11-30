@@ -30,7 +30,7 @@ export function DispositionPage() {
         title="Lot disposition"
         path="/qc/lots"
         queryKey={queryKey}
-        filters={[statusFilter(['UNDER_TEST', 'HOLD', 'QUARANTINE'] as const)]}
+        filters={[statusFilter(['UNDER_TEST', 'HOLD', 'EXPIRED', 'QUARANTINE'] as const)]}
         searchPlaceholder="Search lot number, item code or name"
         rowKey={(r) => r.lotId}
         onRowClick={(r) => setOpenId(r.lotId)}
@@ -81,7 +81,10 @@ function LotDrawer({ id, onClose }: { id: string; onClose(): void }) {
   };
   const decider = can('qc.lot.change_status');
   const approving = signing === 'APPROVED';
-  const categoryReady = category !== null && description.trim().length >= 10;
+  // 0042 (owner 2026-11-30): an EXPIRED lot is rejected with category EXPIRED; the description is optional with it.
+  const expired = l?.lotStatus === 'EXPIRED';
+  const chosen = expired ? 'EXPIRED' : category;
+  const categoryReady = chosen !== null && (chosen === 'EXPIRED' ? description.trim() === '' || description.trim().length >= 10 : description.trim().length >= 10);
 
   return (
     <Drawer open width={900} title={l ? `Lot ${l.lotNo} — disposition` : 'Lot disposition'} onClose={onClose}>
@@ -99,6 +102,14 @@ function LotDrawer({ id, onClose }: { id: string; onClose(): void }) {
           </Descriptions>
 
           {l.itemType === 'FG' && <Alert type="info" showIcon message="Finished goods: QA decides this lot (release or reject). QC does not approve or reject FG lots." />}
+          {expired && (
+            <Alert
+              type="warning"
+              showIcon
+              message={`Expired on ${formatDate(l.expiryDate)}: the lot is never approved again and its expiry is never extended`}
+              description="Reject it with the reason category EXPIRED. The Warehouse Manager then destroys it or returns it to the vendor with a QA witness."
+            />
+          )}
           {l.blockers.length > 0 && (l.lotStatus === 'UNDER_TEST' || l.lotStatus === 'HOLD' || l.lotStatus === 'QUARANTINE') && (
             <Alert type="warning" showIcon message="Not every decision is possible yet" description={<ul style={{ margin: 0, paddingLeft: 18 }}>{l.blockers.map((b) => <li key={b}>{b}</li>)}</ul>} />
           )}
@@ -128,13 +139,18 @@ function LotDrawer({ id, onClose }: { id: string; onClose(): void }) {
                 <Space direction="vertical" style={{ width: 560 }}>
                   <span>
                     Rejection reason category and description
-                    {l.rejectNeedsCategory ? ' (required: no failed result supports a rejection)' : ' (optional: a failed result supports the rejection)'}
+                    {expired
+                      ? ' (EXPIRED; a description is optional)'
+                      : l.rejectNeedsCategory
+                        ? ' (required: no failed result supports a rejection)'
+                        : ' (optional: a failed result supports the rejection)'}
                   </span>
                   <Select<QcRejectCategory>
                     aria-label="Reason category"
-                    allowClear
+                    allowClear={!expired}
+                    disabled={expired}
                     placeholder="Reason category"
-                    value={category ?? undefined}
+                    value={chosen ?? undefined}
                     onChange={(v) => setCategory(v ?? null)}
                     options={QcRejectCategory.map((c) => ({ value: c, label: c.replace(/_/g, ' ') }))}
                   />
@@ -157,7 +173,7 @@ function LotDrawer({ id, onClose }: { id: string; onClose(): void }) {
                 {l.canReject && (
                   <Button
                     danger
-                    disabled={(l.rejectNeedsCategory || category !== null || description.trim() !== '') && !categoryReady}
+                    disabled={(l.rejectNeedsCategory || chosen !== null || description.trim() !== '') && !categoryReady}
                     onClick={() => setSigning('REJECTED')}
                   >
                     Reject lot
@@ -205,7 +221,7 @@ function LotDrawer({ id, onClose }: { id: string; onClose(): void }) {
             onSubmit={async (r) => {
               const body = approving
                 ? { signature: r.signature, retestDate }
-                : { signature: r.signature, ...(category ? { category, description: description.trim() } : {}) };
+                : { signature: r.signature, ...(chosen ? { category: chosen, ...(description.trim() ? { description: description.trim() } : {}) } : {}) };
               await api(`/qc/lots/${id}/${approving ? 'approve' : 'reject'}`, { method: 'POST', body });
               void message.success(approving ? 'Lot approved' : 'Lot rejected');
               setSigning(null);

@@ -28,6 +28,7 @@ import {
   type NewLot,
 } from '../../inventory';
 import { postStockJournal, reverseStockJournal, type JournalEntry } from '..';
+import { moveLotForTest } from '../../../test/lot-fixtures';
 
 const client = new pg.Client({ connectionString: databaseUrl });
 const ids: Record<string, string> = {};
@@ -60,19 +61,8 @@ async function actorFor(username: string, roleCodes: string[]): Promise<Actor> {
 const as = <T>(who: string, work: (tx: Tx, actor: Actor) => Promise<T>) =>
   withTransaction({ userId: actors[who]!.userId, companyId: '1' }, (tx) => work(tx, actors[who]!));
 
-/** Status moves stand in for QC / QA (their modules come later); history first, as core/transition does. */
-async function setLot(lotId: string, ...path: string[]): Promise<void> {
-  await withTransaction(systemContext('test'), async (tx) => {
-    const { rows } = await tx.execute<{ status: string }>(sql`SELECT status FROM inv.lots WHERE id = ${lotId}`);
-    let from = rows[0]!.status;
-    for (const to of path) {
-      await tx.execute(sql`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id)
-                           VALUES ('inv.lots', ${lotId}, ${from}, ${to}, 1)`);
-      await tx.execute(sql`UPDATE inv.lots SET status = ${to} WHERE id = ${lotId}`);
-      from = to;
-    }
-  });
-}
+/** Walks a lot as a holder of each move's key (0042; test/lot-fixtures.ts). */
+const setLot = moveLotForTest;
 
 const doc = () => String(++docSeq);
 /** DISPATCH and SALES_RETURN name a customer (0018); the default is customer CUST1. */
@@ -248,7 +238,7 @@ describe('FG lot valuation (owner Q8, Option A)', () => {
     expect(await ledger(fg)).toEqual({ qty: '9.0000', value: '1200.00' });
     expect((await lotRow(fg)).unit_cost).toBe('133.333333'); // 1200.00 ÷ 9, half-up to 6 decimals (owner 2026-11-25)
     // Later outbound movements: qty × the new unit cost; the last one takes the residual.
-    await setLot(fg, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(fg, 'UNDER_TEST', 'RELEASED');
     expect((await postWithJournal('store', { type: 'DISPATCH', lotId: fg, qty: '3' })).m.value).toBe('-400.00'); // 399.999999 → 400.00
     expect((await postWithJournal('store', { type: 'DISPATCH', lotId: fg, qty: '6' })).m.value).toBe('-800.00'); // the residual
     expect(await ledger(fg)).toEqual({ qty: '0.0000', value: '0.00' });
@@ -270,7 +260,7 @@ describe('FG lot valuation (owner Q8, Option A)', () => {
 
   it('refuses to dispatch an FG lot before its batch is closed (BATCH_NOT_CLOSED), in the engine and the database', async () => {
     const { fg, order } = await producedLot({ fgQty: '5', rmQty: '5', rmCost: '10' });
-    await setLot(fg, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(fg, 'UNDER_TEST', 'RELEASED');
     await expect(postWithJournal('store', { type: 'DISPATCH', lotId: fg, qty: '1' })).rejects.toMatchObject({ code: 'BATCH_NOT_CLOSED' });
     await expect(
       inTx(actors.store!.userId, async () => {
@@ -423,7 +413,7 @@ describe('VALUE_ADJUSTMENT database guards (0017)', () => {
 async function dispatchedLot(dispatched: string, o: { owner?: string; lotNo?: string } = {}) {
   const p = await producedLot(o.owner ? { fgQty: '10', owner: o.owner, lotNo: o.lotNo } : { fgQty: '3', rmQty: '10', rmCost: '10', lotNo: o.lotNo });
   await closeBatch(p.fg, p.order, o.owner ? '0.00' : '100.00'); // own: 3 units, 33.333333 each
-  await setLot(p.fg, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+  await setLot(p.fg, 'UNDER_TEST', 'RELEASED');
   await postWithJournal('store', { type: 'DISPATCH', lotId: p.fg, qty: dispatched, customerId: o.owner ?? ids.cust! });
   return p.fg;
 }
@@ -523,7 +513,7 @@ describe('customer sales returns (owner Q9)', () => {
     // 3 units: 2 to CUST1, 1 to CUST2.
     const p = await producedLot({ fgQty: '3', rmQty: '10', rmCost: '10' });
     await closeBatch(p.fg, p.order, '100.00');
-    await setLot(p.fg, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(p.fg, 'UNDER_TEST', 'RELEASED');
     await postWithJournal('store', { type: 'DISPATCH', lotId: p.fg, qty: '2', customerId: ids.cust });
     await postWithJournal('store', { type: 'DISPATCH', lotId: p.fg, qty: '1', customerId: ids.cust2 });
     const r = await returnLot(p.fg);
@@ -544,7 +534,7 @@ describe('customer sales returns (owner Q9)', () => {
     // A reversed dispatch no longer counts (the reversal row carries the same customer).
     const p2 = await producedLot({ fgQty: '3', rmQty: '10', rmCost: '10' });
     await closeBatch(p2.fg, p2.order, '100.00');
-    await setLot(p2.fg, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(p2.fg, 'UNDER_TEST', 'RELEASED');
     const wrong = await postWithJournal('store', { type: 'DISPATCH', lotId: p2.fg, qty: '1', customerId: ids.cust2 });
     const reversal = await as('store', async (tx, a) => {
       const rows = await reverseMovements(tx, a, { movementIds: [wrong.m.id], date: DATE, refDocType: 'TEST', refDocId: doc() });
@@ -626,7 +616,7 @@ describe('customer sales returns (owner Q9)', () => {
     const leaving = await newCustomer('CUSTX', 'ACTIVE');
     const p = await producedLot({ fgQty: '3', rmQty: '10', rmCost: '10' });
     await closeBatch(p.fg, p.order, '100.00');
-    await setLot(p.fg, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(p.fg, 'UNDER_TEST', 'RELEASED');
     const dispatch = (customerId: string) => postWithJournal('store', { type: 'DISPATCH', lotId: p.fg, qty: '1', customerId });
 
     await expect(dispatch(draft)).rejects.toMatchObject({ code: 'CUSTOMER_NOT_ACTIVE', details: { customerId: draft, status: 'DRAFT' } });

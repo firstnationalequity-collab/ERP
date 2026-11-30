@@ -128,7 +128,8 @@ export function disposalSubject(type: DisposalMovementType, lotId: string, qty: 
   return `${reversal ? 'REVERSE ' : ''}${type} lot ${lotId} qty ${quantity(new Decimal(qty).abs())}`;
 }
 
-const lotDisposalMap = defineTransitions<LotStatus>({
+/** Exported for the DB map test (0042 inv.lot_moves()). */
+export const LotDisposalMoves = defineTransitions<LotStatus>({
   entityTable: LOT_TABLE,
   statuses: LotStatus,
   moves: [
@@ -164,7 +165,7 @@ export async function closeDisposedLot(tx: Tx, actor: Actor, movement: PostedMov
     throw new AppError('VALIDATION_FAILED', 'Only a witnessed DESTROY or RETURN_TO_VENDOR movement closes a lot');
   }
   const to: LotStatus = movement.movementType === 'DESTROY' ? 'DESTROYED' : 'RETURNED';
-  return guarded(() => transition(tx, lotDisposalMap, { entityId: movement.lotId, to, actor, witness, reason: witness.reason }));
+  return guarded(() => transition(tx, LotDisposalMoves, { entityId: movement.lotId, to, actor, witness, reason: witness.reason }));
 }
 
 export interface NewLot {
@@ -287,6 +288,14 @@ export async function lotIdsMatching(q: Queryable, companyId: string, search: st
 /** Read-only, for list filters: ids of the lots of these items. */
 export async function lotIdsOfItems(q: Queryable, companyId: string, itemIds: string[]): Promise<string[]> {
   return repo.lotIdsOfItems(q, companyId, [...new Set(itemIds)]);
+}
+
+/** Read-only, for lists: total on hand per lot (4 dp), in one query. Lots of another company are left out. */
+export async function onHandOfLots(q: Queryable, companyId: string, lotIds: string[]): Promise<Map<string, string>> {
+  const mine = [...(await lotsByIds(q, companyId, lotIds)).keys()];
+  const totals = new Map<string, Decimal>(mine.map((id) => [id, new Decimal(0)]));
+  for (const b of await repo.balancesOfLots(q, mine)) totals.set(b.lotId, (totals.get(b.lotId) ?? new Decimal(0)).plus(b.qty));
+  return new Map([...totals].map(([id, v]) => [id, quantity(v)]));
 }
 
 /** Read-only: where a lot holds stock (locations with qty > 0), for screens that pick a location (e.g. QC sampling). */
@@ -1246,13 +1255,15 @@ export const LotDateMoves = defineTransitions<LotStatus>({
     { from: 'APPROVED', to: 'RETEST_DUE', permission: SYSTEM, reasonRequired: true },
     { from: 'APPROVED', to: 'EXPIRED', permission: SYSTEM, reasonRequired: true },
     { from: 'RETEST_DUE', to: 'EXPIRED', permission: SYSTEM, reasonRequired: true },
+    // 0042 (agent default, owner decision 2026-11-30): a RELEASED FG / return lot expires too, for QA to reject it.
+    { from: 'RELEASED', to: 'EXPIRED', permission: SYSTEM, reasonRequired: true },
   ],
 });
 
 /** The status a lot's dates call for on `today`, or null when it stays (expiry wins over retest). */
 export function statusByDate(lot: Pick<Lot, 'status' | 'expiryDate' | 'retestDate'>, today: string): LotStatus | null {
   const expired = lot.expiryDate !== null && lot.expiryDate <= today;
-  if (lot.status === 'RETEST_DUE') return expired ? 'EXPIRED' : null;
+  if (lot.status === 'RETEST_DUE' || lot.status === 'RELEASED') return expired ? 'EXPIRED' : null;
   if (lot.status !== 'APPROVED') return null;
   if (expired) return 'EXPIRED';
   return lot.retestDate !== null && lot.retestDate <= today ? 'RETEST_DUE' : null;

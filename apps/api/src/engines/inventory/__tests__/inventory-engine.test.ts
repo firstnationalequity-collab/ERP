@@ -12,7 +12,7 @@ import type { Actor } from '../../../core/transition/transition';
 import type { AuthContext } from '../../../core/auth/auth.service';
 import { PROOF_TTL_MS, verifyWitness, type SignatureProof } from '../../../core/esign/esign.service';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
-import { rejectLotForTest } from '../../../test/lot-fixtures';
+import { rejectLotForTest, moveLotForTest } from '../../../test/lot-fixtures';
 import { companyToday } from '../../../core/dates';
 import {
   allocateFefo,
@@ -76,19 +76,8 @@ async function actorFor(username: string, roleCodes: string[]): Promise<Actor> {
 const as = <T>(who: string, work: (tx: Tx, actor: Actor) => Promise<T>) =>
   withTransaction({ userId: actors[who]!.userId, companyId: '1' }, (tx) => work(tx, actors[who]!));
 
-/** Walks a lot through statuses as the QC/QA services will (history first, rule 7). */
-async function setLot(lotId: string, ...path: string[]): Promise<void> {
-  await withTransaction(systemContext('test'), async (tx) => {
-    const { rows } = await tx.execute<{ status: string }>(sql`SELECT status FROM inv.lots WHERE id = ${lotId}`);
-    let from = rows[0]!.status;
-    for (const to of path) {
-      await tx.execute(sql`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id)
-                           VALUES ('inv.lots', ${lotId}, ${from}, ${to}, 1)`);
-      await tx.execute(sql`UPDATE inv.lots SET status = ${to} WHERE id = ${lotId}`);
-      from = to;
-    }
-  });
-}
+/** Walks a lot as a holder of each move's key (0042; test/lot-fixtures.ts). */
+const setLot = moveLotForTest;
 
 const lot = (o: Partial<NewLot> = {}, who = 'store') =>
   as(who, (tx, a) => createLot(tx, a, { source: 'GRN', itemId: ids.rm!, lotNo: `E-${++seq}`, unitCost: '10.00', ...o }));
@@ -341,9 +330,9 @@ describe('postMovement', () => {
     await expect(post({ type: 'OUTPUT', lotId: fg.id, qty: '3', value: '1000.02' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
     const out = await post({ type: 'OUTPUT', lotId: fg.id, qty: '3', value: '1000.00' });
     expect([out.value, out.itemCategoryId]).toEqual(['1000.00', ids.fgCategory]);
-    await setLot(fg.id, 'UNDER_TEST', 'APPROVED');
+    await setLot(fg.id, 'UNDER_TEST');
     // Refused by the engine first (its details name the status), the database refuses it again (0014).
-    await expect(post({ type: 'DISPATCH', lotId: fg.id, qty: '1' })).rejects.toMatchObject({ code: 'LOT_NOT_RELEASED', details: { status: 'APPROVED' } });
+    await expect(post({ type: 'DISPATCH', lotId: fg.id, qty: '1' })).rejects.toMatchObject({ code: 'LOT_NOT_RELEASED', details: { status: 'UNDER_TEST' } });
     await setLot(fg.id, 'RELEASED');
     // Owner Q8: not before its batch is closed (output already at the batch cost: no adjustment).
     await expect(post({ type: 'DISPATCH', lotId: fg.id, qty: '1' })).rejects.toMatchObject({ code: 'BATCH_NOT_CLOSED' });
@@ -776,7 +765,7 @@ describe('expiry at use, before the nightly job runs (owner 2026-11-27)', () => 
     const fg = await lot({ source: 'PRODUCTION_OUTPUT', itemId: ids.fg, unitCost: fgUnitCost('100.00', '10'), expiryDate: yesterday }, 'sup');
     await post({ type: 'OUTPUT', lotId: fg.id, qty: '10', value: '100.00' });
     await as('pm', (tx, a) => closeBatchCost(tx, a, { lotId: fg.id, batchCost: '100.00', date: '2026-11-18', refDocType: 'PROD_ORDER', refDocId: '7' }));
-    await setLot(fg.id, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(fg.id, 'UNDER_TEST', 'RELEASED');
     await expect(post({ type: 'DISPATCH', lotId: fg.id, qty: '1' })).rejects.toMatchObject({ code: 'LOT_EXPIRED', details: { status: 'RELEASED' } });
     await expect(
       raw(

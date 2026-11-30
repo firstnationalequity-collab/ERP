@@ -17,6 +17,7 @@ import { mastersRouter } from './modules/masters/masters.routes';
 import { financeRouter } from './modules/finance/finance.routes';
 import { procurementRouter } from './modules/procurement/procurement.routes';
 import { qcRouter } from './modules/qc/qc.routes';
+import { qaRouter } from './modules/qa/qa.routes';
 
 export function createApp(): express.Express {
   const app = express();
@@ -40,6 +41,7 @@ export function createApp(): express.Express {
   api.use('/fin', authenticate, requireCurrentPassword, financeRouter);
   api.use('/purch', authenticate, requireCurrentPassword, procurementRouter);
   api.use('/qc', authenticate, requireCurrentPassword, qcRouter);
+  api.use('/qa', authenticate, requireCurrentPassword, qaRouter);
 
   app.use('/api/v1', api);
   app.use(notFound);

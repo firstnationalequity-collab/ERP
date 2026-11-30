@@ -7,7 +7,7 @@ import { InboundMovementTypes, StockMovementType } from '@albert/shared';
 import { databaseUrl } from '../config/env';
 import { runSeed } from '../db/seed/run';
 import { createTestUser } from '../test/factories';
-import { rejectLotForTest } from '../test/lot-fixtures';
+import { rejectLotForTest, moveLotForTest } from '../test/lot-fixtures';
 
 const client = new pg.Client({ connectionString: databaseUrl });
 let wm: string; // Warehouse Manager: creates items
@@ -95,8 +95,10 @@ function closeBatch(id: string): Promise<void> {
   });
 }
 
+/** Walks a lot as a holder of each move's key (0042; test/lot-fixtures.ts). */
+const setLot = moveLotForTest;
 /** Walk a lot through statuses (history first, as core/transition does). */
-function setLot(id: string, ...path: string[]): Promise<void> {
+function rawSetLot(id: string, ...path: string[]): Promise<void> {
   return tx(async () => {
     const { rows } = await client.query<{ status: string }>(`SELECT status FROM inv.lots WHERE id = $1`, [id]);
     let from = rows[0]!.status;
@@ -247,9 +249,9 @@ describe('lots', () => {
 
   it('only a finished-goods lot is RELEASED', async () => {
     const rm = await newLot({ approved: true });
-    await expect(setLot(rm, 'RELEASED')).rejects.toThrow(/only a finished-goods lot/);
+    await expect(rawSetLot(rm, 'RELEASED')).rejects.toThrow(/only a finished-goods lot/);
     const fg = await newLot({ item: ids.fg });
-    await setLot(fg, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(fg, 'UNDER_TEST', 'RELEASED');
   });
 });
 
@@ -281,7 +283,7 @@ describe('stock ledger and balances', () => {
   it('dispatches only RELEASED finished goods (rule 2: LOT_NOT_RELEASED)', async () => {
     const fg = await newLot({ item: ids.fg });
     await move('OUTPUT', fg, '1000');
-    await setLot(fg, 'UNDER_TEST', 'APPROVED');
+    await setLot(fg, 'UNDER_TEST');
     await expect(move('DISPATCH', fg, '-100')).rejects.toThrow(/LOT_NOT_RELEASED/);
     await setLot(fg, 'RELEASED');
     await closeBatch(fg);
@@ -603,7 +605,7 @@ describe('movement valuation (0015)', () => {
     const fg = await newLot({ item: ids.fg, unitCost: '333.333333' }); // 1000.00 ÷ 3, 6 decimals (owner 2026-11-25)
     await expect(move('OUTPUT', fg, '3', { unitCost: '333.333333', value: '1000.01' })).rejects.toThrow(/output value/);
     await move('OUTPUT', fg, '3', { unitCost: '333.333333', value: '1000.00' });
-    await setLot(fg, 'UNDER_TEST', 'APPROVED', 'RELEASED');
+    await setLot(fg, 'UNDER_TEST', 'RELEASED');
     await closeBatch(fg);
     await move('DISPATCH', fg, '-1', { unitCost: '333.333333', value: '-333.33' });
     await move('DISPATCH', fg, '-1', { unitCost: '333.333333', value: '-333.33' });
