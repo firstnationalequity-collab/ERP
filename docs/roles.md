@@ -39,6 +39,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `master.location.manage` | action | Warehouses and locations | existing |
 | `master.product.manage` | action | Products; registration no., artwork version and quality-agreement date changes need a QA Manager countersign | new (M2) |
 | `master.price.manage` | action | Price lists | new (M2) |
+| `master.price.approve` | action | Approve a price list (PRICE_LIST approval step; not one you created or submitted) | new (M5, 0045) |
 | `inv.stock.view` | view | View stock, lots, movements (inventory module view key) | existing |
 | `inv.movement.post` | action | Put-away, transfers, issues | existing |
 | `inv.adjustment.request` | action | Request stock adjustments | existing |
@@ -115,7 +116,7 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | --- | --- | --- | --- |
 | 1 | CEO / Director | **all view keys**: `core.audit.view`, `master.view`, `inv.stock.view`, `sales.view`, `purch.view`, `qc.view`, `prod.view`, `qa.view`, `fg.view`, `fin.view`, `fin.costing.view`, `fin.report.view`, `dash.ceo.view` | none |
 | 2 | Sales Executive | `sales.view`, `master.view`, `inv.stock.view`, `fg.view` | `master.customer.manage`, `sales.quotation.manage`, `sales.order.manage` |
-| 3 | Sales Manager | `sales.view`, `master.view`, `inv.stock.view`, `fg.view` | `sales.quotation.approve`, `master.customer.approve`, `master.product.manage`, `master.price.manage` |
+| 3 | Sales Manager | `sales.view`, `master.view`, `inv.stock.view`, `fg.view` | `sales.quotation.approve`, `master.customer.approve`, `master.product.manage`, `master.price.manage`, `master.price.approve` |
 | 4 | Accountant | `fin.view`, `fin.report.view`, `purch.view`, `master.view` | `fin.journal.manage`, `fin.invoice.manage`, `fin.bank.reconcile`, `fin.debit_note.manage` |
 | 5 | AR Officer | `fin.view`, `sales.view`, `fg.view`, `master.view` | `fin.invoice.manage`, `fin.receipt.manage` |
 | 6 | AP Officer | `fin.view`, `purch.view`, `master.view` | `fin.payment.manage` |

@@ -113,6 +113,14 @@ export const ErrorCodes = [
   'PRICE_LIST_BACKDATED',
   /** No active price for this customer / item / unit / currency on that day (404). */
   'PRICE_NOT_FOUND',
+  /** Price list submitted or approved (0045): approved = locked; new prices go on a new list (409). */
+  'PRICE_LIST_LOCKED',
+  /** A PKR price is above the DRAP-notified MRP in effect on one of its days (422). */
+  'PRICE_ABOVE_MRP',
+  /** A new MRP takes effect today or later; only a product's first MRP may start earlier (422). */
+  'MRP_BACKDATED',
+  /** The MRP is per another unit and no unit conversion links the two (422). */
+  'MRP_UNIT_NOT_CONVERTIBLE',
   'OPEN_DEVIATION',
   'DUPLICATE_REQUEST',
   'INTERNAL_ERROR',

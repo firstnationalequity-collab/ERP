@@ -16,6 +16,7 @@ import {
   CreatePriceListLineRequest,
   CreatePriceListRequest,
   CreateProductRequest,
+  RecordProductMrpRequest,
   CreateTaxCodeRequest,
   CreateUomRequest,
   CreateVendorRequest,
@@ -235,6 +236,13 @@ r.patch('/products/:id', requirePermission('master.product.manage'), asyncHandle
   res.json(await productsSvc.updateProduct(authOf(req), idOf(req), UpdateProductRequest.parse(req.body), requestMeta(req)));
 }));
 activeFlagRoutes('products', 'master.product.manage');
+// MRP (0045): DRAP-notified MRP per pack from a day; insert-only, QA countersign in the request.
+r.get('/products/:id/mrps', requireAnyPermission(VIEW, 'sales.view'), asyncHandler(async (req, res) => {
+  res.json(await productsSvc.listProductMrps(authOf(req), idOf(req)));
+}));
+r.post('/products/:id/mrps', requirePermission('master.product.manage'), asyncHandler(async (req, res) => {
+  res.status(201).json(await productsSvc.recordProductMrp(authOf(req), idOf(req), RecordProductMrpRequest.parse(req.body), requestMeta(req)));
+}));
 
 // ---------------------------------------------------------------- master formulas (master.formula.manage; approval via core/approvals)
 
@@ -253,7 +261,7 @@ r.post('/formulas/:id/submit', requirePermission('master.formula.manage'), async
   res.json(await formulas.submitFormula(authOf(req), idOf(req)));
 }));
 
-// ---------------------------------------------------------------- price lists (master.price.manage)
+// ---------------------------------------------------------------- price lists (master.price.manage; approval master.price.approve, 0045)
 
 r.get('/price-lists', requirePermission(VIEW), asyncHandler(async (req, res) => { res.json(await catalog.listPriceLists(authOf(req), listQuery(req))); }));
 r.get('/price-lists/:id', requirePermission(VIEW), asyncHandler(async (req, res) => { res.json(await catalog.getPriceList(authOf(req), idOf(req))); }));
@@ -264,7 +272,11 @@ r.patch('/price-lists/:id', requirePermission('master.price.manage'), asyncHandl
   res.json(await catalog.updatePriceList(authOf(req), idOf(req), UpdatePriceListRequest.parse(req.body)));
 }));
 activeFlagRoutes('price-lists', 'master.price.manage');
-// New prices for a list already in force (0044): ends it the day before and starts a copy.
+// DRAFT → PENDING_APPROVAL; the PRICE_LIST approval (core/approvals inbox) makes it ACTIVE.
+r.post('/price-lists/:id/submit', requirePermission('master.price.manage'), asyncHandler(async (req, res) => {
+  res.json(await catalog.submitPriceList(authOf(req), idOf(req)));
+}));
+// New prices for an ACTIVE list (0044, 0045): a DRAFT copy; the list ends the day before when the copy is approved.
 r.post('/price-lists/:id/supersede', requirePermission('master.price.manage'), asyncHandler(async (req, res) => {
   res.status(201).json(await catalog.supersedePriceList(authOf(req), idOf(req), SupersedePriceListRequest.parse(req.body)));
 }));

@@ -13,6 +13,7 @@ import {
   masterFormulas,
   priceListLines,
   priceLists,
+  productMrps,
   products,
   taxCodes,
   uomConversions,
@@ -37,6 +38,7 @@ export type FormulaRow = typeof masterFormulas.$inferSelect;
 export type FormulaLineRow = typeof masterFormulaLines.$inferSelect;
 export type PriceListRow = typeof priceLists.$inferSelect;
 export type PriceListLineRow = typeof priceListLines.$inferSelect;
+export type ProductMrpRow = typeof productMrps.$inferSelect;
 
 // Generic list helpers live in db/list.ts (shared by every module); re-exported for the masters services.
 export { countWhere, likePattern, listWhere, type Paging } from '../../db/list';
@@ -463,7 +465,7 @@ export async function lockPriceList(tx: Tx, companyId: string, id: string): Prom
 export async function findOverlappingPriceList(
   q: Queryable,
   companyId: string,
-  v: { customerId: string | null; currency: string; validFrom: string; validTo: string | null; excludeId?: string },
+  v: { customerId: string | null; currency: string; validFrom: string; validTo: string | null; excludeId?: string; alsoExcludeId?: string | null },
 ): Promise<PriceListRow | undefined> {
   const [row] = await q
     .select()
@@ -472,9 +474,11 @@ export async function findOverlappingPriceList(
       and(
         eq(priceLists.companyId, companyId),
         eq(priceLists.isActive, true),
+        eq(priceLists.status, 'ACTIVE'),
         v.customerId === null ? isNull(priceLists.customerId) : eq(priceLists.customerId, v.customerId),
         eq(priceLists.currency, v.currency),
         v.excludeId ? ne(priceLists.id, v.excludeId) : undefined,
+        v.alsoExcludeId ? ne(priceLists.id, v.alsoExcludeId) : undefined,
         v.validTo === null ? undefined : lte(priceLists.validFrom, v.validTo),
         or(isNull(priceLists.validTo), gte(priceLists.validTo, v.validFrom)),
       ),
@@ -508,6 +512,7 @@ export async function priceOn(
       and(
         eq(priceLists.companyId, companyId),
         eq(priceLists.isActive, true),
+        eq(priceLists.status, 'ACTIVE'),
         eq(priceListLines.isActive, true),
         eq(priceListLines.itemId, v.itemId),
         eq(priceListLines.uomId, v.uomId),
@@ -523,4 +528,72 @@ export async function priceOn(
 }
 export async function updatePriceListLine(tx: Tx, id: string, v: Partial<typeof priceListLines.$inferInsert>): Promise<void> {
   if (Object.keys(v).length > 0) await tx.update(priceListLines).set(v).where(eq(priceListLines.id, id));
+}
+
+// ---------------------------------------------------------------- product MRP (0045)
+
+/**
+ * master.mrp_ceiling_checked: the lowest MRP in effect on a day of [from, to] in this unit (null = none recorded);
+ * convertible false when an MRP's unit has no conversion to this unit.
+ */
+export async function mrpCeiling(
+  q: Queryable,
+  v: { itemId: string; uomId: string; from: string; to: string | null },
+): Promise<{ ceiling: string | null; convertible: boolean }> {
+  const res = await q.execute<{ ceiling: string | null; convertible: boolean }>(
+    sql`SELECT ceiling::text AS ceiling, convertible FROM master.mrp_ceiling_checked(${v.itemId}::bigint, ${v.uomId}::bigint, ${v.from}::date, ${v.to}::date)`,
+  );
+  const row = res.rows[0];
+  return { ceiling: row?.ceiling ?? null, convertible: row?.convertible ?? true };
+}
+export async function insertProductMrp(tx: Tx, v: typeof productMrps.$inferInsert): Promise<ProductMrpRow> {
+  const [row] = await tx.insert(productMrps).values(v).returning();
+  if (!row) throw new Error('product MRP insert returned no row');
+  return row;
+}
+export async function productHasMrp(q: Queryable, productId: string): Promise<boolean> {
+  const [row] = await q.select({ id: productMrps.id }).from(productMrps).where(eq(productMrps.productId, productId)).limit(1);
+  return row !== undefined;
+}
+/** Newest first (effective day, then recording order). */
+export async function productMrpsOf(q: Queryable, productId: string): Promise<ProductMrpRow[]> {
+  return q.select().from(productMrps).where(eq(productMrps.productId, productId)).orderBy(desc(productMrps.effectiveFrom), desc(productMrps.id));
+}
+/** The MRP in effect on `on` for each product: the latest day on or before it; on the same day, the last recorded. */
+export async function mrpsInEffect(q: Queryable, productIds: string[], on: string): Promise<ProductMrpRow[]> {
+  if (productIds.length === 0) return [];
+  return q
+    .selectDistinctOn([productMrps.productId])
+    .from(productMrps)
+    .where(and(inArray(productMrps.productId, productIds), lte(productMrps.effectiveFrom, on)))
+    .orderBy(productMrps.productId, desc(productMrps.effectiveFrom), desc(productMrps.id));
+}
+/**
+ * Lines of submitted or approved PKR lists for this item that price a day from `from` on, whose price is above the
+ * MRP ceiling of those days.
+ */
+export async function pricesAboveMrp(q: Queryable, companyId: string, itemId: string, from: string) {
+  const res = await q.execute<{
+    price_list_id: string;
+    code: string;
+    status: string;
+    line_id: string;
+    uom_id: string;
+    unit_price: string;
+    ceiling: string;
+  }>(sql`
+    SELECT x.price_list_id, x.code, x.status, x.line_id, x.uom_id, x.unit_price, x.ceiling FROM (
+      SELECT pl.id::text AS price_list_id, pl.code, pl.status, l.id::text AS line_id, l.uom_id::text AS uom_id,
+             l.unit_price::text AS unit_price, l.unit_price AS price_n,
+             (master.mrp_ceiling_checked(l.item_id, l.uom_id, GREATEST(pl.valid_from, ${from}::date), pl.valid_to)).ceiling AS ceiling_n,
+             (master.mrp_ceiling_checked(l.item_id, l.uom_id, GREATEST(pl.valid_from, ${from}::date), pl.valid_to)).ceiling::text AS ceiling
+        FROM master.price_list_lines l
+        JOIN master.price_lists pl ON pl.id = l.price_list_id
+       WHERE pl.company_id = ${companyId} AND l.item_id = ${itemId} AND l.is_active AND pl.is_active
+         AND pl.currency = 'PKR' AND pl.status IN ('PENDING_APPROVAL', 'ACTIVE')
+         AND (pl.valid_to IS NULL OR pl.valid_to >= ${from}::date)
+    ) x
+    WHERE x.ceiling_n IS NOT NULL AND x.price_n > x.ceiling_n
+    ORDER BY x.code, x.line_id`);
+  return res.rows;
 }

@@ -9,6 +9,7 @@ import type {
   ItemStatus,
   ItemType,
   PartyStatus,
+  PriceListStatus,
   StorageZone,
   TaxKind,
   WhtBase,
@@ -216,6 +217,10 @@ export const priceLists = master.table('price_lists', {
   validFrom: date('valid_from', { mode: 'string' }).notNull(),
   validTo: date('valid_to', { mode: 'string' }),
   isActive: boolean('is_active').notNull().default(true),
+  // 0045: approval before a list prices anything.
+  status: text('status').$type<PriceListStatus>().notNull(),
+  submittedBy: bigintString('submitted_by'),
+  supersedesId: bigintString('supersedes_id'),
   ...auditColumns(),
 });
 
@@ -227,5 +232,19 @@ export const priceListLines = master.table('price_list_lines', {
   uomId: bigintString('uom_id').notNull(),
   unitPrice: numeric('unit_price', { precision: 18, scale: 6 }).notNull(),
   isActive: boolean('is_active').notNull().default(true),
+  ...auditColumns(),
+});
+
+/** 0045: DRAP-notified MRP per pack of a product from a day; insert-only, countersigned. */
+export const productMrps = master.table('product_mrps', {
+  id: identityId(),
+  companyId: companyId(),
+  productId: bigintString('product_id').notNull(),
+  uomId: bigintString('uom_id').notNull(),
+  mrp: numeric('mrp', { precision: 18, scale: 2 }).notNull(),
+  effectiveFrom: date('effective_from', { mode: 'string' }).notNull(),
+  notificationRef: text('notification_ref').notNull(),
+  reason: text('reason').notNull(),
+  countersignEsignId: bigintString('countersign_esign_id').notNull(),
   ...auditColumns(),
 });

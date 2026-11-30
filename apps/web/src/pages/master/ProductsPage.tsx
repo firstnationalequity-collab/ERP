@@ -1,11 +1,26 @@
 // Products (FG items we sell or make for a toll customer). Registration no., artwork version and quality-agreement
 // date need a QA countersign (qa.product.countersign) whenever they are set or changed.
-import { CreateProductRequest, UpdateProductRequest, type ProductDto } from '@albert/shared';
+// MRP (0045): the DRAP-notified MRP per pack from a day, history kept, every record QA-countersigned; it caps every
+// PKR price. Products without an MRP show NO MRP (prices are allowed with a warning).
+import { useState } from 'react';
+import { Alert, App, Button, Drawer, Table, Tag } from 'antd';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CreateProductRequest,
+  RecordProductMrpRequest,
+  UpdateProductRequest,
+  type ProductDto,
+  type ProductMrpDto,
+  type RecordProductMrpResult,
+} from '@albert/shared';
+import { api } from '../../api/client';
+import { useAuth } from '../../auth/AuthContext';
+import { DocForm } from '../../components/DocForm';
 import { ACTIVE_FILTER } from '../../components/DataTable';
 import type { FieldDef } from '../../components/DocForm';
 import { RefLabel } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
-import { formatDate } from '../../lib/format';
+import { companyToday, formatDate, formatDateTime, formatPKR } from '../../lib/format';
 import { MasterPage } from './MasterPage';
 
 const productFields: FieldDef[] = [
@@ -16,7 +31,10 @@ const productFields: FieldDef[] = [
 ];
 
 export function ProductsPage() {
+  const { can } = useAuth();
+  const [mrpOf, setMrpOf] = useState<ProductDto | null>(null);
   return (
+    <>
     <MasterPage<ProductDto, typeof CreateProductRequest, typeof UpdateProductRequest>
       config={{
         title: 'Products',
@@ -34,6 +52,12 @@ export function ProductsPage() {
           { key: 'registrationNo', title: 'Registration no.' },
           { key: 'artworkVersion', title: 'Artwork' },
           { key: 'qualityAgreementSignedOn', title: 'Quality agreement', render: (r) => formatDate(r.qualityAgreementSignedOn), exportValue: (r) => formatDate(r.qualityAgreementSignedOn) },
+          {
+            key: 'mrp',
+            title: 'MRP (PKR / pack)',
+            render: (r) => (r.mrp ? <span>{formatPKR(r.mrp.mrp)} / <RefLabel path="/master/uoms" id={r.mrp.uomId} /></span> : <Tag color="orange">NO MRP</Tag>),
+            exportValue: (r) => r.mrp?.mrp ?? '',
+          },
           { key: 'isActive', title: 'Status', render: (r) => <StatusTag status={r.isActive ? 'ACTIVE' : 'INACTIVE'} />, exportValue: (r) => (r.isActive ? 'ACTIVE' : 'INACTIVE') },
         ],
         isActive: (r) => r.isActive,
@@ -52,7 +76,66 @@ export function ProductsPage() {
           }),
           fields: () => productFields,
         },
+        extraActions: (r) => <Button type="link" onClick={() => setMrpOf(r)}>MRP</Button>,
       }}
     />
+    {mrpOf && <MrpDrawer product={mrpOf} mayRecord={can('master.product.manage')} onClose={() => setMrpOf(null)} />}
+    </>
+  );
+}
+
+function MrpDrawer({ product, mayRecord, onClose }: { product: ProductDto; mayRecord: boolean; onClose(): void }) {
+  const { message, modal } = App.useApp();
+  const qc = useQueryClient();
+  const key = ['master', 'product-mrps', product.id];
+  const history = useQuery({ queryKey: key, queryFn: () => api<ProductMrpDto[]>(`/master/products/${product.id}/mrps`) });
+  const [recording, setRecording] = useState(false);
+  return (
+    <Drawer open onClose={onClose} width={760} title={`MRP — ${product.itemCode} ${product.itemName}`}
+      extra={mayRecord && <Button type="primary" onClick={() => setRecording(true)}>Record MRP</Button>}>
+      <Alert type="info" showIcon style={{ marginBottom: 12 }}
+        message="The DRAP-notified MRP per pack. Every PKR price of this product (price lists, quotations, orders) must be at or below the MRP in effect on its days. New MRPs take effect today or later; each needs a QA Manager countersign." />
+      <Table<ProductMrpDto>
+        rowKey="id" size="small" pagination={false} loading={history.isLoading} dataSource={history.data ?? []}
+        columns={[
+          { title: 'From', render: (_, m) => formatDate(m.effectiveFrom) },
+          { title: 'MRP (PKR)', align: 'right', render: (_, m) => formatPKR(m.mrp) },
+          { title: 'Per', render: (_, m) => <RefLabel path="/master/uoms" id={m.uomId} /> },
+          { title: 'DRAP notification', dataIndex: 'notificationRef' },
+          { title: 'Reason', dataIndex: 'reason' },
+          { title: 'Recorded', render: (_, m) => formatDateTime(m.createdAt) },
+        ]}
+      />
+      <DocForm
+        open={recording}
+        title="Record MRP"
+        mode="create"
+        schema={RecordProductMrpRequest}
+        countersignBy="QA Manager"
+        initialValues={{ effectiveFrom: companyToday() }}
+        fields={[
+          { name: 'uomId', label: 'Pack (unit the MRP is for)', kind: 'ref', path: '/master/uoms', params: { active: 'active' } },
+          { name: 'mrp', label: 'MRP (PKR per pack)', kind: 'decimal' },
+          { name: 'effectiveFrom', label: 'Effective from', kind: 'date' },
+          { name: 'notificationRef', label: 'DRAP notification / SRO no.', kind: 'text' },
+          { name: 'reason', label: 'Reason', kind: 'text' },
+        ]}
+        onCancel={() => setRecording(false)}
+        onSubmit={async (values, countersign) => {
+          const res = await api<RecordProductMrpResult>(`/master/products/${product.id}/mrps`, { method: 'POST', body: countersign ? { ...values, countersign } : values });
+          setRecording(false);
+          await qc.invalidateQueries({ queryKey: key });
+          await qc.invalidateQueries({ queryKey: ['master-page', '/master/products'] });
+          if (res.pricesAbove.length > 0) {
+            modal.warning({
+              title: 'Prices above the new MRP',
+              content: `These prices are refused from ${formatDate(values.effectiveFrom)}; put new prices on a new list: ${res.pricesAbove.map((p) => `${p.priceListCode} (${p.unitPrice} > ${p.mrpCeiling})`).join(', ')}`,
+            });
+          } else {
+            void message.success('MRP recorded');
+          }
+        }}
+      />
+    </Drawer>
   );
 }

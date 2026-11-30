@@ -326,6 +326,10 @@ export type ApprovedSourceStatus = (typeof ApprovedSourceStatus)[number];
 export const FormulaStatus = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'OBSOLETE'] as const;
 export type FormulaStatus = (typeof FormulaStatus)[number];
 
+/** Price list (0045): editable in DRAFT; PENDING_APPROVAL while its PRICE_LIST approval runs (rejected = back to DRAFT); ACTIVE = approved and locked. Only ACTIVE lists price anything. */
+export const PriceListStatus = ['DRAFT', 'PENDING_APPROVAL', 'ACTIVE'] as const;
+export type PriceListStatus = (typeof PriceListStatus)[number];
+
 /** API formula line: potency on the as-is assay or on the dried basis (assay × (100 − water) ÷ 100). */
 export const AssayBasis = ['AS_IS', 'DRIED'] as const;
 export type AssayBasis = (typeof AssayBasis)[number];

@@ -1,8 +1,10 @@
 // Simple masters: tax codes (fin.master.manage), UoM / categories / conversions (master.item.manage; items: items.service),
-// warehouses / locations (master.location.manage), price lists (master.price.manage). Reads: master.view.
+// warehouses / locations (master.location.manage), price lists (master.price.manage; approval master.price.approve). Reads: master.view.
 // Masters are never deleted; they are deactivated (DB: core.forbid_delete). Permission keys are checked in
 // the routes; references to other masters must exist and be active.
+import { Decimal } from 'decimal.js';
 import { eq } from 'drizzle-orm';
+import { PriceListStatus } from '@albert/shared';
 import type {
   CategoryDto,
   ConversionDto,
@@ -16,6 +18,7 @@ import type {
   CreateWarehouseRequest,
   LocationDto,
   MasterListQuery,
+  MrpWarning,
   Page,
   PriceListDto,
   PriceListLineDto,
@@ -45,6 +48,8 @@ import {
 } from '../../db/schema/masters';
 import { AppError } from '../../core/errors';
 import { txContext, type AuthContext } from '../../core/auth/auth.service';
+import { defineTransitions, recordInitialStatus, transition, type Actor } from '../../core/transition/transition';
+import { latestApprovalIds, registerApprovalHandler, startApproval } from '../../core/approvals/approvals.service';
 import * as repo from './masters.repo';
 import { assertReference, found, page, paging, sent, setActive, stamped } from './common';
 
@@ -289,43 +294,50 @@ export async function updateLocation(auth: AuthContext, id: string, input: Updat
 }
 
 // ---------------------------------------------------------------- price lists
+//
+// 0044: a day that has passed keeps its prices; one ACTIVE list per customer (or general) and currency on a day.
+// 0045 (owner request 30-11-2026; details agent default, PENDING OWNER): a new or copied list starts DRAFT and prices
+// nothing until approved (PRICE_LIST approval, Sales Manager step; creator / submitter ≠ approver):
+//   DRAFT (editable) → PENDING_APPROVAL (submit; locked) → ACTIVE (approved; locked) — rejected → DRAFT.
+// An ACTIVE list keeps its customer, currency, first day and lines; its name and last day may change (0044 rules
+// when in force). A PKR price is never above the product's MRP on any of the list's days. The DB re-checks all of it
+// (master.guard_price_list_history / guard_price_line_history / guard_price_list_insert, price_lists_no_overlap).
 
-function priceListLineDto(row: repo.PriceListLineRow): PriceListLineDto {
-  return stamped(row);
-}
+export const PRICE_LIST_TABLE = 'master.price_lists';
+export const PRICE_LIST_DOC_TYPE = 'PRICE_LIST';
 
-export async function listPriceLists(auth: AuthContext, query: MasterListQuery): Promise<Page<PriceListDto>> {
-  const where = repo.listWhere(
-    priceLists.companyId,
-    {
-      ...query,
-      searchCols: [priceLists.code, priceLists.name],
-      activeCol: priceLists.isActive,
-      extra: [query.customerId ? eq(priceLists.customerId, query.customerId) : undefined],
-    },
-    auth.companyId,
-  );
-  const rows = await repo.listPriceLists(db, where, paging(query));
-  return page(rows.map(stamped), await repo.countWhere(db, priceLists, where), query);
-}
-export async function getPriceList(auth: AuthContext, id: string): Promise<PriceListDto> {
-  const row = found(await repo.findPriceList(db, auth.companyId, id), 'Price list');
-  return { ...stamped(row), lines: (await repo.priceListLinesOf(db, id)).map(priceListLineDto) };
-}
-// A day that has passed keeps its prices (0044; agent default 30-11-2026, PENDING OWNER). A list whose first day is
-// before today is "in force": customer, currency, first day, active switch and lines are fixed; its last day may move
-// but not to before yesterday. New prices go on a new list (supersedePriceList). The DB re-checks
-// (master.guard_price_list_history / guard_price_line_history, price_lists_no_overlap).
+export const PriceListMoves = defineTransitions<PriceListStatus>({
+  entityTable: PRICE_LIST_TABLE,
+  statuses: PriceListStatus,
+  moves: [
+    { from: null, to: 'DRAFT', permission: 'master.price.manage' },
+    { from: 'DRAFT', to: 'PENDING_APPROVAL', permission: 'master.price.manage' },
+    { from: 'PENDING_APPROVAL', to: 'ACTIVE', permission: 'master.price.approve' },
+    { from: 'PENDING_APPROVAL', to: 'DRAFT', permission: 'master.price.approve', reasonRequired: true },
+  ],
+});
 
-/** The list has been in force on a day before `today`. */
+/** The list has been in force on a day before `today` (only an approved list is ever in force). */
 function inForce(list: repo.PriceListRow, today: string): boolean {
-  return list.validFrom < today;
+  return list.status === 'ACTIVE' && list.validFrom < today;
 }
 function refuseInForce(list: repo.PriceListRow, what: string): never {
   throw new AppError('PRICE_LIST_IN_FORCE', `Price list ${list.code} has been in force since ${list.validFrom}: ${what}`, {
     priceListId: list.id,
     validFrom: list.validFrom,
   });
+}
+function refuseLocked(list: repo.PriceListRow, what: string): never {
+  throw new AppError(
+    'PRICE_LIST_LOCKED',
+    `Price list ${list.code} is ${list.status === 'ACTIVE' ? 'approved' : 'waiting for approval'}: ${what}`,
+    { priceListId: list.id, status: list.status },
+  );
+}
+/** Lines can change only on a DRAFT list. */
+function assertLinesEditable(list: repo.PriceListRow, today: string): void {
+  if (inForce(list, today)) refuseInForce(list, 'put new prices on a new list (New prices)');
+  if (list.status !== 'DRAFT') refuseLocked(list, 'its prices change only on a new list (New prices)');
 }
 function refuseBackdated(validFrom: string, today: string): void {
   if (validFrom < today) {
@@ -335,7 +347,7 @@ function refuseBackdated(validFrom: string, today: string): void {
 async function assertNoOverlap(
   q: Queryable,
   companyId: string,
-  v: { customerId: string | null; currency: string; validFrom: string; validTo: string | null; excludeId?: string },
+  v: { customerId: string | null; currency: string; validFrom: string; validTo: string | null; excludeId?: string; alsoExcludeId?: string | null },
 ): Promise<void> {
   const other = await repo.findOverlappingPriceList(q, companyId, v);
   if (other) {
@@ -351,16 +363,117 @@ async function lockedList(tx: Tx, companyId: string, id: string): Promise<repo.P
   return found(await repo.lockPriceList(tx, companyId, id), 'Price list');
 }
 
+// ---------------------------------------------------------------- MRP check (0045)
+
+export interface MrpCheck {
+  /** The MRP ceiling in this unit (lowest MRP on the days checked); null = none recorded, or not a PKR price. */
+  ceiling: string | null;
+  warning: MrpWarning | null;
+}
+
+/**
+ * The DRAP-notified MRP caps every PKR price (0045): `unitPrice` in `uomId` may not be above the lowest MRP in effect
+ * on any day of [from, to] (to null = open-ended). No MRP recorded: allowed with the warning MRP_MISSING. Other
+ * currencies (export) are not checked. Exported for quotations and sales orders (check on the document's date).
+ * PRICE_ABOVE_MRP / MRP_UNIT_NOT_CONVERTIBLE (422).
+ */
+export async function checkMrp(
+  q: Queryable,
+  v: { itemId: string; uomId: string; currency: string; unitPrice: string; from: string; to: string | null },
+): Promise<MrpCheck> {
+  if (v.currency !== 'PKR') return { ceiling: null, warning: null };
+  const { ceiling, convertible } = await repo.mrpCeiling(q, v);
+  if (!convertible) {
+    throw new AppError('MRP_UNIT_NOT_CONVERTIBLE', 'The MRP is recorded per another unit and no unit conversion links it to this unit', {
+      itemId: v.itemId,
+      uomId: v.uomId,
+    });
+  }
+  if (ceiling === null) return { ceiling: null, warning: 'MRP_MISSING' };
+  if (new Decimal(v.unitPrice).greaterThan(ceiling)) {
+    throw new AppError('PRICE_ABOVE_MRP', `Unit price ${v.unitPrice} is above the MRP (${new Decimal(ceiling).toFixed(6)} in this unit)`, {
+      itemId: v.itemId,
+      uomId: v.uomId,
+      unitPrice: v.unitPrice,
+      mrpCeiling: new Decimal(ceiling).toFixed(6),
+      from: v.from,
+      to: v.to,
+    });
+  }
+  return { ceiling: new Decimal(ceiling).toFixed(6), warning: null };
+}
+
+/** For display: the ceiling and warning of a line, never throwing. */
+async function lineMrp(q: Queryable, list: repo.PriceListRow, line: repo.PriceListLineRow): Promise<MrpCheck> {
+  if (list.currency !== 'PKR') return { ceiling: null, warning: null };
+  const { ceiling, convertible } = await repo.mrpCeiling(q, { itemId: line.itemId, uomId: line.uomId, from: list.validFrom, to: list.validTo });
+  if (!convertible) return { ceiling: null, warning: 'MRP_UNIT_NOT_CONVERTIBLE' };
+  return ceiling === null ? { ceiling: null, warning: 'MRP_MISSING' } : { ceiling: new Decimal(ceiling).toFixed(6), warning: null };
+}
+
+async function checkLineMrp(q: Queryable, list: repo.PriceListRow, line: { itemId: string; uomId: string; unitPrice: string }): Promise<void> {
+  await checkMrp(q, { ...line, currency: list.currency, from: list.validFrom, to: list.validTo });
+}
+
+// ---------------------------------------------------------------- reading
+
+async function priceListLineDto(q: Queryable, list: repo.PriceListRow, row: repo.PriceListLineRow): Promise<PriceListLineDto> {
+  const mrp = await lineMrp(q, list, row);
+  return { ...stamped(row), mrpCeiling: mrp.ceiling, mrpWarning: mrp.warning };
+}
+
+export async function listPriceLists(auth: AuthContext, query: MasterListQuery): Promise<Page<PriceListDto>> {
+  const status = query.status && (PriceListStatus as readonly string[]).includes(query.status) ? (query.status as PriceListStatus) : undefined;
+  const where = repo.listWhere(
+    priceLists.companyId,
+    {
+      ...query,
+      searchCols: [priceLists.code, priceLists.name],
+      activeCol: priceLists.isActive,
+      extra: [query.customerId ? eq(priceLists.customerId, query.customerId) : undefined, status ? eq(priceLists.status, status) : undefined],
+    },
+    auth.companyId,
+  );
+  const rows = await repo.listPriceLists(db, where, paging(query));
+  const approvalsOf = await latestApprovalIds(db, auth.companyId, PRICE_LIST_TABLE, rows.map((r) => r.id));
+  return page(
+    rows.map((r) => ({ ...stamped(r), approvalId: approvalsOf.get(r.id) ?? null })),
+    await repo.countWhere(db, priceLists, where),
+    query,
+  );
+}
+export async function getPriceList(auth: AuthContext, id: string): Promise<PriceListDto> {
+  const row = found(await repo.findPriceList(db, auth.companyId, id), 'Price list');
+  const approvalsOf = await latestApprovalIds(db, auth.companyId, PRICE_LIST_TABLE, [id]);
+  const lines = await repo.priceListLinesOf(db, id);
+  return {
+    ...stamped(row),
+    approvalId: approvalsOf.get(id) ?? null,
+    lines: await Promise.all(lines.map((l) => priceListLineDto(db, row, l))),
+  };
+}
+
+// ---------------------------------------------------------------- drafting
+
 export async function createPriceList(auth: AuthContext, input: CreatePriceListRequest): Promise<PriceListDto> {
   const row = await withTransaction(txContext(auth), async (tx) => {
     refuseBackdated(input.validFrom, companyToday());
     if (input.customerId) await assertReference(tx, 'master.customers', auth.companyId, input.customerId, 'Customer');
-    const v = { customerId: input.customerId ?? null, currency: input.currency ?? 'PKR', validFrom: input.validFrom, validTo: input.validTo ?? null };
-    await assertNoOverlap(tx, auth.companyId, v);
-    return repo.insertPriceList(tx, { code: input.code, name: input.name, ...v });
+    const created = await repo.insertPriceList(tx, {
+      code: input.code,
+      name: input.name,
+      customerId: input.customerId ?? null,
+      currency: input.currency ?? 'PKR',
+      validFrom: input.validFrom,
+      validTo: input.validTo ?? null,
+      status: 'DRAFT',
+    });
+    await recordInitialStatus(tx, PriceListMoves, { entityId: created.id, to: 'DRAFT', actor: auth });
+    return created;
   });
   return getPriceList(auth, row.id);
 }
+
 export async function updatePriceList(auth: AuthContext, id: string, input: UpdatePriceListRequest): Promise<PriceListDto> {
   await withTransaction(txContext(auth), async (tx) => {
     const list = await lockedList(tx, auth.companyId, id);
@@ -372,13 +485,18 @@ export async function updatePriceList(auth: AuthContext, id: string, input: Upda
       validFrom: changes.validFrom ?? list.validFrom,
       validTo: changes.validTo !== undefined ? changes.validTo : list.validTo,
     };
-    if (inForce(list, today)) {
-      if (next.customerId !== list.customerId || next.currency !== list.currency || next.validFrom !== list.validFrom) {
-        refuseInForce(list, 'its customer, currency and first day are fixed');
+    const fixedChanged = next.customerId !== list.customerId || next.currency !== list.currency || next.validFrom !== list.validFrom;
+    if (list.status === 'PENDING_APPROVAL') refuseLocked(list, 'decide its approval first');
+    if (list.status === 'ACTIVE') {
+      if (fixedChanged) {
+        if (inForce(list, today)) refuseInForce(list, 'its customer, currency and first day are fixed');
+        refuseLocked(list, 'its customer, currency and first day are fixed');
       }
-      const yesterday = addDays(today, -1);
-      if (next.validTo !== list.validTo && ((list.validTo !== null && list.validTo < yesterday) || (next.validTo !== null && next.validTo < yesterday))) {
-        refuseInForce(list, `it cannot end before ${yesterday} (a day that has passed keeps its prices)`);
+      if (inForce(list, today)) {
+        const yesterday = addDays(today, -1);
+        if (next.validTo !== list.validTo && ((list.validTo !== null && list.validTo < yesterday) || (next.validTo !== null && next.validTo < yesterday))) {
+          refuseInForce(list, `it cannot end before ${yesterday} (a day that has passed keeps its prices)`);
+        }
       }
     } else if (next.validFrom !== list.validFrom) {
       refuseBackdated(next.validFrom, today);
@@ -389,61 +507,88 @@ export async function updatePriceList(auth: AuthContext, id: string, input: Upda
     if (next.validTo !== null && next.validTo < next.validFrom) {
       throw new AppError('VALIDATION_FAILED', 'Valid-to cannot be before valid-from', { field: 'validTo' });
     }
-    if (list.isActive) await assertNoOverlap(tx, auth.companyId, { ...next, excludeId: id });
+    if (list.status === 'ACTIVE' && next.validTo !== list.validTo) {
+      if (list.isActive) await assertNoOverlap(tx, auth.companyId, { ...next, excludeId: id });
+      await assertListWithinMrp(tx, { ...list, validTo: next.validTo });
+    }
     await repo.updatePriceList(tx, id, changes);
   });
   return getPriceList(auth, id);
 }
+
 export async function addPriceListLine(auth: AuthContext, priceListId: string, input: CreatePriceListLineRequest): Promise<PriceListLineDto> {
-  const row = await withTransaction(txContext(auth), async (tx) => {
-    const list = await lockedList(tx, auth.companyId, priceListId);
-    if (!list.isActive) throw new AppError('VALIDATION_FAILED', 'The price list is not active');
-    if (inForce(list, companyToday())) refuseInForce(list, 'put new prices on a new list (supersede)');
+  const { row, list } = await withTransaction(txContext(auth), async (tx) => {
+    const l = await lockedList(tx, auth.companyId, priceListId);
+    assertLinesEditable(l, companyToday());
+    if (!l.isActive) throw new AppError('VALIDATION_FAILED', 'The price list is not active');
     await assertReference(tx, 'master.items', auth.companyId, input.itemId, 'Item');
     await assertReference(tx, 'master.uoms', auth.companyId, input.uomId, 'Unit of measure');
-    return repo.insertPriceListLine(tx, { priceListId, ...input });
+    await checkLineMrp(tx, l, input);
+    return { row: await repo.insertPriceListLine(tx, { priceListId, ...input }), list: l };
   });
-  return priceListLineDto(row);
-}
-export async function updatePriceListLine(auth: AuthContext, lineId: string, input: UpdatePriceListLineRequest): Promise<PriceListLineDto> {
-  await withTransaction(txContext(auth), async (tx) => {
-    const line = found(await repo.findPriceListLine(tx, auth.companyId, lineId), 'Price list line');
-    const list = await lockedList(tx, auth.companyId, line.priceListId);
-    if (inForce(list, companyToday())) refuseInForce(list, 'put new prices on a new list (supersede)');
-    if (!line.isActive) throw new AppError('VALIDATION_FAILED', 'The price list line is not active');
-    await repo.updatePriceListLine(tx, lineId, input);
-  });
-  return priceListLineDto(found(await repo.findPriceListLine(db, auth.companyId, lineId), 'Price list line'));
+  return priceListLineDto(db, list, row);
 }
 
-/** Price lists and lines: activating or deactivating is refused once the list is in force; an activated list must not overlap. */
+export async function updatePriceListLine(auth: AuthContext, lineId: string, input: UpdatePriceListLineRequest): Promise<PriceListLineDto> {
+  const list = await withTransaction(txContext(auth), async (tx) => {
+    const line = found(await repo.findPriceListLine(tx, auth.companyId, lineId), 'Price list line');
+    const l = await lockedList(tx, auth.companyId, line.priceListId);
+    assertLinesEditable(l, companyToday());
+    if (!line.isActive) throw new AppError('VALIDATION_FAILED', 'The price list line is not active');
+    await checkLineMrp(tx, l, { itemId: line.itemId, uomId: line.uomId, unitPrice: input.unitPrice });
+    await repo.updatePriceListLine(tx, lineId, input);
+    return l;
+  });
+  return priceListLineDto(db, list, found(await repo.findPriceListLine(db, auth.companyId, lineId), 'Price list line'));
+}
+
+/**
+ * Activating / deactivating: lines only on a DRAFT list; a list waiting for approval is locked; a list in force keeps
+ * its switch (end it with its last day). Re-activating an approved list re-checks overlap and MRP.
+ */
 async function assertPriceActiveChange(tx: Tx, companyId: string, resource: 'price-lists' | 'price-list-lines', id: string, active: boolean): Promise<void> {
-  const listId = resource === 'price-lists' ? id : (await repo.findPriceListLine(tx, companyId, id))?.priceListId;
+  const line = resource === 'price-list-lines' ? await repo.findPriceListLine(tx, companyId, id) : undefined;
+  const listId = resource === 'price-lists' ? id : line?.priceListId;
   if (!listId) return; // setActive reports NOT_FOUND
   const list = await lockedList(tx, companyId, listId);
-  if (inForce(list, companyToday())) refuseInForce(list, resource === 'price-lists' ? 'end it with its last day instead' : 'put new prices on a new list (supersede)');
-  if (resource === 'price-lists' && active && !list.isActive) {
+  const today = companyToday();
+  if (resource === 'price-list-lines') {
+    assertLinesEditable(list, today);
+    if (active && line && !line.isActive) await checkLineMrp(tx, list, line);
+    return;
+  }
+  if (inForce(list, today)) refuseInForce(list, 'end it with its last day instead');
+  if (list.status === 'PENDING_APPROVAL') refuseLocked(list, 'decide its approval first');
+  if (list.status === 'ACTIVE' && active && !list.isActive) {
     await assertNoOverlap(tx, companyId, { customerId: list.customerId, currency: list.currency, validFrom: list.validFrom, validTo: list.validTo, excludeId: id });
+    await assertListWithinMrp(tx, list);
+  }
+}
+
+async function assertListWithinMrp(q: Queryable, list: repo.PriceListRow): Promise<void> {
+  for (const line of await repo.priceListLinesOf(q, list.id)) {
+    if (line.isActive) await checkLineMrp(q, list, line);
   }
 }
 
 /**
- * New prices for a list (0044): ends `id` on the day before `validFrom` (today or later, after its first day, not after
- * its last day) and starts a new list from `validFrom` with the same customer, currency and last day and a copy of its
- * active lines, which can then be edited until the new list's first day has passed.
+ * New prices for an ACTIVE list (0044, 0045): a DRAFT copy from `validFrom` (today or later, after the list's first
+ * day, not after its last day) with the list's customer, currency, last day and active lines. The copy is edited and
+ * submitted like any list; when it is approved, this list ends the day before `validFrom`. Until then this list keeps
+ * pricing, so there is never a day without a price.
  */
 export async function supersedePriceList(auth: AuthContext, id: string, input: SupersedePriceListRequest): Promise<PriceListDto> {
-  const row = await withTransaction(txContext(auth, `Price list: superseded by ${input.code} from ${input.validFrom}`), async (tx) => {
+  const row = await withTransaction(txContext(auth, `Price list: new prices ${input.code} from ${input.validFrom}`), async (tx) => {
     const list = await lockedList(tx, auth.companyId, id);
+    if (list.status !== 'ACTIVE') throw new AppError('INVALID_TRANSITION', `Price list ${list.code} is ${list.status}; edit it instead of copying it`);
     if (!list.isActive) throw new AppError('VALIDATION_FAILED', 'The price list is not active');
     refuseBackdated(input.validFrom, companyToday());
     if (input.validFrom <= list.validFrom) {
-      throw new AppError('VALIDATION_FAILED', `The new list must start after ${list.validFrom}; edit this list instead`, { field: 'validFrom' });
+      throw new AppError('VALIDATION_FAILED', `The new list must start after ${list.validFrom}`, { field: 'validFrom' });
     }
     if (list.validTo !== null && input.validFrom > list.validTo) {
       throw new AppError('VALIDATION_FAILED', `This list ends on ${list.validTo}; create a new list for later days`, { field: 'validFrom' });
     }
-    await repo.updatePriceList(tx, id, { validTo: addDays(input.validFrom, -1) });
     const created = await repo.insertPriceList(tx, {
       code: input.code,
       name: input.name,
@@ -451,7 +596,10 @@ export async function supersedePriceList(auth: AuthContext, id: string, input: S
       currency: list.currency,
       validFrom: input.validFrom,
       validTo: list.validTo,
+      status: 'DRAFT',
+      supersedesId: list.id,
     });
+    await recordInitialStatus(tx, PriceListMoves, { entityId: created.id, to: 'DRAFT', actor: auth });
     for (const line of await repo.priceListLinesOf(tx, id)) {
       if (line.isActive) await repo.insertPriceListLine(tx, { priceListId: created.id, itemId: line.itemId, uomId: line.uomId, unitPrice: line.unitPrice });
     }
@@ -460,9 +608,80 @@ export async function supersedePriceList(auth: AuthContext, id: string, input: S
   return getPriceList(auth, row.id);
 }
 
+// ---------------------------------------------------------------- approval (0045)
+
+/** DRAFT → PENDING_APPROVAL and start the PRICE_LIST approval. */
+export async function submitPriceList(auth: AuthContext, id: string): Promise<PriceListDto> {
+  await withTransaction(txContext(auth, 'Price list: submitted for approval'), async (tx) => {
+    const list = await lockedList(tx, auth.companyId, id);
+    if (list.status !== 'DRAFT') throw new AppError('INVALID_TRANSITION', `Price list ${list.code} is ${list.status}, not DRAFT`);
+    if (!list.isActive) throw new AppError('VALIDATION_FAILED', 'The price list is not active');
+    refuseBackdated(list.validFrom, companyToday());
+    const lines = (await repo.priceListLinesOf(tx, id)).filter((l) => l.isActive);
+    if (lines.length === 0) throw new AppError('VALIDATION_FAILED', 'Add at least one price before submitting the list');
+    await assertNoOverlap(tx, auth.companyId, {
+      customerId: list.customerId,
+      currency: list.currency,
+      validFrom: list.validFrom,
+      validTo: list.validTo,
+      excludeId: id,
+      alsoExcludeId: list.supersedesId,
+    });
+    await assertListWithinMrp(tx, list);
+    await repo.updatePriceList(tx, id, { submittedBy: auth.userId });
+    await transition(tx, PriceListMoves, { entityId: id, to: 'PENDING_APPROVAL', actor: auth });
+    await startApproval(tx, auth, { docType: PRICE_LIST_DOC_TYPE, docTable: PRICE_LIST_TABLE, docId: id, docNo: list.code, value: { measure: 'NONE' } });
+  });
+  return getPriceList(auth, id);
+}
+
+async function lockPendingList(tx: Tx, actor: Actor, id: string): Promise<repo.PriceListRow> {
+  const list = await lockedList(tx, actor.companyId, id);
+  if (list.status !== 'PENDING_APPROVAL') throw new AppError('INVALID_TRANSITION', `Price list ${list.code} is ${list.status}, not PENDING_APPROVAL`);
+  return list;
+}
+
+registerApprovalHandler(PRICE_LIST_DOC_TYPE, {
+  // Rule 9: whoever created or submitted the list does not approve it (the engine already refuses the submitter).
+  async assertMayApprove(tx, approval, actor) {
+    const list = found(await repo.findPriceList(tx, actor.companyId, approval.docId), 'Price list');
+    if (list.createdBy === actor.userId || list.submittedBy === actor.userId) {
+      throw new AppError('SEGREGATION_OF_DUTIES', 'Whoever created or submitted a price list cannot approve it', { priceListId: list.id });
+    }
+  },
+  async onApproved(tx, approval, actor) {
+    const list = await lockPendingList(tx, actor, approval.docId);
+    const today = companyToday();
+    if (list.validFrom < today) {
+      throw new AppError('PRICE_LIST_BACKDATED', `Price list ${list.code} starts on ${list.validFrom}, before today; reject it so its first day can be moved`, {
+        validFrom: list.validFrom,
+        today,
+      });
+    }
+    // New prices: the list it replaces ends the day before (only now, so prices never have a gap).
+    if (list.supersedesId) {
+      const old = await lockedList(tx, actor.companyId, list.supersedesId);
+      const covers = old.validTo === null || old.validTo >= list.validFrom;
+      if (old.status === 'ACTIVE' && old.isActive && covers && old.validFrom < list.validFrom) {
+        await repo.updatePriceList(tx, old.id, { validTo: addDays(list.validFrom, -1) });
+      }
+    }
+    await assertNoOverlap(tx, actor.companyId, { customerId: list.customerId, currency: list.currency, validFrom: list.validFrom, validTo: list.validTo, excludeId: list.id });
+    await assertListWithinMrp(tx, list);
+    await transition(tx, PriceListMoves, { entityId: list.id, to: 'ACTIVE', actor });
+  },
+  async onRejected(tx, approval, actor, reason) {
+    const list = await lockPendingList(tx, actor, approval.docId);
+    await transition(tx, PriceListMoves, { entityId: list.id, to: 'DRAFT', actor, reason });
+  },
+});
+
+// ---------------------------------------------------------------- lookup
+
 /**
- * The price of an item in a unit on a day (default today): the customer's own active list first, then the general
- * list. Exported for the sales module (quotations, orders). PRICE_NOT_FOUND (404) when neither has one.
+ * The price of an item in a unit on a day (default today): the customer's own ACTIVE list first, then the general
+ * list. Exported for the sales module (quotations, orders). PRICE_NOT_FOUND (404) when neither has one;
+ * PRICE_ABOVE_MRP (422) when the MRP in effect that day is lower than the price (an MRP recorded after approval).
  */
 export async function priceOn(q: Queryable, auth: AuthContext, input: PriceLookupQuery): Promise<PriceLookupDto> {
   const on = input.on ?? companyToday();
@@ -477,6 +696,7 @@ export async function priceOn(q: Queryable, auth: AuthContext, input: PriceLooku
       on,
     });
   }
+  const mrp = await checkMrp(q, { itemId: input.itemId, uomId: input.uomId, currency: input.currency, unitPrice: row.unitPrice, from: on, to: on });
   return {
     on,
     itemId: input.itemId,
@@ -489,6 +709,8 @@ export async function priceOn(q: Queryable, auth: AuthContext, input: PriceLooku
     priceListLineId: row.lineId,
     validFrom: row.validFrom,
     validTo: row.validTo,
+    mrp: mrp.ceiling,
+    mrpWarning: mrp.warning,
   };
 }
 export async function lookupPrice(auth: AuthContext, input: PriceLookupQuery): Promise<PriceLookupDto> {

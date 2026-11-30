@@ -50,6 +50,7 @@ export const Permissions = {
   'master.location.manage': action('Warehouses and locations'),
   'master.product.manage': action('Products (registration, artwork and quality agreement changes need a QA countersign)'),
   'master.price.manage': action('Price lists'),
+  'master.price.approve': action('Approve price lists (not one you created or submitted)', { qaControlled: false }),
 
   // inventory
   'inv.stock.view': view('View stock, lots, movements'),

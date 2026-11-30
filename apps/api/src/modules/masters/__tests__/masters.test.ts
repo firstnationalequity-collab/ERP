@@ -73,6 +73,7 @@ beforeAll(async () => {
     ['se', ['SALES_EXECUTIVE']],
     ['se2', ['SALES_EXECUTIVE']],
     ['sm', ['SALES_MANAGER']],
+    ['sm2', ['SALES_MANAGER']],
     ['sesm', ['SALES_EXECUTIVE', 'SALES_MANAGER']],
     ['fm', ['FINANCE_MANAGER']],
     ['wm', ['WAREHOUSE_MANAGER']],
@@ -605,60 +606,145 @@ describe('master formulas (versions, QA approval, one APPROVED per product)', ()
   });
 });
 
-describe('price lists (master.price.manage)', () => {
-  it('lets the Sales Manager keep price lists with money as exact decimals', async () => {
+// M5 tasks 2 / 2b (0044, 0045; agent defaults 30-11-2026, PENDING OWNER): a list prices nothing until a second Sales
+// Manager approves it (PRICE_LIST approval); approved = locked; one price per customer / currency / day; past days
+// keep their prices; lookup by date, customer list first; the MRP caps every PKR price.
+
+/** Submit a DRAFT list as `who` and approve it as `approver` (a Sales Manager who neither created nor submitted it). */
+async function approveList(id: string | undefined, who = 'sm', approver = 'sm2'): Promise<Body> {
+  const sub = await post(who, `/master/price-lists/${id}/submit`);
+  expect({ status: sub.status, code: sub.body.error?.code }).toEqual({ status: 200, code: undefined });
+  expect(sub.body.status).toBe('PENDING_APPROVAL');
+  const ok = await post(approver, `/core/approvals/${sub.body.approvalId}/approve`, { signature: sig('APPROVED') });
+  expect({ status: ok.status, code: ok.body.error?.code }).toEqual({ status: 200, code: undefined });
+  return (await get('ceo', `/master/price-lists/${id}`)).body as Body;
+}
+
+/**
+ * Test clock: move an approved list back in time, as if it had been in force for a while. The guard refuses this
+ * (approved = locked), so the fixture switches off master.guard_price_list_history inside its own transaction only
+ * (the audit trigger stays on). The service never does this.
+ */
+async function ageList(id: string | undefined, validFrom: string, validTo?: string): Promise<void> {
+  await withTransaction(systemContext('test: list in force'), async (tx) => {
+    await tx.execute(sql`ALTER TABLE master.price_lists DISABLE TRIGGER guard_price_list_history`);
+    if (validTo === undefined) await tx.execute(sql`UPDATE master.price_lists SET valid_from = ${validFrom}::date WHERE id = ${id}`);
+    else await tx.execute(sql`UPDATE master.price_lists SET valid_from = ${validFrom}::date, valid_to = ${validTo}::date WHERE id = ${id}`);
+    await tx.execute(sql`ALTER TABLE master.price_lists ENABLE TRIGGER guard_price_list_history`);
+  });
+}
+const rawSql = (q: ReturnType<typeof sql>) => withTransaction(systemContext('test: price backstop'), (tx) => tx.execute(q));
+
+describe('price lists (master.price.manage, approval master.price.approve)', () => {
+  it('lets the Sales Manager draft price lists with money as exact decimals', async () => {
     expectError(await post('sm', '/master/price-lists', { code: 'PL', name: 'X', validFrom: '2026-07-01', validTo: '2026-06-30' }), 400, 'VALIDATION_FAILED');
     expectError(await post('se', '/master/price-lists', { code: 'PL', name: 'X', validFrom: '2026-07-01' }), 403, 'FORBIDDEN');
     const pl = await post('sm', '/master/price-lists', { code: 'TP-2627', name: 'Trade price FY26-27', validFrom: TODAY });
     ids.tp = pl.body.id;
-    expect(pl.body).toMatchObject({ currency: 'PKR', validTo: null, lines: [] });
+    expect(pl.body).toMatchObject({ currency: 'PKR', validTo: null, status: 'DRAFT', submittedBy: null, supersedesId: null, lines: [] });
+    expect(await history('master.price_lists', ids.tp)).toEqual(['->DRAFT']);
     const line = await post('sm', `/master/price-lists/${pl.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '12.50' });
     expect(line.body.unitPrice).toBe('12.500000'); // a unit price is a 6-decimal rate (owner 2026-11-25)
     expectError(await post('sm', `/master/price-lists/${pl.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '13' }), 409, 'ALREADY_EXISTS');
     expectError(await post('sm', `/master/price-lists/${pl.body.id}/lines`, { itemId: ids.fg2, uomId: ids.tab, unitPrice: '1.0000005' }), 400, 'VALIDATION_FAILED');
     expect((await patch('sm', `/master/price-list-lines/${line.body.id}`, { unitPrice: '0.035' })).body.unitPrice).toBe('0.035000');
-    expect((await get('ceo', `/master/price-lists/${pl.body.id}`)).body.lines).toHaveLength(1);
+    expect((await post('sm', `/master/price-lists/${pl.body.id}/lines`, { itemId: ids.fg2, uomId: ids.tab, unitPrice: '20' })).status).toBe(201);
+    expect((await get('ceo', `/master/price-lists/${pl.body.id}`)).body.lines).toHaveLength(2);
   });
 
-  // M5 task 2 (0044; agent default 30-11-2026, PENDING OWNER): one price per customer / currency / day; past days keep
-  // their prices; lookup by date, customer list first.
-  it('refuses backdated and overlapping lists: one active list per customer (or general) and currency on a day', async () => {
+  it('prices nothing until a second Sales Manager approves it; approved = locked', async () => {
+    const lookup = () => get('se', `/master/prices?itemId=${ids.fg}&uomId=${ids.tab}`);
+    expectError(await lookup(), 404, 'PRICE_NOT_FOUND'); // DRAFT
+
+    // Submit: the creator's side (master.price.manage); an empty list cannot be submitted.
+    const empty = await post('sm', '/master/price-lists', { code: 'EMPTY', name: 'Nothing yet', currency: 'USD', validFrom: TODAY });
+    expectError(await post('sm', `/master/price-lists/${empty.body.id}/submit`), 400, 'VALIDATION_FAILED');
+    expectError(await post('se', `/master/price-lists/${ids.tp}/submit`), 403, 'FORBIDDEN');
+    const sub = await post('sm', `/master/price-lists/${ids.tp}/submit`);
+    expect(sub.body).toMatchObject({ status: 'PENDING_APPROVAL', submittedBy: userIds.sm });
+    expectError(await post('sm', `/master/price-lists/${ids.tp}/submit`), 409, 'INVALID_TRANSITION');
+    expectError(await lookup(), 404, 'PRICE_NOT_FOUND'); // waiting
+
+    // Waiting for approval: nothing changes.
+    const tpLine = sub.body.lines[0].id as string;
+    expectError(await patch('sm', `/master/price-list-lines/${tpLine}`, { unitPrice: '1' }), 409, 'PRICE_LIST_LOCKED');
+    expectError(await post('sm', `/master/price-lists/${ids.tp}/lines`, { itemId: ids.rm, uomId: ids.tab, unitPrice: '1' }), 409, 'PRICE_LIST_LOCKED');
+    expectError(await patch('sm', `/master/price-lists/${ids.tp}`, { name: 'Renamed' }), 409, 'PRICE_LIST_LOCKED');
+    expectError(await post('sm', `/master/price-lists/${ids.tp}/deactivate`, { reason: 'Withdraw it' }), 409, 'PRICE_LIST_LOCKED');
+    expectError(await post('sm', `/master/price-list-lines/${tpLine}/deactivate`, { reason: 'Withdraw it' }), 409, 'PRICE_LIST_LOCKED');
+
+    // The submitter cannot approve; neither can someone outside the Sales Manager step.
+    const approvalId = sub.body.approvalId as string;
+    expectError(await post('sm', `/core/approvals/${approvalId}/approve`, { signature: sig('APPROVED') }), 403, 'SEGREGATION_OF_DUTIES');
+    expectError(await post('fm', `/core/approvals/${approvalId}/approve`, { signature: sig('APPROVED') }), 403, 'FORBIDDEN');
+    // Rejected → back to DRAFT, editable again; then submitted again and approved by the other Sales Manager.
+    expect((await post('sm2', `/core/approvals/${approvalId}/reject`, { signature: sig('REJECTED', 'Check the trade discount') })).status).toBe(200);
+    expect((await get('ceo', `/master/price-lists/${ids.tp}`)).body.status).toBe('DRAFT');
+    expect((await patch('sm', `/master/price-lists/${ids.tp}`, { name: 'Trade price FY26-27 (rev)' })).status).toBe(200);
+    const tp = await approveList(ids.tp);
+    expect(tp).toMatchObject({ status: 'ACTIVE', name: 'Trade price FY26-27 (rev)' });
+    expect(await history('master.price_lists', ids.tp)).toEqual(['->DRAFT', 'DRAFT>PENDING_APPROVAL', 'PENDING_APPROVAL>DRAFT', 'DRAFT>PENDING_APPROVAL', 'PENDING_APPROVAL>ACTIVE']);
+    expect((await lookup()).body).toMatchObject({ unitPrice: '0.035000', source: 'GENERAL', priceListCode: 'TP-2627' });
+
+    // Approved = locked (not yet in force): no price, customer, currency or first-day change; name and last day may change.
+    expectError(await patch('sm', `/master/price-list-lines/${tpLine}`, { unitPrice: '1' }), 409, 'PRICE_LIST_LOCKED');
+    expectError(await post('sm', `/master/price-lists/${ids.tp}/lines`, { itemId: ids.rm, uomId: ids.tab, unitPrice: '1' }), 409, 'PRICE_LIST_LOCKED');
+    expectError(await post('sm', `/master/price-list-lines/${tpLine}/deactivate`, { reason: 'Withdraw it' }), 409, 'PRICE_LIST_LOCKED');
+    expectError(await patch('sm', `/master/price-lists/${ids.tp}`, { validFrom: day(1) }), 409, 'PRICE_LIST_LOCKED');
+    expectError(await patch('sm', `/master/price-lists/${ids.tp}`, { currency: 'USD' }), 409, 'PRICE_LIST_LOCKED');
+    expect((await patch('sm', `/master/price-lists/${ids.tp}`, { name: 'Trade price FY26-27' })).status).toBe(200);
+
+    // Creator ≠ approver even when someone else submitted it.
+    const other = await post('sm2', '/master/price-lists', { code: 'SM2-USD', name: 'Export by sm2', currency: 'USD', validFrom: day(1) });
+    await post('sm2', `/master/price-lists/${other.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '0.10' });
+    const sub2 = await post('sm', `/master/price-lists/${other.body.id}/submit`);
+    expectError(await post('sm2', `/core/approvals/${sub2.body.approvalId}/approve`, { signature: sig('APPROVED') }), 403, 'SEGREGATION_OF_DUTIES');
+    expect((await post('sesm', `/core/approvals/${sub2.body.approvalId}/approve`, { signature: sig('APPROVED') })).status).toBe(200);
+
+    // The database refuses the shortcuts.
+    await expect(rawSql(sql`UPDATE master.price_lists SET status = 'ACTIVE' WHERE id = ${empty.body.id}`)).rejects.toThrow(/SEGREGATION_OF_DUTIES/);
+    await expect(rawSql(sql`INSERT INTO master.price_lists (code, name, valid_from, status) VALUES ('DB-ACTIVE', 'X', ${day(40)}::date, 'ACTIVE')`)).rejects.toThrow(
+      /INVALID_TRANSITION/,
+    );
+    await expect(rawSql(sql`UPDATE master.price_list_lines SET unit_price = 1 WHERE id = ${tpLine}`)).rejects.toThrow(/PRICE_LIST_LOCKED/);
+    await expect(rawSql(sql`UPDATE master.price_lists SET valid_from = ${day(2)}::date WHERE id = ${ids.tp}`)).rejects.toThrow(/PRICE_LIST_LOCKED/);
+  });
+
+  it('refuses backdated and overlapping lists: one approved list per customer (or general) and currency on a day', async () => {
     expectError(await post('sm', '/master/price-lists', { code: 'OLD', name: 'X', validFrom: day(-1) }), 422, 'PRICE_LIST_BACKDATED');
-    // TP-2627 (general, PKR, from today, open-ended) already covers every later day.
-    expectError(await post('sm', '/master/price-lists', { code: 'TP-NEXT', name: 'X', validFrom: day(10) }), 409, 'PRICE_LIST_OVERLAP');
-    expect((await post('sm', '/master/price-lists', { code: 'EXP-USD', name: 'Export', currency: 'USD', validFrom: day(10) })).status).toBe(201);
+    // TP-2627 (general, PKR, from today, open-ended) already covers every later day: a draft may overlap, submitting refuses.
+    const next = await post('sm', '/master/price-lists', { code: 'TP-NEXT', name: 'X', validFrom: day(10) });
+    expect(next.status).toBe(201);
+    await post('sm', `/master/price-lists/${next.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '1' });
+    expectError(await post('sm', `/master/price-lists/${next.body.id}/submit`), 409, 'PRICE_LIST_OVERLAP');
+    expectError(await patch('sm', `/master/price-lists/${next.body.id}`, { validFrom: day(-2) }), 422, 'PRICE_LIST_BACKDATED');
 
     const a = await post('sm', '/master/price-lists', { code: 'CUST1-A', name: 'City Pharmacy', customerId: ids.cust, validFrom: TODAY, validTo: day(9) });
-    expect(a.status).toBe(201);
     ids.plA = a.body.id;
-    expectError(await post('sm', '/master/price-lists', { code: 'CUST1-X', name: 'X', customerId: ids.cust, validFrom: day(5) }), 409, 'PRICE_LIST_OVERLAP');
-    const b = await post('sm', '/master/price-lists', { code: 'CUST1-B', name: 'City Pharmacy later', customerId: ids.cust, validFrom: day(10), validTo: day(19) });
-    expect(b.status).toBe(201);
-    expectError(await patch('sm', `/master/price-lists/${b.body.id}`, { validFrom: day(9) }), 409, 'PRICE_LIST_OVERLAP');
-    expectError(await patch('sm', `/master/price-lists/${b.body.id}`, { validFrom: day(-2) }), 422, 'PRICE_LIST_BACKDATED');
+    ids.lineA = (await post('sm', `/master/price-lists/${ids.plA}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '11' })).body.id;
+    await approveList(ids.plA);
+    const x = await post('sm', '/master/price-lists', { code: 'CUST1-X', name: 'X', customerId: ids.cust, validFrom: day(5) });
+    await post('sm', `/master/price-lists/${x.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '1' });
+    expectError(await post('sm', `/master/price-lists/${x.body.id}/submit`), 409, 'PRICE_LIST_OVERLAP');
 
-    // An inactive list does not block; activating it again re-checks.
+    const b = await post('sm', '/master/price-lists', { code: 'CUST1-B', name: 'City Pharmacy later', customerId: ids.cust, validFrom: day(10), validTo: day(19) });
+    await post('sm', `/master/price-lists/${b.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '10' });
+    await approveList(b.body.id);
+    // An approved list that is not in force yet may be withdrawn; it no longer blocks; activating it again re-checks.
     expect((await post('sm', `/master/price-lists/${b.body.id}/deactivate`, { reason: 'Replaced by C' })).status).toBe(204);
     const c = await post('sm', '/master/price-lists', { code: 'CUST1-C', name: 'City Pharmacy Q3', customerId: ids.cust, validFrom: day(10), validTo: day(19) });
-    expect(c.status).toBe(201);
     ids.plC = c.body.id;
+    await post('sm', `/master/price-lists/${ids.plC}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '10.50' });
+    await approveList(ids.plC);
     expectError(await post('sm', `/master/price-lists/${b.body.id}/activate`), 409, 'PRICE_LIST_OVERLAP');
-
-    // The database refuses it too (price_lists_no_overlap).
-    await expect(
-      withTransaction(systemContext('test: overlap backstop'), (tx) =>
-        tx.execute(sql`INSERT INTO master.price_lists (code, name, valid_from) VALUES ('DB-OVERLAP', 'X', ${day(30)}::date)`),
-      ),
-    ).rejects.toMatchObject({ code: '23P01', constraint: 'price_lists_no_overlap' });
+    // The database refuses it too (price_lists_no_overlap, approved lists only).
+    await expect(rawSql(sql`UPDATE master.price_lists SET is_active = true WHERE id = ${b.body.id}`)).rejects.toMatchObject({
+      code: '23P01',
+      constraint: 'price_lists_no_overlap',
+    });
   });
 
-  it('looks up the price on a day: the customer list first, then the general list', async () => {
-    await post('sm', `/master/price-lists/${ids.tp}/lines`, { itemId: ids.fg2, uomId: ids.tab, unitPrice: '20' });
-    const lineA = await post('sm', `/master/price-lists/${ids.plA}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '11' });
-    expect(lineA.status).toBe(201);
-    ids.lineA = lineA.body.id;
-    await post('sm', `/master/price-lists/${ids.plC}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '10.50' });
-
+  it('looks up the price on a day: the customer list first, then the general list; drafts never price', async () => {
     const price = (who: string, q: Record<string, string>) => get(who, `/master/prices?${new URLSearchParams({ itemId: ids.fg!, uomId: ids.tab!, ...q })}`);
     const today = await price('se', { customerId: ids.cust! });
     expect(today.status).toBe(200);
@@ -668,21 +754,21 @@ describe('price lists (master.price.manage)', () => {
     expect((await price('ceo', {})).body).toMatchObject({ unitPrice: '0.035000', source: 'GENERAL' });
     expect((await get('se', `/master/prices?customerId=${ids.cust}&itemId=${ids.fg2}&uomId=${ids.tab}`)).body).toMatchObject({ unitPrice: '20.000000', source: 'GENERAL' });
 
+    // A draft customer list does not override the general price.
+    const d = await post('sm', '/master/price-lists', { code: 'CUST1-D', name: 'Draft', customerId: ids.cust, validFrom: day(20), validTo: day(30) });
+    await post('sm', `/master/price-lists/${d.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '0.01' });
+    expect((await price('se', { customerId: ids.cust!, on: day(25) })).body).toMatchObject({ source: 'GENERAL', priceListCode: 'TP-2627' });
+
     expectError(await price('se', { on: day(-1) }), 404, 'PRICE_NOT_FOUND');
-    expectError(await price('se', { currency: 'USD', on: day(12) }), 404, 'PRICE_NOT_FOUND'); // EXP-USD has no lines
+    expectError(await price('se', { currency: 'USD', on: TODAY }), 404, 'PRICE_NOT_FOUND'); // SM2-USD starts tomorrow
+    expect((await price('se', { currency: 'USD', on: day(1) })).body).toMatchObject({ unitPrice: '0.100000', priceListCode: 'SM2-USD', mrp: null, mrpWarning: null });
     expectError(await price('se', { customerId: '999999' }), 400, 'VALIDATION_FAILED');
     expectError(await get('se', `/master/prices?itemId=${ids.fg}`), 400, 'VALIDATION_FAILED');
     expectError(await price('admin', {}), 403, 'FORBIDDEN');
-
-    // An inactive customer line falls back to the general price.
-    expect((await post('sm', `/master/price-list-lines/${ids.lineA}/deactivate`, { reason: 'Customer price withdrawn' })).status).toBe(204);
-    expect((await price('se', { customerId: ids.cust! })).body).toMatchObject({ unitPrice: '0.035000', source: 'GENERAL' });
-    expect((await post('sm', `/master/price-list-lines/${ids.lineA}/activate`)).status).toBe(204);
   });
 
-  it('keeps the prices of past days: a list in force is fixed; supersede starts new prices', async () => {
-    // CUST1-A has been in force for 30 days (test fixture: the service never backdates a list).
-    await withTransaction(systemContext('test: list in force'), (tx) => tx.execute(sql`UPDATE master.price_lists SET valid_from = ${day(-30)}::date WHERE id = ${ids.plA}`));
+  it('keeps the prices of past days: a list in force is fixed; New prices waits for approval, then ends the old list', async () => {
+    await ageList(ids.plA, day(-30)); // CUST1-A has been in force for 30 days
 
     expectError(await patch('sm', `/master/price-list-lines/${ids.lineA}`, { unitPrice: '12' }), 409, 'PRICE_LIST_IN_FORCE');
     expectError(await post('sm', `/master/price-lists/${ids.plA}/lines`, { itemId: ids.fg2, uomId: ids.tab, unitPrice: '19' }), 409, 'PRICE_LIST_IN_FORCE');
@@ -696,30 +782,35 @@ describe('price lists (master.price.manage)', () => {
     expect((await patch('sm', `/master/price-lists/${ids.plA}`, { validTo: day(-1), name: 'City Pharmacy (Pvt) Ltd' })).body).toMatchObject({ validTo: day(-1) });
     expect((await patch('sm', `/master/price-lists/${ids.plA}`, { validTo: day(9) })).body).toMatchObject({ validTo: day(9) });
 
-    // The database refuses the same changes (guard_price_list_history / guard_price_line_history).
-    const raw = (q: ReturnType<typeof sql>) => withTransaction(systemContext('test: history backstop'), (tx) => tx.execute(q));
-    await expect(raw(sql`UPDATE master.price_list_lines SET unit_price = 1 WHERE id = ${ids.lineA}`)).rejects.toThrow(/PRICE_LIST_IN_FORCE/);
-    await expect(raw(sql`UPDATE master.price_lists SET currency = 'USD' WHERE id = ${ids.plA}`)).rejects.toThrow(/PRICE_LIST_IN_FORCE/);
-    await expect(raw(sql`UPDATE master.price_lists SET is_active = false WHERE id = ${ids.plA}`)).rejects.toThrow(/PRICE_LIST_IN_FORCE/);
-    await expect(raw(sql`UPDATE master.price_lists SET valid_to = ${day(-3)}::date WHERE id = ${ids.plA}`)).rejects.toThrow(/PRICE_LIST_IN_FORCE/);
+    // The database refuses the same changes.
+    await expect(rawSql(sql`UPDATE master.price_list_lines SET unit_price = 1 WHERE id = ${ids.lineA}`)).rejects.toThrow(/PRICE_LIST_IN_FORCE/);
+    await expect(rawSql(sql`UPDATE master.price_lists SET currency = 'USD' WHERE id = ${ids.plA}`)).rejects.toThrow(/PRICE_LIST_IN_FORCE/);
+    await expect(rawSql(sql`UPDATE master.price_lists SET is_active = false WHERE id = ${ids.plA}`)).rejects.toThrow(/PRICE_LIST_IN_FORCE/);
+    await expect(rawSql(sql`UPDATE master.price_lists SET valid_to = ${day(-3)}::date WHERE id = ${ids.plA}`)).rejects.toThrow(/PRICE_LIST_IN_FORCE/);
     await expect(
-      raw(sql`INSERT INTO master.price_list_lines (price_list_id, item_id, uom_id, unit_price) VALUES (${ids.plA}, ${ids.fg2}, ${ids.tab}, 1)`),
+      rawSql(sql`INSERT INTO master.price_list_lines (price_list_id, item_id, uom_id, unit_price) VALUES (${ids.plA}, ${ids.fg2}, ${ids.tab}, 1)`),
     ).rejects.toThrow(/PRICE_LIST_IN_FORCE/);
     const price = (on: string) => get('se', `/master/prices?customerId=${ids.cust}&itemId=${ids.fg}&uomId=${ids.tab}&on=${on}`);
     expect((await price(day(-10))).body).toMatchObject({ unitPrice: '11.000000', priceListCode: 'CUST1-A' });
 
-    // Supersede: new prices from a day (today or later), inside this list's days.
+    // New prices: a DRAFT copy from a day (today or later) inside this list's days.
     const sup = (body: Body, who = 'sm') => post(who, `/master/price-lists/${ids.plA}/supersede`, body);
     expectError(await sup({ code: 'CUST1-A2', name: 'X', validFrom: day(-1) }), 422, 'PRICE_LIST_BACKDATED');
     expectError(await sup({ code: 'CUST1-A2', name: 'X', validFrom: day(10) }), 400, 'VALIDATION_FAILED'); // A ends on day 9
     expectError(await sup({ code: 'CUST1-A2', name: 'X', validFrom: day(3) }, 'se'), 403, 'FORBIDDEN');
     const a2 = await sup({ code: 'cust1-a2', name: 'City Pharmacy new rates', validFrom: day(3) });
     expect(a2.status).toBe(201);
-    expect(a2.body).toMatchObject({ code: 'CUST1-A2', customerId: ids.cust, currency: 'PKR', validFrom: day(3), validTo: day(9), isActive: true });
+    ids.plA2 = a2.body.id;
+    expect(a2.body).toMatchObject({ code: 'CUST1-A2', customerId: ids.cust, currency: 'PKR', validFrom: day(3), validTo: day(9), status: 'DRAFT', supersedesId: ids.plA });
     expect(a2.body.lines).toMatchObject([{ itemId: ids.fg, uomId: ids.tab, unitPrice: '11.000000', isActive: true }]);
-    expect((await get('ceo', `/master/price-lists/${ids.plA}`)).body).toMatchObject({ validTo: day(2) });
-    // The new list is not in force yet: its prices can change.
+    expectError(await post('sm', `/master/price-lists/${ids.plA2}/supersede`, { code: 'CUST1-A3', name: 'X', validFrom: day(4) }), 409, 'INVALID_TRANSITION');
+    // Until the copy is approved the old list keeps pricing all its days.
+    expect((await get('ceo', `/master/price-lists/${ids.plA}`)).body).toMatchObject({ validTo: day(9) });
     expect((await patch('sm', `/master/price-list-lines/${a2.body.lines[0].id}`, { unitPrice: '11.75' })).status).toBe(200);
+    expect((await price(day(3))).body).toMatchObject({ unitPrice: '11.000000', priceListCode: 'CUST1-A' });
+    // Approved: the old list ends the day before.
+    await approveList(ids.plA2);
+    expect((await get('ceo', `/master/price-lists/${ids.plA}`)).body).toMatchObject({ validTo: day(2), status: 'ACTIVE' });
     expect((await price(day(2))).body).toMatchObject({ unitPrice: '11.000000', priceListCode: 'CUST1-A' });
     expect((await price(day(3))).body).toMatchObject({ unitPrice: '11.750000', priceListCode: 'CUST1-A2' });
     expect((await price(day(-10))).body).toMatchObject({ unitPrice: '11.000000', priceListCode: 'CUST1-A' });
@@ -727,12 +818,134 @@ describe('price lists (master.price.manage)', () => {
 
   it('never reopens a list that ended before yesterday', async () => {
     const e = await post('sm', '/master/price-lists', { code: 'CUST1-USD', name: 'Old USD', customerId: ids.cust, currency: 'USD', validFrom: TODAY, validTo: TODAY });
-    await withTransaction(systemContext('test: ended list'), (tx) =>
-      tx.execute(sql`UPDATE master.price_lists SET valid_from = ${day(-30)}::date, valid_to = ${day(-10)}::date WHERE id = ${e.body.id}`),
-    );
+    await post('sm', `/master/price-lists/${e.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '0.2' });
+    await approveList(e.body.id);
+    await ageList(e.body.id, day(-30), day(-10));
     expectError(await patch('sm', `/master/price-lists/${e.body.id}`, { validTo: null }), 409, 'PRICE_LIST_IN_FORCE');
     expectError(await patch('sm', `/master/price-lists/${e.body.id}`, { validTo: day(5) }), 409, 'PRICE_LIST_IN_FORCE');
     expectError(await post('sm', `/master/price-lists/${e.body.id}/supersede`, { code: 'CUST1-USD2', name: 'X', validFrom: TODAY }), 400, 'VALIDATION_FAILED');
+  });
+
+  it('refuses to approve a list whose first day has passed while it waited', async () => {
+    const w = await post('sm', '/master/price-lists', { code: 'WAITED', name: 'Waited too long', currency: 'EUR', validFrom: TODAY });
+    await post('sm', `/master/price-lists/${w.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '0.3' });
+    const sub = await post('sm', `/master/price-lists/${w.body.id}/submit`);
+    await withTransaction(systemContext('test: list waited'), async (tx) => {
+      await tx.execute(sql`ALTER TABLE master.price_lists DISABLE TRIGGER guard_price_list_history`);
+      await tx.execute(sql`UPDATE master.price_lists SET valid_from = ${day(-1)}::date WHERE id = ${w.body.id}`);
+      await tx.execute(sql`ALTER TABLE master.price_lists ENABLE TRIGGER guard_price_list_history`);
+    });
+    expectError(await post('sm2', `/core/approvals/${sub.body.approvalId}/approve`, { signature: sig('APPROVED') }), 422, 'PRICE_LIST_BACKDATED');
+    expect((await post('sm2', `/core/approvals/${sub.body.approvalId}/reject`, { signature: sig('REJECTED', 'Move the first day') })).status).toBe(200);
+    expect((await patch('sm', `/master/price-lists/${w.body.id}`, { validFrom: day(1) })).body).toMatchObject({ status: 'DRAFT', validFrom: day(1) });
+  });
+});
+
+describe('product MRP caps every PKR price (0045)', () => {
+  const mrpBody = (over: Body = {}) => ({
+    uomId: ids.pack,
+    mrp: '150',
+    effectiveFrom: day(-60),
+    notificationRef: 'SRO 1234(I)/2026',
+    reason: 'DRAP notification',
+    countersign: countersign('qam'),
+    ...over,
+  });
+  const record = (who: string, body: Body, productId = ids.product) => post(who, `/master/products/${productId}/mrps`, body);
+  const price = (q: Record<string, string>) => get('se', `/master/prices?${new URLSearchParams({ itemId: ids.fg!, uomId: ids.tab!, ...q })}`);
+
+  it('warns, never blocks, while a product has no MRP', async () => {
+    const fg2 = await get('se', `/master/prices?itemId=${ids.fg2}&uomId=${ids.tab}`);
+    expect(fg2.body).toMatchObject({ unitPrice: '20.000000', mrp: null, mrpWarning: 'MRP_MISSING' });
+    const tp = (await get('ceo', `/master/price-lists/${ids.tp}`)).body;
+    expect(tp.lines.find((l: Body) => l.itemId === ids.fg2)).toMatchObject({ mrpCeiling: null, mrpWarning: 'MRP_MISSING' });
+    expect((await get('ceo', `/master/products/${ids.product}`)).body.mrp).toBeNull();
+  });
+
+  it('records the MRP per pack with a QA countersign; history is kept; only the first MRP may be backdated', async () => {
+    ids.pack = (await post('wm', '/master/uoms', { code: 'PACK10', name: 'Pack of 10' })).body.id;
+    // 1 pack = 10 tablets, for this product.
+    expect((await post('wm', '/master/uom-conversions', { itemId: ids.fg, fromUomId: ids.pack, toUomId: ids.tab, factor: '10' })).status).toBe(201);
+
+    expectError(await record('sm', mrpBody({ countersign: undefined })), 403, 'COUNTERSIGN_REQUIRED');
+    expectError(await record('sm', mrpBody({ countersign: countersign('pm') })), 403, 'FORBIDDEN');
+    expectError(await record('sm', mrpBody({ countersign: countersign('sm') })), 403, 'SEGREGATION_OF_DUTIES');
+    expectError(await record('se', mrpBody()), 403, 'FORBIDDEN');
+    expectError(await record('sm', mrpBody({ mrp: '0' })), 400, 'VALIDATION_FAILED');
+    expectError(await record('sm', mrpBody({ notificationRef: '' })), 400, 'VALIDATION_FAILED');
+
+    const first = await record('sm', mrpBody());
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({ mrp: { mrp: '150.00', uomId: ids.pack, effectiveFrom: day(-60) }, pricesAbove: [] });
+    const { rows } = await client.query(`SELECT subject FROM core.e_signatures WHERE id = $1`, [first.body.mrp.countersignEsignId]);
+    expect(rows[0].subject).toBe(`MRP product ${ids.product} unit ${ids.pack} PKR 150.00 from ${day(-60)}`);
+    expectError(await record('sm', mrpBody({ effectiveFrom: day(-1), mrp: '140' })), 422, 'MRP_BACKDATED');
+
+    // A lower MRP from day 5: 100 per pack = 10 per tablet. The approved prices above it are reported.
+    const lower = await record('sm', mrpBody({ mrp: '100', effectiveFrom: day(5), notificationRef: 'SRO 99(I)/2026' }));
+    expect(lower.status).toBe(201);
+    expect(lower.body.pricesAbove.map((p: Body) => [p.priceListCode, p.unitPrice, p.mrpCeiling])).toEqual([
+      ['CUST1-A2', '11.750000', '10.000000'],
+      ['CUST1-C', '10.500000', '10.000000'],
+    ]);
+
+    expect((await get('ceo', `/master/products/${ids.product}`)).body.mrp).toMatchObject({ mrp: '150.00', effectiveFrom: day(-60) });
+    const hist = await get('se', `/master/products/${ids.product}/mrps`);
+    expect(hist.body.map((m: Body) => [m.mrp, m.effectiveFrom])).toEqual([['100.00', day(5)], ['150.00', day(-60)]]);
+
+    // Insert-only, recorded only through the service.
+    await expect(rawSql(sql`UPDATE master.product_mrps SET mrp = 1 WHERE id = ${first.body.mrp.id}`)).rejects.toThrow(/APPEND_ONLY/);
+    await expect(
+      rawSql(sql`INSERT INTO master.product_mrps (product_id, uom_id, mrp, effective_from, notification_ref, reason, countersign_esign_id)
+                 VALUES (${ids.product}, ${ids.pack}, 1, ${day(10)}::date, 'X', 'Bypass', ${first.body.mrp.countersignEsignId})`),
+    ).rejects.toThrow(/FORBIDDEN/);
+  });
+
+  it('refuses a price above the MRP in effect on that day: lookup, lines, submit and a longer approved list', async () => {
+    expect((await price({ customerId: ids.cust!, on: day(4) })).body).toMatchObject({ unitPrice: '11.750000', mrp: '15.000000', mrpWarning: null });
+    expectError(await price({ customerId: ids.cust!, on: day(6) }), 422, 'PRICE_ABOVE_MRP');
+    expect((await price({ on: day(6) })).body).toMatchObject({ unitPrice: '0.035000', mrp: '10.000000' });
+
+    // A draft line above the lowest MRP of its list's days is refused, in tablets and in packs.
+    const e = await post('sm', '/master/price-lists', { code: 'CUST1-E', name: 'Late', customerId: ids.cust, validFrom: day(31), validTo: day(40) });
+    expectError(await post('sm', `/master/price-lists/${e.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '10.01' }), 422, 'PRICE_ABOVE_MRP');
+    const tab = await post('sm', `/master/price-lists/${e.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '10' });
+    expect(tab.body).toMatchObject({ mrpCeiling: '10.000000', mrpWarning: null });
+    expectError(await post('sm', `/master/price-lists/${e.body.id}/lines`, { itemId: ids.fg, uomId: ids.pack, unitPrice: '100.50' }), 422, 'PRICE_ABOVE_MRP');
+    expect((await post('sm', `/master/price-lists/${e.body.id}/lines`, { itemId: ids.fg, uomId: ids.pack, unitPrice: '99' })).status).toBe(201);
+    expectError(await patch('sm', `/master/price-list-lines/${tab.body.id}`, { unitPrice: '11' }), 422, 'PRICE_ABOVE_MRP');
+    await expect(rawSql(sql`UPDATE master.price_list_lines SET unit_price = 11 WHERE id = ${tab.body.id}`)).rejects.toThrow(/PRICE_ABOVE_MRP/);
+
+    // Export (non-PKR) prices are not checked against the MRP.
+    const g = await post('sm', '/master/price-lists', { code: 'GEN-USD', name: 'Export', currency: 'USD', validFrom: day(50) });
+    const usd = await post('sm', `/master/price-lists/${g.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '500' });
+    expect(usd.body).toMatchObject({ unitPrice: '500.000000', mrpCeiling: null, mrpWarning: null });
+
+    // An approved list above the new MRP cannot run longer (CUST1-C, 10.50 a tablet), but may end before it falls (CUST1-A2).
+    expectError(await patch('sm', `/master/price-lists/${ids.plC}`, { validTo: day(20) }), 422, 'PRICE_ABOVE_MRP');
+    await expect(rawSql(sql`UPDATE master.price_lists SET valid_to = ${day(20)}::date WHERE id = ${ids.plC}`)).rejects.toThrow(/PRICE_ABOVE_MRP/);
+    expect((await patch('sm', `/master/price-lists/${ids.plA2}`, { validTo: day(4) })).body).toMatchObject({ validTo: day(4) });
+  });
+
+  it('re-checks a waiting draft on submit and refuses a unit with no conversion to the MRP unit', async () => {
+    const h = await post('sm', '/master/price-lists', { code: 'CUST1-H', name: 'Priced before the MRP', customerId: ids.cust, validFrom: day(41), validTo: day(45) });
+    const line = await post('sm', `/master/price-lists/${h.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '9' });
+    expect(line.status).toBe(201);
+    // A still lower MRP from day 42: 80 per pack = 8 per tablet.
+    expect((await record('sm', mrpBody({ mrp: '80', effectiveFrom: day(42), notificationRef: 'SRO 100(I)/2026' }))).status).toBe(201);
+    expectError(await post('sm', `/master/price-lists/${h.body.id}/submit`), 422, 'PRICE_ABOVE_MRP');
+    expect((await patch('sm', `/master/price-list-lines/${line.body.id}`, { unitPrice: '8' })).status).toBe(200);
+    expect((await approveList(h.body.id)).status).toBe('ACTIVE');
+
+    // FG-PARA250's MRP is per box, with no conversion to tablets: its tablet price cannot be checked, so it is refused.
+    const p2 = (await get('ceo', '/master/products?search=FG-PARA250')).body.items[0].id as string;
+    const box = (await post('wm', '/master/uoms', { code: 'BOX', name: 'Box' })).body.id as string;
+    expect((await record('sm', mrpBody({ uomId: box, mrp: '500' }), p2)).status).toBe(201);
+    expectError(await get('se', `/master/prices?itemId=${ids.fg2}&uomId=${ids.tab}`), 422, 'MRP_UNIT_NOT_CONVERTIBLE');
+    const tp = (await get('ceo', `/master/price-lists/${ids.tp}`)).body;
+    expect(tp.lines.find((l: Body) => l.itemId === ids.fg2)).toMatchObject({ mrpCeiling: null, mrpWarning: 'MRP_UNIT_NOT_CONVERTIBLE' });
+    const j = await post('sm', '/master/price-lists', { code: 'CUST1-J', name: 'X', customerId: ids.cust, validFrom: day(60) });
+    expectError(await post('sm', `/master/price-lists/${j.body.id}/lines`, { itemId: ids.fg2, uomId: ids.tab, unitPrice: '1' }), 422, 'MRP_UNIT_NOT_CONVERTIBLE');
   });
 });
 

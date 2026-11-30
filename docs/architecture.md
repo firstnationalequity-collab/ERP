@@ -120,6 +120,7 @@ A seeded **SYSTEM** user (no roles, cannot log in) is the actor for seeds and ba
 | Purchase order | AMOUNT\_PKR | above 5,000,000 | Purchase Manager then Finance Manager (two steps) |
 | Quotation discount | PERCENT | up to 5% off list | Sales Manager |
 | Quotation discount | PERCENT | above 5% | Sales Manager then Finance Manager |
+| Price list (new or copied; 0045, agent default) | — | — | Sales Manager (not the creator or submitter) |
 | Sales order over credit limit | AMOUNT\_PKR | any excess | Finance Manager |
 | Vendor payment | AMOUNT\_PKR | any amount | Finance Manager (creator cannot approve) |
 | Stock adjustment or write-off | AMOUNT\_PKR | any value | Finance Manager and QA Manager (both, any order) |

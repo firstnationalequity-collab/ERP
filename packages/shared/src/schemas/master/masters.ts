@@ -8,6 +8,7 @@ import {
   AssayBasis,
   FormulaStatus,
   ItemType,
+  PriceListStatus,
   type ItemStatus,
   PartyStatus,
   StorageZone,
@@ -410,6 +411,53 @@ export interface ProductDto extends Stamped {
   artworkVersion: string | null;
   qualityAgreementSignedOn: string | null;
   isActive: boolean;
+  /** The MRP in effect today (0045), or null when none is recorded (Regulatory to fill). */
+  mrp?: ProductMrpDto | null;
+}
+
+// ---------------------------------------------------------------- product MRP (0045; master.product.manage + QA countersign)
+
+/**
+ * The DRAP-notified MRP (PKR, per pack = uomId) of a product from a day. Insert-only history; every record needs a
+ * countersign by a holder of qa.product.countersign (subject: product, pack, amount, day). Today or later, except a
+ * product's first MRP. Several on one day: the last recorded wins.
+ */
+export const RecordProductMrpRequest = z
+  .object({
+    uomId: id,
+    mrp: positive(money('MRP'), 'MRP'),
+    effectiveFrom: date,
+    notificationRef: z.string().trim().min(1, 'Give the DRAP notification / SRO reference').max(100),
+    reason,
+    countersign: WitnessSignRequest.optional(),
+  })
+  .strict();
+export type RecordProductMrpRequest = z.infer<typeof RecordProductMrpRequest>;
+export interface ProductMrpDto {
+  id: string;
+  productId: string;
+  uomId: string;
+  mrp: string;
+  effectiveFrom: string;
+  notificationRef: string;
+  reason: string;
+  countersignEsignId: string;
+  createdBy: string;
+  createdAt: string;
+}
+/** A price already approved or waiting that is above the new MRP on some of its days (it is refused from then on). */
+export interface PriceAboveMrpDto {
+  priceListId: string;
+  priceListCode: string;
+  priceListStatus: PriceListStatus;
+  lineId: string;
+  uomId: string;
+  unitPrice: string;
+  mrpCeiling: string;
+}
+export interface RecordProductMrpResult {
+  mrp: ProductMrpDto;
+  pricesAbove: PriceAboveMrpDto[];
 }
 
 // ---------------------------------------------------------------- master formulas
@@ -498,6 +546,12 @@ export interface PriceListDto extends Stamped {
   validFrom: string;
   validTo: string | null;
   isActive: boolean;
+  /** 0045: DRAFT → PENDING_APPROVAL → ACTIVE (approved, locked). Only ACTIVE lists price anything. */
+  status: PriceListStatus;
+  submittedBy: string | null;
+  /** The list this copy replaces when approved ("New prices"). */
+  supersedesId: string | null;
+  approvalId?: string | null;
   lines?: PriceListLineDto[];
 }
 
@@ -511,11 +565,16 @@ export interface PriceListLineDto extends Stamped {
   uomId: string;
   unitPrice: string;
   isActive: boolean;
+  /** PKR lists: the lowest MRP on the list's days in this unit (null = none recorded or not PKR). */
+  mrpCeiling?: string | null;
+  /** MRP_MISSING: no MRP recorded for the product (warn, not block); MRP_UNIT_NOT_CONVERTIBLE: no conversion to the MRP's unit. */
+  mrpWarning?: MrpWarning | null;
 }
+export type MrpWarning = 'MRP_MISSING' | 'MRP_UNIT_NOT_CONVERTIBLE';
 
 /**
- * New prices for a list already in force (0044): end this list the day before `validFrom` and start a new one
- * from `validFrom` (today or later) with a copy of its active lines, in one transaction.
+ * New prices for an ACTIVE list (0044, 0045): a DRAFT copy from `validFrom` (today or later) with its active lines.
+ * When the copy is approved, this list ends the day before `validFrom`; until then it keeps pricing.
  */
 export const SupersedePriceListRequest = z.object({ code: code30, name, validFrom: date }).strict();
 export type SupersedePriceListRequest = z.infer<typeof SupersedePriceListRequest>;
@@ -544,4 +603,7 @@ export interface PriceLookupDto {
   priceListLineId: string;
   validFrom: string;
   validTo: string | null;
+  /** PKR: the MRP in effect that day in this unit; null = none recorded (mrpWarning MRP_MISSING) or not PKR. */
+  mrp: string | null;
+  mrpWarning: MrpWarning | null;
 }

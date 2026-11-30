@@ -3,7 +3,7 @@
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { databaseUrl } from '../config/env';
-import { assertDevTarget, demoUsername, runDevSeed } from '../db/seed/dev';
+import { assertDevTarget, demoUsers, runDevSeed } from '../db/seed/dev';
 import { ROLE_SEEDS } from '../db/seed/roles';
 
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -41,9 +41,10 @@ describe('db:seed:dev guard', () => {
 });
 
 describe('db:seed:dev', () => {
-  it('creates one demo user per role, then FY 2026-27 as the demo Finance Manager through core/transition', async () => {
+  it('creates one demo user per role (and a second Sales Manager), then FY 2026-27 as the demo Finance Manager through core/transition', async () => {
     const report = await runDevSeed(devOpts);
-    expect(report.usersCreated.sort()).toEqual(ROLE_SEEDS.map((r) => demoUsername(r.code)).sort());
+    expect(report.usersCreated.sort()).toEqual(demoUsers().map((u) => u.username).sort());
+    expect(report.usersCreated).toContain('demo.sales_manager2');
     expect(report.fiscalYearCreated).toBe(true);
 
     const users = await client.query<{ username: string; must_change_password: boolean; roles: string[] }>(
@@ -51,10 +52,10 @@ describe('db:seed:dev', () => {
          FROM core.users u JOIN core.user_roles ur ON ur.user_id = u.id JOIN core.roles r ON r.id = ur.role_id
         WHERE u.username LIKE 'demo.%' GROUP BY u.id`,
     );
-    expect(users.rows).toHaveLength(ROLE_SEEDS.length);
+    expect(users.rows).toHaveLength(ROLE_SEEDS.length + 1);
     for (const u of users.rows) {
       expect(u.must_change_password).toBe(false);
-      expect(u.roles).toEqual([u.username.slice('demo.'.length).toUpperCase()]);
+      expect(u.roles).toEqual([u.username.slice('demo.'.length).replace(/2$/, '').toUpperCase()]);
     }
 
     const fm = await client.query<{ id: string }>(`SELECT id::text FROM core.users WHERE username = 'demo.finance_manager'`);

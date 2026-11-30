@@ -30,7 +30,7 @@ const roles: RoleSeed[] = [
     code: 'SALES_MANAGER',
     name: 'Sales Manager',
     keys: ['sales.view', 'master.view', 'inv.stock.view', 'fg.view', 'sales.quotation.approve', 'master.customer.approve',
-      'master.product.manage', 'master.price.manage'],
+      'master.product.manage', 'master.price.manage', 'master.price.approve'],
   },
   {
     code: 'ACCOUNTANT',

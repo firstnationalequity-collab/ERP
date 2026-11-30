@@ -30,6 +30,7 @@ const statusFor: Partial<Record<ErrorCode, number>> = {
   PRICE_LIST_IN_FORCE: 409,
   PRICE_LIST_OVERLAP: 409,
   PRICE_NOT_FOUND: 404,
+  PRICE_LIST_LOCKED: 409,
   /** A stored file no longer matches its recorded SHA-256: never serve it. */
   FILE_INTEGRITY_FAILED: 500,
 };

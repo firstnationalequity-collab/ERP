@@ -62,6 +62,9 @@ export function PriceLookupPage() {
             {formatDate(p.validFrom)} – {p.validTo ? formatDate(p.validTo) : 'open-ended'}
           </Descriptions.Item>
           <Descriptions.Item label="Price on">{formatDate(p.on)}</Descriptions.Item>
+          <Descriptions.Item label="MRP cap (this unit)">
+            {p.mrp ? formatRate(p.mrp) : p.mrpWarning === 'MRP_MISSING' ? 'No MRP recorded (Regulatory to enter it)' : 'Not checked (not PKR)'}
+          </Descriptions.Item>
         </Descriptions>
       )}
     </>

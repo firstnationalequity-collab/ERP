@@ -70,6 +70,8 @@ export const DEFAULT_APPROVAL_RULES: {
       { lower: '5', upper: null, steps: [[1, 'SALES_MANAGER'], [2, 'FINANCE_MANAGER']] },
     ],
   },
+  // 0045 (agent default 30-11-2026, PENDING OWNER): a new or copied price list is approved by a Sales Manager.
+  { docType: 'PRICE_LIST', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'SALES_MANAGER']] }] },
   { docType: 'SO_CREDIT', measure: 'AMOUNT_PKR', bands: [{ lower: '0', upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   { docType: 'VENDOR_PAYMENT', measure: 'AMOUNT_PKR', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   // Owner 2026-11-26: the approval matrix applies to debit notes; one band, Finance Manager (Owner — confirmed 2026-11-27).
