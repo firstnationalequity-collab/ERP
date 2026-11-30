@@ -1,13 +1,13 @@
 # Progress
 
-Current milestone: **M4 — QC** (all tasks done; waiting for the owner to tag `m4`; M3 done, tag `m3`)
+Current milestone: **M5 — Sales** (not started; M4 done, tag `m4`)
 
 | Milestone | Status | Started | Finished | Notes |
 | --- | --- | --- | --- | --- |
 | M1 Foundation | Done | 17-11-2026 | 18-11-2026 | All 12 tasks, rules-review fixes A–F, first-QA-Manager bootstrap; CI run #13 green on `04ef009`; tag `m1` |
 | M2 Masters & engines | Done | 18-11-2026 | 19-11-2026 | All 10 tasks; rules-review fixes (disposal witness 0020, deactivation guards 0021); owner answers 19-11 recorded; CI green; tag `m2` |
 | M3 Procurement | Done | 25-11-2026 | 27-11-2026 | Tasks 1–6 + owner answers (0022–0033); check-rules fixes; CI run 45948188562 green on `900b052`; tag `m3` |
-| M4 QC | Done (tag pending) | 27-11-2026 | 30-11-2026 | Tasks 1–6 (0034–0042), owner corrections in; expired lots → REJECTED (0042); Done-when tested; /check-rules clean after fixes |
+| M4 QC | Done | 27-11-2026 | 30-11-2026 | Tasks 1–6 (0034–0042), owner corrections in; expired lots → REJECTED (0042); Done-when tested; /check-rules clean after fixes; CI green on `fe6a2d4`; tag `m4` |
 | M5 Sales | Not started | | | |
 | M6 Production | Not started | | | |
 | M7 QA & Dispatch | Not started | | | |
@@ -16,7 +16,7 @@ Current milestone: **M4 — QC** (all tasks done; waiting for the owner to tag `
 | M10 Hardening & staging | Not started | | | |
 | M11 UAT & go-live | Not started | | | |
 
-## Handoff (30-11-2026, M4 done: tasks 1–6; tag `m4` waits for the owner)
+## Handoff (30-11-2026, M4 done and tagged `m4`; M5 next)
 
 **State:** We work on `main`, one commit per task, pushed. API tests need the Docker DB (`docker compose up -d`). `pnpm typecheck` clean; 786 tests green after task 6 (728 API, 28 web, 30 shared). Task details: `docs/progress-log.md`.
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
@@ -26,7 +26,7 @@ Current milestone: **M4 — QC** (all tasks done; waiting for the owner to tag `
 - [x] Owner rule change 30-11 (0042): EXPIRED → REJECTED by the QC Manager (material; category EXPIRED, e-sign; Lot disposition) or the QA Manager (FG / return; `qa.lot_rejections`; QA → Expired lots, `/api/v1/qa/lots`), then the witnessed disposal. Expiry date locked (`EXPIRY_LOCKED`); EXPIRED has no other move. The nightly job also moves RELEASED → EXPIRED. `inv.lot_moves()`: every lot move checked by key / e-sign / reason in the DB (closes the HOLD / lift key gap). CLAUDE.md rule 1 and architecture §4 updated.
 - [x] 6. Close-out: `modules/qc/__tests__/m4-done-when.test.ts`, `modules/qa/__tests__/expired-lots.test.ts`, GRN reversal refused once sampled (`grn.test.ts`); /check-rules since m3: no rule broken, 6 findings fixed (progress-log 30-11); demo/M4.md steps 14–17.
 
-**Next (new chat):** the owner tags `m4`, then **M5 Sales** (`/milestone M5`). Local dev DB: `pnpm db:migrate` + `pnpm db:seed` (0040–0042) before the demo.
+**Next (new chat):** **M5 Sales** (`/milestone M5`). First task (owner 30-11): controlled correction of mfg / expiry / retest dates while a lot is QUARANTINE or UNDER_TEST (QC Manager, e-signature, reason, CoA attachment required, audited; refused once APPROVED / RELEASED or later; service + DB + tests; build-plan M5). It loosens 0042 `EXPIRY_LOCKED` for exactly that case: confirm with the owner that this sits with rule 1 ("expiry is never extended") as a pre-approval correction. Local dev DB: `pnpm db:migrate` + `pnpm db:seed` (0040–0042) before the demo.
 **Carried to M7** (build-plan M7): QA release conditions in the DB (every test reviewed and passed, no open OOS, batch closed for production lots); 0042 lists those moves by key only. Widen `qa.lot_rejections` to HOLD → REJECTED.
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
