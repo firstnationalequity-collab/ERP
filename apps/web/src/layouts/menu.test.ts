@@ -49,8 +49,19 @@ describe('permission-driven sidebar', () => {
   });
 
   it('shows quotations to sales.view only (M5 task 3)', () => {
-    expect(visibleMenu(['sales.view', 'master.view']).filter((m) => m.group === 'Sales').map((m) => m.key)).toEqual(['customers', 'price-lists', 'price-lookup', 'quotations']);
+    expect(visibleMenu(['sales.view', 'master.view']).filter((m) => m.group === 'Sales').map((m) => m.key)).toEqual([
+      'customers',
+      'price-lists',
+      'price-lookup',
+      'quotations',
+      'sales-orders',
+    ]);
     expect(keys(['master.view'])).not.toContain('quotations');
+  });
+
+  it('shows the credit-hold queue only to holders of sales.order.credit_override (M5 task 4)', () => {
+    expect(keys(['sales.view', 'sales.order.credit_override'])).toEqual(expect.arrayContaining(['sales-orders', 'credit-hold']));
+    expect(keys(['sales.view', 'sales.order.manage'])).not.toContain('credit-hold');
   });
 
   it('highlights the entry a nested page belongs to', () => {

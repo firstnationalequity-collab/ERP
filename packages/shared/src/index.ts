@@ -26,3 +26,4 @@ export * from './schemas/qc/oos';
 export * from './schemas/qc/lot-dates';
 export * from './schemas/qa/lots';
 export * from './schemas/sales/quotations';
+export * from './schemas/sales/orders';

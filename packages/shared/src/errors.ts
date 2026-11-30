@@ -129,6 +129,12 @@ export const ErrorCodes = [
   'BELOW_COST_APPROVAL_REQUIRED',
   /** 0048: a line asks for the formula cost but it cannot be computed (no formula, receipt cost or conversion) (422). */
   'FORMULA_COST_UNAVAILABLE',
+  /** Sales orders (M5 task 4; 0049): a line's price is not its quotation's or the price list's on the order date (422). */
+  'PRICE_MISMATCH',
+  /** The quotation is not ACCEPTED, latest and valid on the order date, or is another customer's (422). */
+  'QUOTATION_NOT_ORDERABLE',
+  /** The DB confirms an order only with the credit check of that confirmation (422). */
+  'CREDIT_CHECK_REQUIRED',
   'OPEN_DEVIATION',
   'DUPLICATE_REQUEST',
   'INTERNAL_ERROR',

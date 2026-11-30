@@ -707,3 +707,11 @@ async function guarded<T>(work: () => Promise<T>): Promise<T> {
     throw fromDbError(err) ?? err;
   }
 }
+
+/**
+ * Read-only: a customer's balance on the accounts a role maps to (debit − credit, POSTED / REVERSED journals),
+ * e.g. open AR = customerBalance(q, companyId, 'ACCOUNTS_RECEIVABLE', customerId) for the credit check (0049).
+ */
+export async function customerBalance(q: Queryable, companyId: string, role: AccountRole, customerId: string): Promise<string> {
+  return repo.customerBalance(q, companyId, role, customerId);
+}

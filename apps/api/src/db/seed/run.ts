@@ -26,6 +26,8 @@ export const DEFAULT_SERIES = [
   { docType: 'PO', name: 'Purchase order', prefix: 'PO', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   // Quotations (M5 task 3, 0047), e.g. QT-2627-00001; every version keeps the number (format: agent default, PENDING OWNER).
   { docType: 'QUOTATION', name: 'Quotation', prefix: 'QT', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  // Sales orders (M5 task 4, 0049), e.g. SO-2627-00001 (format: agent default, PENDING OWNER).
+  { docType: 'SALES_ORDER', name: 'Sales order', prefix: 'SO', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'PR', name: 'Purchase requisition', prefix: 'PR', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'GRN', name: 'Goods received note', prefix: 'GRN', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   // Material lot numbers given at GRN posting (M3 task 3; format: agent default, PENDING OWNER), e.g. ML26-00001.
