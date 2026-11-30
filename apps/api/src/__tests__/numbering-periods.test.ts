@@ -7,7 +7,7 @@ import { createApp } from '../app';
 import { databaseUrl } from '../config/env';
 import { systemContext, withTransaction } from '../db/client';
 import { runSeed } from '../db/seed/run';
-import { companyToday } from '../core/dates';
+import { assertTestClockAllowed, companyToday, setTestToday } from '../core/dates';
 import { nextDocNo } from '../core/settings/numbering.service';
 import { assertPeriodOpen, closePeriod } from '../core/settings/periods.service';
 import { authenticateToken, login } from '../core/auth/auth.service';
@@ -127,6 +127,42 @@ describe('document numbers', () => {
   it("uses the company's date (Asia/Karachi), not UTC: 20:00 UTC on 30 June is 1 July in Karachi", () => {
     expect(companyToday(new Date('2026-06-30T20:00:00Z'))).toBe('2026-07-01');
     expect(companyToday(new Date('2026-06-30T18:59:00Z'))).toBe('2026-06-30');
+  });
+});
+
+describe('one business clock: core.today() and companyToday(), test date only under NODE_ENV=test (0046)', () => {
+  const dbToday = () =>
+    withTransaction(systemContext('test'), async (tx) => (await tx.execute(sql`SELECT core.today()::text AS d`)).rows[0]!.d as string);
+
+  it('moves the service date and the DB date together, and only for tests', async () => {
+    const real = companyToday();
+    expect(await dbToday()).toBe(real);
+    setTestToday('2027-03-15');
+    try {
+      expect(companyToday()).toBe('2027-03-15');
+      expect(await dbToday()).toBe('2027-03-15');
+      // An explicit instant is never affected.
+      expect(companyToday(new Date('2026-06-30T20:00:00Z'))).toBe('2026-07-01');
+    } finally {
+      setTestToday(null);
+    }
+    expect(companyToday()).toBe(real);
+    expect(await dbToday()).toBe(real);
+    expect(() => setTestToday('15-03-2027')).toThrow(/not a YYYY-MM-DD date/);
+    expect(() => setTestToday('2027-02-30x')).toThrow(/not a YYYY-MM-DD date/);
+  });
+
+  it('refuses the test date outside NODE_ENV=test', () => {
+    expect(() => assertTestClockAllowed('production')).toThrow(/TEST_CLOCK_REFUSED/);
+    expect(() => assertTestClockAllowed('development')).toThrow(/TEST_CLOCK_REFUSED/);
+    expect(() => assertTestClockAllowed('test')).not.toThrow();
+  });
+
+  it('has a single DB clock: core.company_today() is gone and no function still calls it', async () => {
+    const { rows } = await client.query(`SELECT proname FROM pg_proc WHERE proname = 'company_today' OR prosrc LIKE '%company\_today%'`);
+    expect(rows).toEqual([]);
+    const { rows: users } = await client.query<{ n: string }>(`SELECT count(*)::text AS n FROM pg_proc WHERE prosrc LIKE '%core.today()%'`);
+    expect(Number(users[0]!.n)).toBeGreaterThan(5);
   });
 });
 

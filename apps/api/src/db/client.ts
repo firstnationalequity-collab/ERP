@@ -2,6 +2,7 @@ import pg from 'pg';
 import { sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { databaseUrl } from '../config/env';
+import { testTodayInForce } from '../core/dates';
 
 // Return NUMERIC (oid 1700) as string, never as JS number — convert with decimal.js.
 pg.types.setTypeParser(1700, (v) => v);
@@ -45,6 +46,9 @@ export async function withTransaction<T>(ctx: TxContext, work: (tx: Tx) => Promi
                  set_config('app.company_id', ${ctx.companyId}, true),
                  set_config('app.reason', ${ctx.reason ?? ''}, true)`,
     );
+    // Test clock (0046): only ever set under NODE_ENV=test (core/dates.ts setTestToday); core.today() reads it.
+    const testToday = testTodayInForce();
+    if (testToday !== null) await tx.execute(sql`select set_config('app.test_today', ${testToday}, true)`);
     return work(tx);
   });
 }

@@ -10,7 +10,7 @@ import { systemContext, withTransaction } from '../../../db/client';
 import { assertTaxRateConfirmed } from '../catalog.service';
 import { PLACEHOLDER_TAX_CODES } from '../../../db/seed/finance';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
-import { addDays, companyToday } from '../../../core/dates';
+import { addDays, companyToday, setTestToday } from '../../../core/dates';
 import { sql } from 'drizzle-orm';
 
 const app = createApp();
@@ -621,17 +621,16 @@ async function approveList(id: string | undefined, who = 'sm', approver = 'sm2')
 }
 
 /**
- * Test clock: move an approved list back in time, as if it had been in force for a while. The guard refuses this
- * (approved = locked), so the fixture switches off master.guard_price_list_history inside its own transaction only
- * (the audit trigger stays on). The service never does this.
+ * Test clock (0046): run `work` as if today were `day(n)`, then return to the real day. The service (companyToday)
+ * and the DB guards (core.today()) both see that day; no guard is ever switched off.
  */
-async function ageList(id: string | undefined, validFrom: string, validTo?: string): Promise<void> {
-  await withTransaction(systemContext('test: list in force'), async (tx) => {
-    await tx.execute(sql`ALTER TABLE master.price_lists DISABLE TRIGGER guard_price_list_history`);
-    if (validTo === undefined) await tx.execute(sql`UPDATE master.price_lists SET valid_from = ${validFrom}::date WHERE id = ${id}`);
-    else await tx.execute(sql`UPDATE master.price_lists SET valid_from = ${validFrom}::date, valid_to = ${validTo}::date WHERE id = ${id}`);
-    await tx.execute(sql`ALTER TABLE master.price_lists ENABLE TRIGGER guard_price_list_history`);
-  });
+async function atDay<T>(n: number, work: () => Promise<T>): Promise<T> {
+  setTestToday(day(n));
+  try {
+    return await work();
+  } finally {
+    setTestToday(null);
+  }
 }
 const rawSql = (q: ReturnType<typeof sql>) => withTransaction(systemContext('test: price backstop'), (tx) => tx.execute(q));
 
@@ -719,10 +718,13 @@ describe('price lists (master.price.manage, approval master.price.approve)', () 
     expectError(await post('sm', `/master/price-lists/${next.body.id}/submit`), 409, 'PRICE_LIST_OVERLAP');
     expectError(await patch('sm', `/master/price-lists/${next.body.id}`, { validFrom: day(-2) }), 422, 'PRICE_LIST_BACKDATED');
 
-    const a = await post('sm', '/master/price-lists', { code: 'CUST1-A', name: 'City Pharmacy', customerId: ids.cust, validFrom: TODAY, validTo: day(9) });
-    ids.plA = a.body.id;
-    ids.lineA = (await post('sm', `/master/price-lists/${ids.plA}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '11' })).body.id;
-    await approveList(ids.plA);
+    // CUST1-A was drafted and approved 30 days ago (test clock) and runs to day 9.
+    await atDay(-30, async () => {
+      const a = await post('sm', '/master/price-lists', { code: 'CUST1-A', name: 'City Pharmacy', customerId: ids.cust, validFrom: day(-30), validTo: day(9) });
+      ids.plA = a.body.id;
+      ids.lineA = (await post('sm', `/master/price-lists/${ids.plA}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '11' })).body.id;
+      await approveList(ids.plA);
+    });
     const x = await post('sm', '/master/price-lists', { code: 'CUST1-X', name: 'X', customerId: ids.cust, validFrom: day(5) });
     await post('sm', `/master/price-lists/${x.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '1' });
     expectError(await post('sm', `/master/price-lists/${x.body.id}/submit`), 409, 'PRICE_LIST_OVERLAP');
@@ -768,8 +770,7 @@ describe('price lists (master.price.manage, approval master.price.approve)', () 
   });
 
   it('keeps the prices of past days: a list in force is fixed; New prices waits for approval, then ends the old list', async () => {
-    await ageList(ids.plA, day(-30)); // CUST1-A has been in force for 30 days
-
+    // CUST1-A has been in force since day -30 (created under the test clock).
     expectError(await patch('sm', `/master/price-list-lines/${ids.lineA}`, { unitPrice: '12' }), 409, 'PRICE_LIST_IN_FORCE');
     expectError(await post('sm', `/master/price-lists/${ids.plA}/lines`, { itemId: ids.fg2, uomId: ids.tab, unitPrice: '19' }), 409, 'PRICE_LIST_IN_FORCE');
     expectError(await post('sm', `/master/price-list-lines/${ids.lineA}/deactivate`, { reason: 'Price withdrawn' }), 409, 'PRICE_LIST_IN_FORCE');
@@ -817,10 +818,13 @@ describe('price lists (master.price.manage, approval master.price.approve)', () 
   });
 
   it('never reopens a list that ended before yesterday', async () => {
-    const e = await post('sm', '/master/price-lists', { code: 'CUST1-USD', name: 'Old USD', customerId: ids.cust, currency: 'USD', validFrom: TODAY, validTo: TODAY });
-    await post('sm', `/master/price-lists/${e.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '0.2' });
-    await approveList(e.body.id);
-    await ageList(e.body.id, day(-30), day(-10));
+    // Approved 30 days ago (test clock), ended 10 days ago.
+    const e = await atDay(-30, async () => {
+      const made = await post('sm', '/master/price-lists', { code: 'CUST1-USD', name: 'Old USD', customerId: ids.cust, currency: 'USD', validFrom: day(-30), validTo: day(-10) });
+      await post('sm', `/master/price-lists/${made.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '0.2' });
+      await approveList(made.body.id);
+      return made;
+    });
     expectError(await patch('sm', `/master/price-lists/${e.body.id}`, { validTo: null }), 409, 'PRICE_LIST_IN_FORCE');
     expectError(await patch('sm', `/master/price-lists/${e.body.id}`, { validTo: day(5) }), 409, 'PRICE_LIST_IN_FORCE');
     expectError(await post('sm', `/master/price-lists/${e.body.id}/supersede`, { code: 'CUST1-USD2', name: 'X', validFrom: TODAY }), 400, 'VALIDATION_FAILED');
@@ -830,14 +834,12 @@ describe('price lists (master.price.manage, approval master.price.approve)', () 
     const w = await post('sm', '/master/price-lists', { code: 'WAITED', name: 'Waited too long', currency: 'EUR', validFrom: TODAY });
     await post('sm', `/master/price-lists/${w.body.id}/lines`, { itemId: ids.fg, uomId: ids.tab, unitPrice: '0.3' });
     const sub = await post('sm', `/master/price-lists/${w.body.id}/submit`);
-    await withTransaction(systemContext('test: list waited'), async (tx) => {
-      await tx.execute(sql`ALTER TABLE master.price_lists DISABLE TRIGGER guard_price_list_history`);
-      await tx.execute(sql`UPDATE master.price_lists SET valid_from = ${day(-1)}::date WHERE id = ${w.body.id}`);
-      await tx.execute(sql`ALTER TABLE master.price_lists ENABLE TRIGGER guard_price_list_history`);
+    // The approver gets to it tomorrow (test clock): the list's first day has passed.
+    await atDay(1, async () => {
+      expectError(await post('sm2', `/core/approvals/${sub.body.approvalId}/approve`, { signature: sig('APPROVED') }), 422, 'PRICE_LIST_BACKDATED');
+      expect((await post('sm2', `/core/approvals/${sub.body.approvalId}/reject`, { signature: sig('REJECTED', 'Move the first day') })).status).toBe(200);
+      expect((await patch('sm', `/master/price-lists/${w.body.id}`, { validFrom: day(1) })).body).toMatchObject({ status: 'DRAFT', validFrom: day(1) });
     });
-    expectError(await post('sm2', `/core/approvals/${sub.body.approvalId}/approve`, { signature: sig('APPROVED') }), 422, 'PRICE_LIST_BACKDATED');
-    expect((await post('sm2', `/core/approvals/${sub.body.approvalId}/reject`, { signature: sig('REJECTED', 'Move the first day') })).status).toBe(200);
-    expect((await patch('sm', `/master/price-lists/${w.body.id}`, { validFrom: day(1) })).body).toMatchObject({ status: 'DRAFT', validFrom: day(1) });
   });
 });
 

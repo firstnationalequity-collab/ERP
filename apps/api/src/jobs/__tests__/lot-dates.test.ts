@@ -9,7 +9,7 @@ import { createApp } from '../../app';
 import { databaseUrl } from '../../config/env';
 import { systemContext, withTransaction } from '../../db/client';
 import { runSeed } from '../../db/seed/run';
-import { companyToday } from '../../core/dates';
+import { companyToday, setTestToday } from '../../core/dates';
 import { permissionKeysForUser } from '../../core/auth/auth.repo';
 import { transition, type Actor } from '../../core/transition/transition';
 import { createLot, LotDateMoves, postMovement, statusByDate } from '../../engines/inventory';
@@ -237,15 +237,14 @@ describe('nightly job', () => {
     const lotId = await approvedLot({ expiryDate: addDays(TODAY, 30), retestDate: addDays(TODAY, -5) });
     await runLotDateSweep();
     expect(await lotStatus(lotId)).toBe('RETEST_DUE');
-    // Time passes: the expiry date is now reached. The test cannot move the clock, so it moves the date instead, with
-    // 0042's expiry lock switched off inside this one transaction (nothing in the system changes an expiry date; the
-    // lock itself is tested in modules/qa/__tests__/expired-lots.test.ts).
-    await inTx('1', async () => {
-      await client.query('ALTER TABLE inv.lots DISABLE TRIGGER guard_lot_expiry_fixed');
-      await client.query(`UPDATE inv.lots SET expiry_date = $2 WHERE id = $1`, [lotId, addDays(TODAY, -1)]);
-      await client.query('ALTER TABLE inv.lots ENABLE TRIGGER guard_lot_expiry_fixed');
-    });
-    const run = await runLotDateSweep();
+    // 30 days pass (test clock, 0046): the expiry date is now reached. No guard is switched off.
+    setTestToday(addDays(TODAY, 30));
+    let run: Awaited<ReturnType<typeof runLotDateSweep>>;
+    try {
+      run = await runLotDateSweep();
+    } finally {
+      setTestToday(null);
+    }
     expect(run.changed.find((c) => c.lotId === lotId)).toMatchObject({ from: 'RETEST_DUE', to: 'EXPIRED', cancelledRequests: 1 });
     expect(await lotStatus(lotId)).toBe('EXPIRED');
     expect((await requestsOf(lotId)).map((r) => r.status)).toEqual(['CANCELLED']);

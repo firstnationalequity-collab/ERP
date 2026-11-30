@@ -30,7 +30,7 @@ Current milestone: **M5 — Sales** (tasks 1–2b done; M4 done, tag `m4`)
 - [ ] 5. Quality-agreement block on contract (toll) products.
 - [ ] 6. Close-out: Done-when test (over-limit order waits on ON_CREDIT_HOLD until the Finance Manager approves), /check-rules, demo/M5.md.
 
-**Next:** M5 task 3 (quotations: price from `catalog.priceOn` or the approved quotation; every PKR line through `catalog.checkMrp` on the quotation date). Local dev DB: `pnpm db:migrate` + `pnpm db:seed` + `pnpm db:seed:dev` (0040–0045; adds demo.sales_manager2) before the demo.
+**Done 30-11:** test clock (0046, owner request; see decisions). **Next:** M5 task 3 (quotations: price from `catalog.priceOn` or the approved quotation; every PKR line through `catalog.checkMrp` on the quotation date). Local dev DB: `pnpm db:migrate` + `pnpm db:seed` + `pnpm db:seed:dev` (0040–0045; adds demo.sales_manager2) before the demo.
 **Carried to M7** (build-plan M7): QA release conditions in the DB (every test reviewed and passed, no open OOS, batch closed for production lots); 0042 lists those moves by key only. Widen `qa.lot_rejections` to HOLD → REJECTED.
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
@@ -47,8 +47,9 @@ Current milestone: **M5 — Sales** (tasks 1–2b done; M4 done, tag `m4`)
 - The DB refuses, at COMMIT, any empty lot that still holds value; the rounding sweep in `postStockJournal` handles this.
 - Test DBs have no fiscal periods; tests that post must create them. `glEqualsLedger()` and the §6 role check `expectJournal()` are in `__tests__/m3-done-when.test.ts`.
 - Lot moves (0042): every lot status change must match `inv.lot_moves()` (key, e-sign meaning, reason). Tests walk lots with `moveLotForTest` (test/lot-fixtures.ts), never raw SQL as SYSTEM. FG lots go UNDER_TEST → RELEASED (no APPROVED). A lot's mfg / expiry dates change only with a QC date correction (0043, QUARANTINE / UNDER_TEST); never after approval.
-- Prices (0044): price a line with `catalog.priceOn(q, auth, { customerId, itemId, uomId, currency, on })` (customer list, then general; `PRICE_NOT_FOUND`). A list whose first day is before today is fixed (`PRICE_LIST_IN_FORCE`); tests create lists from today and age them with `ageList()` in masters.test.ts (switches off the history guard in its own transaction).
+- Prices (0044): price a line with `catalog.priceOn(q, auth, { customerId, itemId, uomId, currency, on })` (customer list, then general; `PRICE_NOT_FOUND`). A list whose first day is before today is fixed (`PRICE_LIST_IN_FORCE`); tests make a list "in the past" with `atDay(n, ...)` in masters.test.ts.
 - Price lists / MRP (0045): only ACTIVE (approved) lists price anything; approve in tests with `approveList()` (sm submits, sm2 approves). Check every PKR sales price with `catalog.checkMrp(q, { itemId, uomId, currency, unitPrice, from, to })` (`PRICE_ABOVE_MRP`, `MRP_UNIT_NOT_CONVERTIBLE`; warning `MRP_MISSING`).
+- Test clock (0046): one clock, `core.today()` (DB) / `companyToday()` (TS). Tests move the day with `setTestToday(date)` / `setTestToday(null)` (NODE_ENV=test only; reaches the DB through `withTransaction`). Never disable a trigger in a test.
 - Roles: `pnpm db:seed` adds keys from `docs/roles.md` that roles are missing. If it stops with `RoleBundleDriftError`, ask the owner per key and never remove keys yourself.
 
 **Local dev DB:** migrated to 0039 (0040–0042 still to apply) and seeded (6400 + QC_SAMPLE rules; COA number series) (FINANCE_MANAGER has `fin.debit_note.reverse`). `demo.<role>` users (password = `DEV_DEMO_PASSWORD` in `.env`), FY 2026-27 periods OPEN, `demo.qa_manager` holds the QA countersign. Demo data loaded 27-11 (`pnpm db:seed:demo-data`: PO-2627-00001 APPROVED, PO-2627-00002 waiting for demo.finance_manager).
