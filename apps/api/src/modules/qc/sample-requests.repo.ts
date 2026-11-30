@@ -35,6 +35,11 @@ export async function findRequest(q: Queryable, companyId: string, id: string, l
   return row;
 }
 
+export async function requestExists(q: Queryable, id: string): Promise<boolean> {
+  const rows = await q.select({ id: sampleRequests.id }).from(sampleRequests).where(eq(sampleRequests.id, id));
+  return rows.length > 0;
+}
+
 /** Requests with at least one result that has no review (the review queue). */
 const hasUnreviewed = sql`EXISTS (SELECT 1 FROM qc.results r LEFT JOIN qc.result_reviews v ON v.result_id = r.id
                                    WHERE r.sample_request_id = ${sampleRequests.id} AND v.id IS NULL)`;

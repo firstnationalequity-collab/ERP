@@ -290,6 +290,11 @@ export async function setLotQcValues(tx: Tx, lotId: string, values: { assayPct?:
   await tx.update(lots).set(values).where(eq(lots.id, lotId));
 }
 
+/** Sets a lot's mfg / expiry / retest dates (only with a QC date correction in the same transaction; DB guard 0043). */
+export async function setLotDates(tx: Tx, lotId: string, dates: { mfgDate: string | null; expiryDate: string | null; retestDate: string | null }): Promise<void> {
+  await tx.update(lots).set(dates).where(eq(lots.id, lotId));
+}
+
 /**
  * Lots the nightly job moves (0041): APPROVED with the expiry or retest date reached, RETEST_DUE with the expiry
  * reached. Every company, oldest first. `today` is the company's business date.

@@ -1,6 +1,6 @@
 // Drizzle description of the `qc` schema. Source of truth: src/db/migrations/0027_grn.sql (sample requests), 0034 (specs),
 // 0036 (sampling, results, reviews), 0037 (dispositions), 0038 (rejection without a failed test), 0039 (re-tests, CoAs),
-// 0040 (OOS investigations, CoA versions).
+// 0040 (OOS investigations, CoA versions), 0043 (lot date corrections).
 import { sql } from 'drizzle-orm';
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
 import type { OosCauseCategory, OosOutcome, OosStatus, QcRejectCategory, QcResultType, QcSpecStatus, SampleRequestStatus } from '@albert/shared';
@@ -148,5 +148,29 @@ export const oosInvestigations = qc.table('oos_investigations', {
   closeEsignId: bigintString('close_esign_id'),
   closedBy: bigintString('closed_by'),
   closedAt: tstz('closed_at'),
+  ...auditColumns(),
+});
+
+/**
+ * 0043 (M5 task 1): insert-only; a QC Manager correction of a lot's wrong mfg / expiry / retest date while the lot is
+ * QUARANTINE / UNDER_TEST, with an APPROVED e-signature and the supplier's CoA attached to the sample request.
+ */
+export const lotDateCorrections = qc.table('lot_date_corrections', {
+  id: identityId(),
+  companyId: companyId(),
+  lotId: bigintString('lot_id').notNull(),
+  lotStatus: text('lot_status').$type<'QUARANTINE' | 'UNDER_TEST'>().notNull(),
+  sampleRequestId: bigintString('sample_request_id').notNull(),
+  oldMfgDate: date('old_mfg_date', { mode: 'string' }),
+  newMfgDate: date('new_mfg_date', { mode: 'string' }),
+  oldExpiryDate: date('old_expiry_date', { mode: 'string' }),
+  newExpiryDate: date('new_expiry_date', { mode: 'string' }),
+  oldRetestDate: date('old_retest_date', { mode: 'string' }),
+  newRetestDate: date('new_retest_date', { mode: 'string' }),
+  reason: text('reason').notNull(),
+  coaAttachmentId: bigintString('coa_attachment_id').notNull(),
+  esignId: bigintString('esign_id').notNull(),
+  correctedBy: bigintString('corrected_by').notNull().default(sql`core.current_user_id()`),
+  correctedAt: tstz('corrected_at').notNull().defaultNow(),
   ...auditColumns(),
 });

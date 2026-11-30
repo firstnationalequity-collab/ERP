@@ -333,6 +333,19 @@ export async function recordLotQcValues(
   });
 }
 
+/**
+ * QC date correction (M5 task 1; 0043): writes a lot's corrected mfg / expiry / retest dates. The database refuses it
+ * unless the QC Manager's correction of this lot, carrying the same dates, was written in the same transaction while
+ * the lot is QUARANTINE / UNDER_TEST. All three dates are written as given (null = no date).
+ */
+export async function recordLotDateCorrection(
+  tx: Tx,
+  lotId: string,
+  dates: { mfgDate: string | null; expiryDate: string | null; retestDate: string | null },
+): Promise<void> {
+  await repo.setLotDates(tx, lotId, dates);
+}
+
 export async function getLot(q: Queryable, companyId: string, lotId: string): Promise<Lot> {
   const lot = await repo.findLot(q, companyId, lotId);
   if (!lot) throw new AppError('NOT_FOUND', `Lot ${lotId} not found`);

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   ApproveLotRequest,
   ApproveSpecRequest,
+  CorrectLotDatesRequest,
   DispositionListQuery,
   RejectLotRequest,
   CreateSpecRequest,
@@ -32,6 +33,7 @@ import * as samples from './samples.service';
 import * as dispositions from './dispositions.service';
 import * as coas from './coas.service';
 import * as oos from './oos.service';
+import * as lotDates from './lot-dates.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -94,6 +96,14 @@ r.post('/lots/:id/approve', requirePermission('qc.lot.change_status'), once, asy
 }));
 r.post('/lots/:id/reject', requirePermission('qc.lot.change_status'), once, asyncHandler(async (req, res) => {
   res.json(await dispositions.rejectLot(authOf(req), idOf(req), RejectLotRequest.parse(req.body), requestMeta(req)));
+}));
+
+// ---------------------------------------------------------------- lot date correction (M5 task 1; 0043)
+// QC Manager (qc.lot.correct_dates) corrects a wrong mfg / expiry / retest date of a material lot while it is
+// QUARANTINE / UNDER_TEST, with an e-signature APPROVED, a reason and the supplier's CoA on the sample request.
+r.get('/lots/:id/date-corrections', VIEW, asyncHandler(async (req, res) => { res.json(await lotDates.getLotDates(authOf(req), idOf(req))); }));
+r.post('/lots/:id/date-corrections', requirePermission('qc.lot.correct_dates'), once, asyncHandler(async (req, res) => {
+  res.status(201).json(await lotDates.correctLotDates(authOf(req), idOf(req), CorrectLotDatesRequest.parse(req.body), requestMeta(req)));
 }));
 
 // ---------------------------------------------------------------- certificates of analysis (M4 task 4; 0039)

@@ -15,6 +15,7 @@ import { ESignModal } from '../../components/ESignModal';
 import { PageHeader } from '../../components/PageHeader';
 import { StatusTag } from '../../components/StatusTag';
 import { companyToday, formatDate, formatDateTime, formatDecimal, toBusinessDate } from '../../lib/format';
+import { LotDatesSection } from './LotDatesSection';
 
 const queryKey = ['qc', 'lots'];
 
@@ -206,6 +207,8 @@ function LotDrawer({ id, onClose }: { id: string; onClose(): void }) {
               />
             </div>
           )}
+
+          {l.itemType !== 'FG' && <LotDatesSection lotId={id} onCorrected={reload} />}
 
           <ESignModal
             open={signing !== null}

@@ -5,10 +5,20 @@
 import { SampleRequestStatus, type PermissionKey } from '@albert/shared';
 import type { Queryable, Tx } from '../../db/client';
 import { AppError } from '../../core/errors';
+import { registerAttachmentTarget } from '../../core/attachments/attachments.service';
 import { defineTransitions, recordInitialStatus, SYSTEM, transition, type Actor, type TransitionMap } from '../../core/transition/transition';
 import * as repo from './sample-requests.repo';
 
 export const SAMPLE_REQUEST_TABLE = 'qc.sample_requests';
+
+// M5 task 1 (0043): the supplier's CoA a lot date correction cites is attached to the lot's sample request by the QC
+// Manager who corrects the dates. A QC record: voiding a file needs the QA Manager countersign (0025).
+registerAttachmentTarget(SAMPLE_REQUEST_TABLE, {
+  readPermission: 'qc.view',
+  writePermission: 'qc.lot.correct_dates',
+  gmp: true,
+  exists: (q, recordId) => repo.requestExists(q, recordId),
+});
 
 /** Which document creates the request, and under which key (the key that created the lot). */
 export const SampleRequestSources = {

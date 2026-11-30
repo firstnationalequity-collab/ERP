@@ -96,6 +96,8 @@ export const ErrorCodes = [
   'LOT_NOT_EXPIRED',
   /** A lot's expiry date is never changed or extended (owner 2026-11-30; 0042). */
   'EXPIRY_LOCKED',
+  /** A lot date correction cites the supplier's CoA attached (not voided) to the lot's sample request (0043). */
+  'COA_REQUIRED',
   /** OOS (owner 2026-11-27; 0040): an OOS investigation of the lot is open: no QC approval (rejection allowed). */
   'OOS_OPEN',
   /** A failed result is re-tested only after review opened its OOS investigation and it was closed INVALIDATED. */

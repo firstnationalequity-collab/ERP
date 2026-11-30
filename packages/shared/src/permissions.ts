@@ -85,6 +85,7 @@ export const Permissions = {
   'qc.lot.change_status': qaAction('Approve / reject material lots (RM, PM, API, EXCIPIENT)'),
   'qc.coa.issue': qaAction('Issue and re-issue certificates of analysis'),
   'qc.oos.close': qaAction('Close OOS investigations (invalidated / confirmed)'),
+  'qc.lot.correct_dates': qaAction('Correct a wrong mfg / expiry / retest date of a material lot before QC approval (CoA attached)'),
 
   // production
   'prod.view': view('View production orders, stages, outputs'),
