@@ -41,6 +41,13 @@ describe('permission-driven sidebar', () => {
     expect(k).not.toContain('users');
   });
 
+  it('groups customers, price lists and the price lookup under Sales (M5 task 2)', () => {
+    const sales = visibleMenu(['master.view']).filter((m) => m.group === 'Sales').map((m) => m.key);
+    expect(sales).toEqual(['customers', 'price-lists', 'price-lookup']);
+    expect(keys(['sales.view'])).toContain('price-lookup');
+    expect(keys(['purch.view'])).not.toContain('price-lookup');
+  });
+
   it('highlights the entry a nested page belongs to', () => {
     expect(selectedMenuPath('/master/items')).toBe('/master/items');
     expect(selectedMenuPath('/master/items/12')).toBe('/master/items');

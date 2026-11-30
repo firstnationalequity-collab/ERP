@@ -19,6 +19,9 @@ import type {
   Page,
   PriceListDto,
   PriceListLineDto,
+  PriceLookupDto,
+  PriceLookupQuery,
+  SupersedePriceListRequest,
   TaxCodeDto,
   UomDto,
   UpdateLocationRequest,
@@ -29,7 +32,8 @@ import type {
   UpdateWarehouseRequest,
   WarehouseDto,
 } from '@albert/shared';
-import { db, withTransaction, type Tx } from '../../db/client';
+import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
+import { addDays, companyToday } from '../../core/dates';
 import {
   itemCategories,
   locations,
@@ -69,7 +73,10 @@ export async function setMasterActive(
 ): Promise<void> {
   const { entity, label } = ACTIVE_FLAG_MASTERS[resource];
   const auditReason = reason ?? (active ? 'activate' : 'deactivate');
-  await withTransaction(txContext(auth, `${label}: ${auditReason}`), (tx) => setActive(tx, entity, auth.companyId, id, active, label));
+  await withTransaction(txContext(auth, `${label}: ${auditReason}`), async (tx) => {
+    if (resource === 'price-lists' || resource === 'price-list-lines') await assertPriceActiveChange(tx, auth.companyId, resource, id, active);
+    await setActive(tx, entity, auth.companyId, id, active, label);
+  });
 }
 
 // ---------------------------------------------------------------- tax codes
@@ -305,31 +312,93 @@ export async function getPriceList(auth: AuthContext, id: string): Promise<Price
   const row = found(await repo.findPriceList(db, auth.companyId, id), 'Price list');
   return { ...stamped(row), lines: (await repo.priceListLinesOf(db, id)).map(priceListLineDto) };
 }
+// A day that has passed keeps its prices (0044; agent default 30-11-2026, PENDING OWNER). A list whose first day is
+// before today is "in force": customer, currency, first day, active switch and lines are fixed; its last day may move
+// but not to before yesterday. New prices go on a new list (supersedePriceList). The DB re-checks
+// (master.guard_price_list_history / guard_price_line_history, price_lists_no_overlap).
+
+/** The list has been in force on a day before `today`. */
+function inForce(list: repo.PriceListRow, today: string): boolean {
+  return list.validFrom < today;
+}
+function refuseInForce(list: repo.PriceListRow, what: string): never {
+  throw new AppError('PRICE_LIST_IN_FORCE', `Price list ${list.code} has been in force since ${list.validFrom}: ${what}`, {
+    priceListId: list.id,
+    validFrom: list.validFrom,
+  });
+}
+function refuseBackdated(validFrom: string, today: string): void {
+  if (validFrom < today) {
+    throw new AppError('PRICE_LIST_BACKDATED', 'A price list cannot start before today', { field: 'validFrom', validFrom, today });
+  }
+}
+async function assertNoOverlap(
+  q: Queryable,
+  companyId: string,
+  v: { customerId: string | null; currency: string; validFrom: string; validTo: string | null; excludeId?: string },
+): Promise<void> {
+  const other = await repo.findOverlappingPriceList(q, companyId, v);
+  if (other) {
+    throw new AppError('PRICE_LIST_OVERLAP', `Price list ${other.code} for this customer and currency already covers some of these days`, {
+      priceListId: other.id,
+      code: other.code,
+      validFrom: other.validFrom,
+      validTo: other.validTo,
+    });
+  }
+}
+async function lockedList(tx: Tx, companyId: string, id: string): Promise<repo.PriceListRow> {
+  return found(await repo.lockPriceList(tx, companyId, id), 'Price list');
+}
+
 export async function createPriceList(auth: AuthContext, input: CreatePriceListRequest): Promise<PriceListDto> {
   const row = await withTransaction(txContext(auth), async (tx) => {
+    refuseBackdated(input.validFrom, companyToday());
     if (input.customerId) await assertReference(tx, 'master.customers', auth.companyId, input.customerId, 'Customer');
-    return repo.insertPriceList(tx, { ...input, customerId: input.customerId ?? null, validTo: input.validTo ?? null });
+    const v = { customerId: input.customerId ?? null, currency: input.currency ?? 'PKR', validFrom: input.validFrom, validTo: input.validTo ?? null };
+    await assertNoOverlap(tx, auth.companyId, v);
+    return repo.insertPriceList(tx, { code: input.code, name: input.name, ...v });
   });
   return getPriceList(auth, row.id);
 }
 export async function updatePriceList(auth: AuthContext, id: string, input: UpdatePriceListRequest): Promise<PriceListDto> {
   await withTransaction(txContext(auth), async (tx) => {
-    const list = found(await repo.findPriceList(tx, auth.companyId, id), 'Price list');
+    const list = await lockedList(tx, auth.companyId, id);
+    const today = companyToday();
     const changes = sent(input);
-    if (changes.customerId && changes.customerId !== list.customerId) {
-      await assertReference(tx, 'master.customers', auth.companyId, changes.customerId, 'Customer');
+    const next = {
+      customerId: changes.customerId !== undefined ? changes.customerId : list.customerId,
+      currency: changes.currency ?? list.currency,
+      validFrom: changes.validFrom ?? list.validFrom,
+      validTo: changes.validTo !== undefined ? changes.validTo : list.validTo,
+    };
+    if (inForce(list, today)) {
+      if (next.customerId !== list.customerId || next.currency !== list.currency || next.validFrom !== list.validFrom) {
+        refuseInForce(list, 'its customer, currency and first day are fixed');
+      }
+      const yesterday = addDays(today, -1);
+      if (next.validTo !== list.validTo && ((list.validTo !== null && list.validTo < yesterday) || (next.validTo !== null && next.validTo < yesterday))) {
+        refuseInForce(list, `it cannot end before ${yesterday} (a day that has passed keeps its prices)`);
+      }
+    } else if (next.validFrom !== list.validFrom) {
+      refuseBackdated(next.validFrom, today);
     }
-    const from = changes.validFrom ?? list.validFrom;
-    const to = changes.validTo !== undefined ? changes.validTo : list.validTo;
-    if (to !== null && to < from) throw new AppError('VALIDATION_FAILED', 'Valid-to cannot be before valid-from', { field: 'validTo' });
+    if (next.customerId && next.customerId !== list.customerId) {
+      await assertReference(tx, 'master.customers', auth.companyId, next.customerId, 'Customer');
+    }
+    if (next.validTo !== null && next.validTo < next.validFrom) {
+      throw new AppError('VALIDATION_FAILED', 'Valid-to cannot be before valid-from', { field: 'validTo' });
+    }
+    if (list.isActive) await assertNoOverlap(tx, auth.companyId, { ...next, excludeId: id });
     await repo.updatePriceList(tx, id, changes);
   });
   return getPriceList(auth, id);
 }
 export async function addPriceListLine(auth: AuthContext, priceListId: string, input: CreatePriceListLineRequest): Promise<PriceListLineDto> {
   const row = await withTransaction(txContext(auth), async (tx) => {
-    const list = found(await repo.findPriceList(tx, auth.companyId, priceListId), 'Price list');
+    const list = await lockedList(tx, auth.companyId, priceListId);
     if (!list.isActive) throw new AppError('VALIDATION_FAILED', 'The price list is not active');
+    if (inForce(list, companyToday())) refuseInForce(list, 'put new prices on a new list (supersede)');
     await assertReference(tx, 'master.items', auth.companyId, input.itemId, 'Item');
     await assertReference(tx, 'master.uoms', auth.companyId, input.uomId, 'Unit of measure');
     return repo.insertPriceListLine(tx, { priceListId, ...input });
@@ -339,8 +408,89 @@ export async function addPriceListLine(auth: AuthContext, priceListId: string, i
 export async function updatePriceListLine(auth: AuthContext, lineId: string, input: UpdatePriceListLineRequest): Promise<PriceListLineDto> {
   await withTransaction(txContext(auth), async (tx) => {
     const line = found(await repo.findPriceListLine(tx, auth.companyId, lineId), 'Price list line');
+    const list = await lockedList(tx, auth.companyId, line.priceListId);
+    if (inForce(list, companyToday())) refuseInForce(list, 'put new prices on a new list (supersede)');
     if (!line.isActive) throw new AppError('VALIDATION_FAILED', 'The price list line is not active');
     await repo.updatePriceListLine(tx, lineId, input);
   });
   return priceListLineDto(found(await repo.findPriceListLine(db, auth.companyId, lineId), 'Price list line'));
+}
+
+/** Price lists and lines: activating or deactivating is refused once the list is in force; an activated list must not overlap. */
+async function assertPriceActiveChange(tx: Tx, companyId: string, resource: 'price-lists' | 'price-list-lines', id: string, active: boolean): Promise<void> {
+  const listId = resource === 'price-lists' ? id : (await repo.findPriceListLine(tx, companyId, id))?.priceListId;
+  if (!listId) return; // setActive reports NOT_FOUND
+  const list = await lockedList(tx, companyId, listId);
+  if (inForce(list, companyToday())) refuseInForce(list, resource === 'price-lists' ? 'end it with its last day instead' : 'put new prices on a new list (supersede)');
+  if (resource === 'price-lists' && active && !list.isActive) {
+    await assertNoOverlap(tx, companyId, { customerId: list.customerId, currency: list.currency, validFrom: list.validFrom, validTo: list.validTo, excludeId: id });
+  }
+}
+
+/**
+ * New prices for a list (0044): ends `id` on the day before `validFrom` (today or later, after its first day, not after
+ * its last day) and starts a new list from `validFrom` with the same customer, currency and last day and a copy of its
+ * active lines, which can then be edited until the new list's first day has passed.
+ */
+export async function supersedePriceList(auth: AuthContext, id: string, input: SupersedePriceListRequest): Promise<PriceListDto> {
+  const row = await withTransaction(txContext(auth, `Price list: superseded by ${input.code} from ${input.validFrom}`), async (tx) => {
+    const list = await lockedList(tx, auth.companyId, id);
+    if (!list.isActive) throw new AppError('VALIDATION_FAILED', 'The price list is not active');
+    refuseBackdated(input.validFrom, companyToday());
+    if (input.validFrom <= list.validFrom) {
+      throw new AppError('VALIDATION_FAILED', `The new list must start after ${list.validFrom}; edit this list instead`, { field: 'validFrom' });
+    }
+    if (list.validTo !== null && input.validFrom > list.validTo) {
+      throw new AppError('VALIDATION_FAILED', `This list ends on ${list.validTo}; create a new list for later days`, { field: 'validFrom' });
+    }
+    await repo.updatePriceList(tx, id, { validTo: addDays(input.validFrom, -1) });
+    const created = await repo.insertPriceList(tx, {
+      code: input.code,
+      name: input.name,
+      customerId: list.customerId,
+      currency: list.currency,
+      validFrom: input.validFrom,
+      validTo: list.validTo,
+    });
+    for (const line of await repo.priceListLinesOf(tx, id)) {
+      if (line.isActive) await repo.insertPriceListLine(tx, { priceListId: created.id, itemId: line.itemId, uomId: line.uomId, unitPrice: line.unitPrice });
+    }
+    return created;
+  });
+  return getPriceList(auth, row.id);
+}
+
+/**
+ * The price of an item in a unit on a day (default today): the customer's own active list first, then the general
+ * list. Exported for the sales module (quotations, orders). PRICE_NOT_FOUND (404) when neither has one.
+ */
+export async function priceOn(q: Queryable, auth: AuthContext, input: PriceLookupQuery): Promise<PriceLookupDto> {
+  const on = input.on ?? companyToday();
+  if (input.customerId) await assertReference(q, 'master.customers', auth.companyId, input.customerId, 'Customer', { allowInactive: true });
+  const row = await repo.priceOn(q, auth.companyId, { customerId: input.customerId ?? null, itemId: input.itemId, uomId: input.uomId, currency: input.currency, on });
+  if (!row) {
+    throw new AppError('PRICE_NOT_FOUND', `No active ${input.currency} price for this item and unit on ${on}`, {
+      customerId: input.customerId ?? null,
+      itemId: input.itemId,
+      uomId: input.uomId,
+      currency: input.currency,
+      on,
+    });
+  }
+  return {
+    on,
+    itemId: input.itemId,
+    uomId: input.uomId,
+    currency: input.currency,
+    unitPrice: row.unitPrice,
+    source: row.customerId === null ? 'GENERAL' : 'CUSTOMER',
+    priceListId: row.priceListId,
+    priceListCode: row.priceListCode,
+    priceListLineId: row.lineId,
+    validFrom: row.validFrom,
+    validTo: row.validTo,
+  };
+}
+export async function lookupPrice(auth: AuthContext, input: PriceLookupQuery): Promise<PriceLookupDto> {
+  return priceOn(db, auth, input);
 }

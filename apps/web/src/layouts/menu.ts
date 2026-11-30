@@ -6,7 +6,7 @@ export interface MenuEntry {
   key: string;
   label: string;
   path: string;
-  group?: 'Procurement' | 'Quality control' | 'Quality assurance' | 'Masters' | 'Finance' | 'Compliance' | 'Administration';
+  group?: 'Sales' | 'Procurement' | 'Quality control' | 'Quality assurance' | 'Masters' | 'Finance' | 'Compliance' | 'Administration';
   /** Visible when the user holds ANY of these; omitted = everyone signed in. */
   anyOf?: PermissionKey[];
 }
@@ -14,6 +14,9 @@ export interface MenuEntry {
 export const MENU: MenuEntry[] = [
   { key: 'home', label: 'Home', path: '/' },
   { key: 'inbox', label: 'My approvals', path: '/approvals', anyOf: ['core.approval.inbox'] },
+  { key: 'customers', label: 'Customers', path: '/master/customers', group: 'Sales', anyOf: ['master.view'] },
+  { key: 'price-lists', label: 'Price lists', path: '/master/price-lists', group: 'Sales', anyOf: ['master.view'] },
+  { key: 'price-lookup', label: 'Price lookup', path: '/sales/price-lookup', group: 'Sales', anyOf: ['master.view', 'sales.view'] },
   { key: 'requisitions', label: 'Requisitions', path: '/purch/requisitions', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'purchase-orders', label: 'Purchase orders', path: '/purch/orders', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'grns', label: 'Goods received (GRN)', path: '/purch/grns', group: 'Procurement', anyOf: ['purch.view'] },
@@ -33,8 +36,6 @@ export const MENU: MenuEntry[] = [
   { key: 'items', label: 'Items', path: '/master/items', group: 'Masters', anyOf: ['master.view'] },
   { key: 'formulas', label: 'Master formulas', path: '/master/formulas', group: 'Masters', anyOf: ['master.view'] },
   { key: 'products', label: 'Products', path: '/master/products', group: 'Masters', anyOf: ['master.view'] },
-  { key: 'customers', label: 'Customers', path: '/master/customers', group: 'Masters', anyOf: ['master.view'] },
-  { key: 'price-lists', label: 'Price lists', path: '/master/price-lists', group: 'Masters', anyOf: ['master.view'] },
   { key: 'vendors', label: 'Vendors', path: '/master/vendors', group: 'Masters', anyOf: ['master.view'] },
   { key: 'avl', label: 'Approved sources (AVL)', path: '/master/approved-sources', group: 'Masters', anyOf: ['master.view'] },
   { key: 'categories', label: 'Item categories', path: '/master/item-categories', group: 'Masters', anyOf: ['master.view'] },

@@ -1,5 +1,5 @@
 // Masters repository: queries only (no business rules). Tables in schema `master` (0008_masters.sql).
-import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import type { Queryable, Tx } from '../../db/client';
 import {
@@ -449,6 +449,76 @@ export async function findPriceListLine(q: Queryable, companyId: string, id: str
 export async function insertPriceListLine(tx: Tx, v: typeof priceListLines.$inferInsert): Promise<PriceListLineRow> {
   const [row] = await tx.insert(priceListLines).values(v).returning();
   if (!row) throw new Error('price list line insert returned no row');
+  return row;
+}
+export async function lockPriceList(tx: Tx, companyId: string, id: string): Promise<PriceListRow | undefined> {
+  const [row] = await tx
+    .select()
+    .from(priceLists)
+    .where(and(eq(priceLists.companyId, companyId), eq(priceLists.id, id)))
+    .for('update');
+  return row;
+}
+/** An active list (other than `excludeId`) for the same customer (null = general) and currency sharing a day with [from, to]. */
+export async function findOverlappingPriceList(
+  q: Queryable,
+  companyId: string,
+  v: { customerId: string | null; currency: string; validFrom: string; validTo: string | null; excludeId?: string },
+): Promise<PriceListRow | undefined> {
+  const [row] = await q
+    .select()
+    .from(priceLists)
+    .where(
+      and(
+        eq(priceLists.companyId, companyId),
+        eq(priceLists.isActive, true),
+        v.customerId === null ? isNull(priceLists.customerId) : eq(priceLists.customerId, v.customerId),
+        eq(priceLists.currency, v.currency),
+        v.excludeId ? ne(priceLists.id, v.excludeId) : undefined,
+        v.validTo === null ? undefined : lte(priceLists.validFrom, v.validTo),
+        or(isNull(priceLists.validTo), gte(priceLists.validTo, v.validFrom)),
+      ),
+    )
+    .orderBy(asc(priceLists.validFrom))
+    .limit(1);
+  return row;
+}
+/**
+ * The active price on `on`: the customer's own list first, then the general list. 0044 allows at most one active
+ * list per customer / currency / day, so each side has at most one row.
+ */
+export async function priceOn(
+  q: Queryable,
+  companyId: string,
+  v: { customerId: string | null; itemId: string; uomId: string; currency: string; on: string },
+) {
+  const [row] = await q
+    .select({
+      unitPrice: priceListLines.unitPrice,
+      lineId: priceListLines.id,
+      priceListId: priceLists.id,
+      priceListCode: priceLists.code,
+      customerId: priceLists.customerId,
+      validFrom: priceLists.validFrom,
+      validTo: priceLists.validTo,
+    })
+    .from(priceListLines)
+    .innerJoin(priceLists, eq(priceLists.id, priceListLines.priceListId))
+    .where(
+      and(
+        eq(priceLists.companyId, companyId),
+        eq(priceLists.isActive, true),
+        eq(priceListLines.isActive, true),
+        eq(priceListLines.itemId, v.itemId),
+        eq(priceListLines.uomId, v.uomId),
+        eq(priceLists.currency, v.currency),
+        lte(priceLists.validFrom, v.on),
+        or(isNull(priceLists.validTo), gte(priceLists.validTo, v.on)),
+        v.customerId === null ? isNull(priceLists.customerId) : or(isNull(priceLists.customerId), eq(priceLists.customerId, v.customerId)),
+      ),
+    )
+    .orderBy(sql`${priceLists.customerId} IS NULL`)
+    .limit(1);
   return row;
 }
 export async function updatePriceListLine(tx: Tx, id: string, v: Partial<typeof priceListLines.$inferInsert>): Promise<void> {

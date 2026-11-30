@@ -60,6 +60,8 @@ When an item is verified, strike it through and add "verified DD-MM-YYYY by <nam
 - See QA (shelf-life %).
 
 ## Sales
+- 30-11-2026 · M5 · Price lists (0044): one active list per customer (or general) and currency on a day; lookup = customer list first, then general, exact unit, no backdated lists · M5 needs one price per day · Sales · run demo/M5.md "Price lists" and compare a few prices with the current rate sheet
+- 30-11-2026 · M5 · A day that has passed keeps its prices: a list in force cannot change its lines, customer, currency, first day or active switch; new prices go on a new list ("New prices" ends the old one the day before) · editing a price in force rewrites history · Sales / Finance · confirm this is how price changes are approved today; say if a price change needs an approval step
 - See QA (return limit per customer).
 
 ## Management

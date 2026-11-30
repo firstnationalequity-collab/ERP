@@ -27,6 +27,9 @@ const statusFor: Partial<Record<ErrorCode, number>> = {
   IN_USE: 409,
   LOT_RETURN_NOT_REVERSIBLE: 409,
   DUPLICATE_REQUEST: 409,
+  PRICE_LIST_IN_FORCE: 409,
+  PRICE_LIST_OVERLAP: 409,
+  PRICE_NOT_FOUND: 404,
   /** A stored file no longer matches its recorded SHA-256: never serve it. */
   FILE_INTEGRITY_FAILED: 500,
 };
@@ -57,9 +60,11 @@ export function fromDbError(err: unknown): AppError | undefined {
   const pgCode = (err as Error & { code?: unknown }).code;
   if (pgCode === '23P01') {
     // exclusion_violation: e.g. a fiscal period overlapping an existing one.
-    return new AppError('ALREADY_EXISTS', 'This overlaps an existing record', {
-      constraint: (err as Error & { constraint?: unknown }).constraint,
-    });
+    const constraint = (err as Error & { constraint?: unknown }).constraint;
+    if (constraint === 'price_lists_no_overlap') {
+      return new AppError('PRICE_LIST_OVERLAP', 'Another active price list for this customer and currency covers one of these days', { constraint });
+    }
+    return new AppError('ALREADY_EXISTS', 'This overlaps an existing record', { constraint });
   }
   if (pgCode === '23505') {
     // unique_violation: a code, username or similar already exists.

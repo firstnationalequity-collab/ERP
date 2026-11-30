@@ -512,3 +512,36 @@ export interface PriceListLineDto extends Stamped {
   unitPrice: string;
   isActive: boolean;
 }
+
+/**
+ * New prices for a list already in force (0044): end this list the day before `validFrom` and start a new one
+ * from `validFrom` (today or later) with a copy of its active lines, in one transaction.
+ */
+export const SupersedePriceListRequest = z.object({ code: code30, name, validFrom: date }).strict();
+export type SupersedePriceListRequest = z.infer<typeof SupersedePriceListRequest>;
+
+/** Price on a day: the customer's own list first, then the general list (0044). `on` defaults to today. */
+export const PriceLookupQuery = z
+  .object({
+    customerId: id.optional(),
+    itemId: id,
+    uomId: id,
+    currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency: 3-letter ISO code').default('PKR'),
+    on: date.optional(),
+  })
+  .strict();
+export type PriceLookupQuery = z.infer<typeof PriceLookupQuery>;
+export interface PriceLookupDto {
+  on: string;
+  itemId: string;
+  uomId: string;
+  currency: string;
+  unitPrice: string;
+  /** CUSTOMER: the customer's own list; GENERAL: the list for all customers. */
+  source: 'CUSTOMER' | 'GENERAL';
+  priceListId: string;
+  priceListCode: string;
+  priceListLineId: string;
+  validFrom: string;
+  validTo: string | null;
+}

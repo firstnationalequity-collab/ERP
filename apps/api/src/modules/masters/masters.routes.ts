@@ -23,7 +23,9 @@ import {
   DeactivateRequest,
   MasterActionRequest,
   MasterListQuery,
+  PriceLookupQuery,
   SetFormulaLinesRequest,
+  SupersedePriceListRequest,
   UpdateAddressRequest,
   UpdateCustomerRequest,
   UpdateFormulaRequest,
@@ -262,6 +264,14 @@ r.patch('/price-lists/:id', requirePermission('master.price.manage'), asyncHandl
   res.json(await catalog.updatePriceList(authOf(req), idOf(req), UpdatePriceListRequest.parse(req.body)));
 }));
 activeFlagRoutes('price-lists', 'master.price.manage');
+// New prices for a list already in force (0044): ends it the day before and starts a copy.
+r.post('/price-lists/:id/supersede', requirePermission('master.price.manage'), asyncHandler(async (req, res) => {
+  res.status(201).json(await catalog.supersedePriceList(authOf(req), idOf(req), SupersedePriceListRequest.parse(req.body)));
+}));
+// Price on a day: customer list first, then the general list (sales screens and, later, quotations and orders).
+r.get('/prices', requireAnyPermission(VIEW, 'sales.view'), asyncHandler(async (req, res) => {
+  res.json(await catalog.lookupPrice(authOf(req), PriceLookupQuery.parse(req.query)));
+}));
 r.post('/price-lists/:id/lines', requirePermission('master.price.manage'), asyncHandler(async (req, res) => {
   res.status(201).json(await catalog.addPriceListLine(authOf(req), idOf(req), CreatePriceListLineRequest.parse(req.body)));
 }));

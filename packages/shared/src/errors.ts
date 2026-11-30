@@ -105,6 +105,14 @@ export const ErrorCodes = [
   'OOS_NOT_INVALIDATED',
   /** Approval refused: the latest result of a test was invalidated by its OOS investigation and not re-tested yet. */
   'QC_RETEST_REQUIRED',
+  /** Price lists (M5 task 2; 0044): a day that has passed keeps its prices; the list in force is fixed (409). */
+  'PRICE_LIST_IN_FORCE',
+  /** Another active list for the same customer (or general) and currency covers one of these days (409). */
+  'PRICE_LIST_OVERLAP',
+  /** A price list cannot start before today (422). */
+  'PRICE_LIST_BACKDATED',
+  /** No active price for this customer / item / unit / currency on that day (404). */
+  'PRICE_NOT_FOUND',
   'OPEN_DEVIATION',
   'DUPLICATE_REQUEST',
   'INTERNAL_ERROR',

@@ -1,11 +1,13 @@
 // Price lists (Sales Manager, master.price.manage): a list per customer or general, with a validity range, and
-// lines of item + unit + price. Lines are deactivated, never deleted.
+// lines of item + unit + price. Lines are deactivated, never deleted. A day that has passed keeps its prices (0044):
+// once a list's first day is before today its lines are fixed; "New prices" ends it and starts a copy from a later day.
 import { useState } from 'react';
-import { App, Button, Drawer, Space, Table } from 'antd';
+import { Alert, App, Button, Drawer, Space, Table, Tag } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CreatePriceListLineRequest,
   CreatePriceListRequest,
+  SupersedePriceListRequest,
   UpdatePriceListLineRequest,
   UpdatePriceListRequest,
   type PriceListDto,
@@ -18,7 +20,7 @@ import { DocForm, type FieldDef } from '../../components/DocForm';
 import { ReasonModal } from '../../components/ReasonModal';
 import { RefLabel } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
-import { formatDate, formatRate } from '../../lib/format';
+import { companyToday, formatDate, formatRate } from '../../lib/format';
 import { MasterPage } from './MasterPage';
 
 const listFields: FieldDef[] = [
@@ -29,8 +31,15 @@ const listFields: FieldDef[] = [
   { name: 'validTo', label: 'Valid to (empty = open-ended)', kind: 'date', nullable: true },
 ];
 
+/** The list was in force on a day before today: its lines, customer, currency and first day are fixed. */
+const inForce = (l: PriceListDto) => l.validFrom < companyToday();
+
 export function PriceListsPage() {
+  const { can } = useAuth();
+  const { message } = App.useApp();
+  const qc = useQueryClient();
   const [open, setOpen] = useState<PriceListDto | null>(null);
+  const [superseding, setSuperseding] = useState<PriceListDto | null>(null);
   return (
     <>
       <MasterPage<PriceListDto, typeof CreatePriceListRequest, typeof UpdatePriceListRequest>
@@ -48,7 +57,17 @@ export function PriceListsPage() {
             { key: 'currency', title: 'Currency' },
             { key: 'validFrom', title: 'Valid from', render: (r) => formatDate(r.validFrom), exportValue: (r) => formatDate(r.validFrom) },
             { key: 'validTo', title: 'Valid to', render: (r) => formatDate(r.validTo), exportValue: (r) => formatDate(r.validTo) },
-            { key: 'isActive', title: 'Status', render: (r) => <StatusTag status={r.isActive ? 'ACTIVE' : 'INACTIVE'} />, exportValue: (r) => (r.isActive ? 'ACTIVE' : 'INACTIVE') },
+            {
+              key: 'isActive',
+              title: 'Status',
+              render: (r) => (
+                <Space size={4}>
+                  <StatusTag status={r.isActive ? 'ACTIVE' : 'INACTIVE'} />
+                  {r.isActive && inForce(r) && <Tag color="blue">IN FORCE</Tag>}
+                </Space>
+              ),
+              exportValue: (r) => (r.isActive ? 'ACTIVE' : 'INACTIVE'),
+            },
           ],
           isActive: (r) => r.isActive,
           create: { schema: CreatePriceListRequest, initial: { currency: 'PKR' }, fields: [{ name: 'code', label: 'Code', kind: 'text' }, ...listFields] },
@@ -58,10 +77,38 @@ export function PriceListsPage() {
             initial: (r) => ({ name: r.name, customerId: r.customerId ?? '', currency: r.currency, validFrom: r.validFrom, validTo: r.validTo ?? '' }),
             fields: () => listFields,
           },
-          extraActions: (r) => <Button type="link" onClick={() => setOpen(r)}>Lines</Button>,
+          extraActions: (r) => (
+            <Space size={0}>
+              <Button type="link" onClick={() => setOpen(r)}>Lines</Button>
+              {can('master.price.manage') && r.isActive && <Button type="link" onClick={() => setSuperseding(r)}>New prices</Button>}
+            </Space>
+          ),
         }}
       />
       {open && <PriceListLinesDrawer list={open} onClose={() => setOpen(null)} />}
+      {superseding && (
+        <DocForm
+          open
+          title={`New prices for ${superseding.code}`}
+          mode="create"
+          schema={SupersedePriceListRequest}
+          initialValues={{ validFrom: companyToday() }}
+          readOnly={[{ label: 'Ends', value: 'This list ends the day before the new list starts; its active lines are copied.' }]}
+          fields={[
+            { name: 'code', label: 'New list code', kind: 'text' },
+            { name: 'name', label: 'Name', kind: 'text' },
+            { name: 'validFrom', label: 'New prices from (today or later)', kind: 'date' },
+          ]}
+          onCancel={() => setSuperseding(null)}
+          onSubmit={async (values) => {
+            const created = await api<PriceListDto>(`/master/price-lists/${superseding.id}/supersede`, { method: 'POST', body: values });
+            void message.success(`${created.code} created; its prices can be changed until ${formatDate(created.validFrom)}`);
+            setSuperseding(null);
+            await qc.invalidateQueries({ queryKey: ['master-page', '/master/price-lists'] });
+            setOpen(created);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -75,11 +122,20 @@ function PriceListLinesDrawer({ list, onClose }: { list: PriceListDto; onClose()
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<PriceListLineDto | null>(null);
   const [toggling, setToggling] = useState<PriceListLineDto | null>(null);
-  const mayManage = can('master.price.manage');
+  const fixed = inForce(list);
+  const mayManage = can('master.price.manage') && !fixed;
   const refresh = () => qc.invalidateQueries({ queryKey: key });
 
   return (
     <Drawer open onClose={onClose} width={760} title={`${list.code} — ${list.name}`} extra={mayManage && <Button type="primary" onClick={() => setAdding(true)}>Add line</Button>}>
+      {fixed && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={`In force since ${formatDate(list.validFrom)}: these prices are fixed. Use "New prices" to start new prices from today or a later day.`}
+        />
+      )}
       <Table<PriceListLineDto>
         rowKey="id"
         size="small"
