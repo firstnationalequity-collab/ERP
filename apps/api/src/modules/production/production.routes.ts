@@ -5,11 +5,13 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
   CheckLineClearanceRequest,
+  CheckOutputRequest,
   CreateProductionOrderRequest,
   IssueMaterialRequest,
   ProductionOrderCancelRequest,
   ProductionOrderListQuery,
   RecordLineClearanceRequest,
+  RecordOutputRequest,
   ReturnMaterialRequest,
   SignStageRequest,
   UpdateProductionOrderRequest,
@@ -21,6 +23,7 @@ import { idempotent } from '../../core/idempotency/idempotency';
 import * as orders from './orders.service';
 import * as issues from './issues.service';
 import * as stages from './stages.service';
+import * as outputs from './outputs.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -79,4 +82,17 @@ r.post('/orders/:id/clearances/:clearanceId/reject', requirePermission('qa.line_
 }));
 r.post('/orders/:id/stages/:stageId/sign', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
   res.json(await stages.signStage(authOf(req), idOf(req), subId(req, 'stageId'), SignStageRequest.parse(req.body), requestMeta(req)));
+}));
+
+// ---------------------------------------------------------------- output / yield, doer + checker (task 5; 0057)
+// Record: the doer (prod.stage.sign). Verify / reject: a different user holding prod.output.verify (creates the FG lot).
+r.get('/orders/:id/outputs', VIEW, asyncHandler(async (req, res) => { res.json(await outputs.listOutputs(authOf(req), idOf(req))); }));
+r.post('/orders/:id/outputs', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
+  res.status(201).json(await outputs.recordOutput(authOf(req), idOf(req), RecordOutputRequest.parse(req.body), requestMeta(req)));
+}));
+r.post('/orders/:id/outputs/:outputId/verify', requirePermission('prod.output.verify'), once, asyncHandler(async (req, res) => {
+  res.json(await outputs.checkOutput(authOf(req), idOf(req), subId(req, 'outputId'), 'VERIFIED', CheckOutputRequest.parse(req.body), requestMeta(req)));
+}));
+r.post('/orders/:id/outputs/:outputId/reject', requirePermission('prod.output.verify'), once, asyncHandler(async (req, res) => {
+  res.json(await outputs.checkOutput(authOf(req), idOf(req), subId(req, 'outputId'), 'REJECTED', CheckOutputRequest.parse(req.body), requestMeta(req)));
 }));

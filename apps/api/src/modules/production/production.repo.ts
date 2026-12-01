@@ -1,7 +1,7 @@
-// Queries for the prod schema (0052–0056). No business rules here; services hold them.
+// Queries for the prod schema (0052–0057). No business rules here; services hold them.
 import { and, asc, count, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Queryable, Tx } from '../../db/client';
-import { batchStages, lineClearances, materialIssues, productionOrderLots, productionOrderMaterials, productionOrders } from '../../db/schema/prod';
+import { batchStages, lineClearances, materialIssues, productionOrderLots, productionOrderMaterials, productionOrders, productionOutputs } from '../../db/schema/prod';
 
 export type ProductionOrderRow = typeof productionOrders.$inferSelect;
 export type ProductionOrderMaterialRow = typeof productionOrderMaterials.$inferSelect;
@@ -186,4 +186,24 @@ export async function unverifiedIssueCount(q: Queryable, orderId: string): Promi
     .from(materialIssues)
     .where(and(eq(materialIssues.orderId, orderId), eq(materialIssues.kind, 'ISSUE'), eq(materialIssues.status, 'ISSUED')));
   return Number(row?.n ?? 0);
+}
+
+// ---------------------------------------------------------------- output / yield (0057)
+
+export type ProductionOutputRow = typeof productionOutputs.$inferSelect;
+
+export async function insertOutput(tx: Tx, v: typeof productionOutputs.$inferInsert): Promise<ProductionOutputRow> {
+  const [row] = await tx.insert(productionOutputs).values(v).returning();
+  if (!row) throw new Error('production output insert returned no row');
+  return row;
+}
+
+/** Output entries of a batch, newest first. */
+export async function outputsOf(q: Queryable, orderId: string): Promise<ProductionOutputRow[]> {
+  return q.select().from(productionOutputs).where(eq(productionOutputs.orderId, orderId)).orderBy(desc(productionOutputs.id));
+}
+
+export async function lockOutput(tx: Tx, companyId: string, id: string): Promise<ProductionOutputRow | undefined> {
+  const [row] = await tx.select().from(productionOutputs).where(and(eq(productionOutputs.companyId, companyId), eq(productionOutputs.id, id))).for('update');
+  return row;
 }

@@ -349,6 +349,9 @@ export type BatchStageStatus = (typeof BatchStageStatus)[number];
 /** Line clearance (0056): Production clears (CLEARED); IPQA checks it: VERIFIED, or REJECTED with a reason. */
 export const LineClearanceStatus = ['CLEARED', 'VERIFIED', 'REJECTED'] as const;
 export type LineClearanceStatus = (typeof LineClearanceStatus)[number];
+/** Output / yield entry (0057): the doer signs (SIGNED); a different user verifies it (VERIFIED: FG lot created) or rejects it. */
+export const ProductionOutputStatus = ['SIGNED', 'VERIFIED', 'REJECTED'] as const;
+export type ProductionOutputStatus = (typeof ProductionOutputStatus)[number];
 
 export const MaterialSupplier = ['CUSTOMER', 'ALBERT'] as const;
 export type MaterialSupplier = (typeof MaterialSupplier)[number];

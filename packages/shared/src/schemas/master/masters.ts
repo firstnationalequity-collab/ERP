@@ -492,6 +492,20 @@ export const FormulaLineInput = z
   .refine((l) => l.isApi === (l.assayBasis != null), { message: 'API lines need an assay basis; other lines none', path: ['assayBasis'] });
 export type FormulaLineInput = z.infer<typeof FormulaLineInput>;
 
+/** Yield % (0057): > 0, up to 200, 4 decimals; both ends or neither. A batch is released only with a range. */
+/** Compares two non-negative decimal strings of up to 3 + 4 digits, on the text (no floats). */
+const compareYield = (a: string, b: string) => {
+  const key = (v: string) => {
+    const [i = '', f = ''] = v.trim().split('.');
+    return i.padStart(3, '0') + f.padEnd(4, '0');
+  };
+  return key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
+};
+const yieldPct = (label: string) => positive(decimalString(3, 4, label), label).refine((v) => compareYield(v, '200') <= 0, `${label}: at most 200`);
+const yieldRange = { yieldMinPct: yieldPct('Lowest yield %').nullable().optional(), yieldMaxPct: yieldPct('Highest yield %').nullable().optional() };
+const yieldRangeOk = (v: { yieldMinPct?: string | null; yieldMaxPct?: string | null }) =>
+  (v.yieldMinPct == null) === (v.yieldMaxPct == null) && (v.yieldMinPct == null || v.yieldMaxPct == null || compareYield(v.yieldMinPct, v.yieldMaxPct) <= 0);
+
 /** New version for a product. Without lines/batch data, the latest version's are copied. */
 export const CreateFormulaRequest = z
   .object({
@@ -499,12 +513,15 @@ export const CreateFormulaRequest = z
     batchSize: qty('Batch size').optional(),
     batchUomId: id.optional(),
     notes: optText(1000),
+    ...yieldRange,
   })
-  .strict();
+  .strict()
+  .refine(yieldRangeOk, { message: 'Yield range: the lowest is at most the highest', path: ['yieldMaxPct'] });
 export type CreateFormulaRequest = z.infer<typeof CreateFormulaRequest>;
 export const UpdateFormulaRequest = z
-  .object({ batchSize: qty('Batch size').optional(), batchUomId: id.optional(), notes: optText(1000) })
-  .strict();
+  .object({ batchSize: qty('Batch size').optional(), batchUomId: id.optional(), notes: optText(1000), ...yieldRange })
+  .strict()
+  .refine(yieldRangeOk, { message: 'Yield range: the lowest is at most the highest', path: ['yieldMaxPct'] });
 export type UpdateFormulaRequest = z.infer<typeof UpdateFormulaRequest>;
 export const SetFormulaLinesRequest = z.object({ lines: z.array(FormulaLineInput).max(200) }).strict();
 export type SetFormulaLinesRequest = z.infer<typeof SetFormulaLinesRequest>;
@@ -555,6 +572,9 @@ export interface FormulaDto extends Stamped {
   batchSize: string;
   batchUomId: string;
   notes: string | null;
+  /** Yield range of the product's output (0057); null until set. */
+  yieldMinPct: string | null;
+  yieldMaxPct: string | null;
   status: FormulaStatus;
   approvalId: string | null;
   lines?: FormulaLineDto[];

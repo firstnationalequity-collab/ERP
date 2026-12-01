@@ -190,6 +190,9 @@ export const masterFormulas = master.table('master_formulas', {
   batchSize: numeric('batch_size', { precision: 18, scale: 4 }).notNull(),
   batchUomId: bigintString('batch_uom_id').notNull(),
   notes: text('notes'),
+  /** 0057: the product's yield range (fixed after DRAFT). */
+  yieldMinPct: numeric('yield_min_pct', { precision: 9, scale: 4 }),
+  yieldMaxPct: numeric('yield_max_pct', { precision: 9, scale: 4 }),
   status: text('status').$type<FormulaStatus>().notNull(),
   ...auditColumns(),
 });

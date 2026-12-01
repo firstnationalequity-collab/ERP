@@ -36,6 +36,9 @@ export interface ProductionFormulaRef {
   status: string;
   batchSize: string;
   batchUomId: string;
+  /** 0057: the product's yield range; null when the version has none. */
+  yieldMinPct: string | null;
+  yieldMaxPct: string | null;
   lines: ProductionFormulaLineRef[];
 }
 
@@ -76,10 +79,20 @@ async function formulaLines(q: Queryable, formulaId: string): Promise<Production
     .orderBy(asc(masterFormulaLines.lineNo));
 }
 
+const formulaHeader = {
+  id: masterFormulas.id,
+  version: masterFormulas.version,
+  status: masterFormulas.status,
+  batchSize: masterFormulas.batchSize,
+  batchUomId: masterFormulas.batchUomId,
+  yieldMinPct: masterFormulas.yieldMinPct,
+  yieldMaxPct: masterFormulas.yieldMaxPct,
+};
+
 /** The product's APPROVED master formula with its lines, or null when it has none. */
 export async function approvedProductionFormula(q: Queryable, companyId: string, productId: string): Promise<ProductionFormulaRef | null> {
   const [f] = await q
-    .select({ id: masterFormulas.id, version: masterFormulas.version, status: masterFormulas.status, batchSize: masterFormulas.batchSize, batchUomId: masterFormulas.batchUomId })
+    .select(formulaHeader)
     .from(masterFormulas)
     .where(and(eq(masterFormulas.companyId, companyId), eq(masterFormulas.productId, productId), eq(masterFormulas.status, 'APPROVED')));
   return f ? { ...f, lines: await formulaLines(q, f.id) } : null;
@@ -88,7 +101,7 @@ export async function approvedProductionFormula(q: Queryable, companyId: string,
 /** A formula by id (any status), with its lines. */
 export async function productionFormula(q: Queryable, companyId: string, formulaId: string): Promise<ProductionFormulaRef | null> {
   const [f] = await q
-    .select({ id: masterFormulas.id, version: masterFormulas.version, status: masterFormulas.status, batchSize: masterFormulas.batchSize, batchUomId: masterFormulas.batchUomId })
+    .select(formulaHeader)
     .from(masterFormulas)
     .where(and(eq(masterFormulas.companyId, companyId), eq(masterFormulas.id, formulaId)));
   return f ? { ...f, lines: await formulaLines(q, f.id) } : null;
@@ -167,4 +180,20 @@ export async function activeProductionLines(q: Queryable, companyId: string): Pr
     .from(productionLines)
     .where(and(eq(productionLines.companyId, companyId), eq(productionLines.isActive, true)))
     .orderBy(asc(productionLines.code));
+}
+
+export interface ProductionOutputItemRef {
+  id: string;
+  code: string;
+  baseUomId: string;
+  shelfLifeDays: number | null;
+}
+
+/** The FG item an output books into (0057): base unit and shelf life. */
+export async function productionOutputItem(q: Queryable, companyId: string, itemId: string): Promise<ProductionOutputItemRef | null> {
+  const [i] = await q
+    .select({ id: items.id, code: items.code, baseUomId: items.baseUomId, shelfLifeDays: items.shelfLifeDays })
+    .from(items)
+    .where(and(eq(items.companyId, companyId), eq(items.id, itemId)));
+  return i ?? null;
 }

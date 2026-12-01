@@ -14,6 +14,7 @@
 //   DB re-checks it. Cancel: PLANNED (Planner), or RELEASED while nothing is issued (Production Manager only,
 //   prod.order.cancel_released, reason; reservations released; owner 2026-12-01).
 //   Routing (task 4, 0056): release also needs the formula's stages (ROUTING_REQUIRED) and copies them to the batch.
+//   Yield range (task 5, 0057): release also needs the formula's yield range (YIELD_RANGE_REQUIRED).
 import { Decimal } from 'decimal.js';
 import {
   BatchStatus,
@@ -202,7 +203,7 @@ export async function cancelProductionOrder(auth: AuthContext, id: string, reaso
 // ---------------------------------------------------------------- internals
 
 /** Release problems, most basic first: the first one found is the refusal's code. */
-const PROBLEM_ORDER: ReleaseProblemDto['code'][] = ['FORMULA_NOT_APPROVED', 'ROUTING_REQUIRED', 'TOLL_SUPPLIER_REQUIRED', 'TOLL_MATERIAL_SHORT', 'MATERIAL_NOT_AVAILABLE'];
+const PROBLEM_ORDER: ReleaseProblemDto['code'][] = ['FORMULA_NOT_APPROVED', 'ROUTING_REQUIRED', 'YIELD_RANGE_REQUIRED', 'TOLL_SUPPLIER_REQUIRED', 'TOLL_MATERIAL_SHORT', 'MATERIAL_NOT_AVAILABLE'];
 
 /** The plan of a PLANNED batch for today and every reason it cannot be released. */
 async function releaseCheck(
@@ -219,6 +220,10 @@ async function releaseCheck(
   // 0056: the batch is released with its routing; a formula approved without stages needs a new version.
   if (formula && (await productionFormulaStages(q, companyId, order.formulaId)).length === 0) {
     problems.push({ code: 'ROUTING_REQUIRED', message: `Master formula v${formula.version} has no stages; approve a version with its routing`, lineNo: null });
+  }
+  // 0057: the output is judged against the formula's yield range.
+  if (formula && formula.yieldMinPct === null) {
+    problems.push({ code: 'YIELD_RANGE_REQUIRED', message: `Master formula v${formula.version} has no yield range; approve a version with one`, lineNo: null });
   }
   const rows = await repo.materialsOf(q, [order.id]);
   const plan = await planOrder(q, companyId, order, rows, asOf);

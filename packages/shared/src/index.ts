@@ -30,3 +30,4 @@ export * from './schemas/sales/orders';
 export * from './schemas/prod/orders';
 export * from './schemas/prod/issues';
 export * from './schemas/prod/stages';
+export * from './schemas/prod/outputs';

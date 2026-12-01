@@ -68,6 +68,8 @@ export function FormulasPage() {
           { name: 'productId', label: 'Product', kind: 'ref', path: '/master/products', params: { active: 'active' } },
           { name: 'batchSize', label: 'Batch size', kind: 'decimal' },
           { name: 'batchUomId', label: 'Batch unit', kind: 'ref', path: '/master/uoms', params: { active: 'active' } },
+          { name: 'yieldMinPct', label: 'Lowest yield %', kind: 'decimal' },
+          { name: 'yieldMaxPct', label: 'Highest yield %', kind: 'decimal' },
           { name: 'notes', label: 'Notes (what changed)', kind: 'textarea' },
         ]}
         onCancel={() => setCreating(false)}
@@ -124,6 +126,7 @@ function FormulaDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
             <Descriptions.Item label="Product">{f.productItemCode} — {f.productItemName}</Descriptions.Item>
             <Descriptions.Item label="Status"><StatusTag status={f.status} /></Descriptions.Item>
             <Descriptions.Item label="Batch size">{formatDecimal(f.batchSize, 4)} <RefLabel path="/master/uoms" id={f.batchUomId} /></Descriptions.Item>
+            <Descriptions.Item label="Yield range">{f.yieldMinPct ? `${formatDecimal(f.yieldMinPct, 2)}–${formatDecimal(f.yieldMaxPct ?? '0', 2)} %` : 'Not set (a batch is not released without it)'}</Descriptions.Item>
             <Descriptions.Item label="Version">{f.version}</Descriptions.Item>
             {f.notes && <Descriptions.Item label="Notes" span={2}>{f.notes}</Descriptions.Item>}
           </Descriptions>
@@ -138,10 +141,12 @@ function FormulaDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
               title="Edit formula header"
               mode="edit"
               schema={UpdateFormulaRequest}
-              initialValues={{ batchSize: f.batchSize, batchUomId: f.batchUomId, notes: f.notes ?? '' }}
+              initialValues={{ batchSize: f.batchSize, batchUomId: f.batchUomId, yieldMinPct: f.yieldMinPct ?? '', yieldMaxPct: f.yieldMaxPct ?? '', notes: f.notes ?? '' }}
               fields={[
                 { name: 'batchSize', label: 'Batch size', kind: 'decimal' },
                 { name: 'batchUomId', label: 'Batch unit', kind: 'ref', path: '/master/uoms', params: { active: 'active' } },
+                { name: 'yieldMinPct', label: 'Lowest yield %', kind: 'decimal', nullable: true },
+                { name: 'yieldMaxPct', label: 'Highest yield %', kind: 'decimal', nullable: true },
                 { name: 'notes', label: 'Notes', kind: 'textarea', nullable: true },
               ]}
               onCancel={() => setEditHeader(false)}

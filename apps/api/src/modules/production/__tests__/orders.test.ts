@@ -101,7 +101,7 @@ const ROUTING: Body[] = [
 
 /** A formula drafted by the Production Manager, approved by the QA Manager. */
 async function approvedFormula(productId: string, batchSize: string, lines: Body[], stages: Body[] = ROUTING): Promise<string> {
-  const f = await post('pdm', '/master/formulas', { productId, batchSize, batchUomId: ids.tab });
+  const f = await post('pdm', '/master/formulas', { productId, batchSize, batchUomId: ids.tab, yieldMinPct: '98', yieldMaxPct: '101' });
   expectOk(f, 201);
   expectOk(await call('put', 'pdm', `/master/formulas/${f.body.id}/lines`, { lines }));
   if (stages.length > 0) expectOk(await call('put', 'pdm', `/master/formulas/${f.body.id}/stages`, { stages }));

@@ -1,6 +1,6 @@
-// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054, 0055, 0056.
+// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054, 0055, 0056, 0057.
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { AssayBasis, BatchStageStatus, BatchStatus, LineClearanceStatus, MaterialIssueKind, MaterialIssueStatus, MaterialSupplier } from '@albert/shared';
+import type { AssayBasis, BatchStageStatus, BatchStatus, LineClearanceStatus, MaterialIssueKind, MaterialIssueStatus, MaterialSupplier, ProductionOutputStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const prod = pgSchema('prod');
@@ -105,5 +105,32 @@ export const lineClearances = prod.table('line_clearances', {
   checkedAt: tstz('checked_at'),
   checkEsignId: bigintString('check_esign_id'),
   rejectReason: text('reject_reason'),
+  ...auditColumns(),
+});
+
+// 0057: output / yield (doer signs, a different user verifies: FG lot + FG_OUTPUT).
+export const productionOutputs = prod.table('production_outputs', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  itemId: bigintString('item_id').notNull(),
+  qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
+  locationId: bigintString('location_id').notNull(),
+  mfgDate: date('mfg_date', { mode: 'string' }).notNull(),
+  expiryDate: date('expiry_date', { mode: 'string' }).notNull(),
+  theoreticalQty: numeric('theoretical_qty', { precision: 18, scale: 4 }).notNull(),
+  yieldPct: numeric('yield_pct', { precision: 9, scale: 4 }).notNull(),
+  yieldMinPct: numeric('yield_min_pct', { precision: 9, scale: 4 }).notNull(),
+  yieldMaxPct: numeric('yield_max_pct', { precision: 9, scale: 4 }).notNull(),
+  yieldInRange: boolean('yield_in_range').notNull(),
+  notes: text('notes'),
+  doerEsignId: bigintString('doer_esign_id').notNull(),
+  status: text('status').$type<ProductionOutputStatus>().notNull(),
+  checkedBy: bigintString('checked_by'),
+  checkedAt: tstz('checked_at'),
+  checkEsignId: bigintString('check_esign_id'),
+  rejectReason: text('reject_reason'),
+  lotId: bigintString('lot_id'),
+  movementId: bigintString('movement_id'),
   ...auditColumns(),
 });

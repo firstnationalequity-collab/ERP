@@ -161,6 +161,10 @@ export const ErrorCodes = [
   'IPC_NOTES_REQUIRED',
   /** Release: the batch's master formula has no routing (stages) (422). */
   'ROUTING_REQUIRED',
+  /** Release (0057): the batch's master formula has no yield range (422). */
+  'YIELD_RANGE_REQUIRED',
+  /** Output (0057): the FG item has no shelf life, so the lot's expiry cannot be set (422). */
+  'SHELF_LIFE_REQUIRED',
   /** The product (or its FG item) is not active (422). */
   'PRODUCT_NOT_ACTIVE',
   /** A formula quantity has no unit conversion to the material's base unit (422). */

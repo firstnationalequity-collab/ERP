@@ -161,6 +161,9 @@ export async function createFormula(auth: AuthContext, input: CreateFormulaReque
       batchSize,
       batchUomId,
       notes: input.notes !== undefined ? input.notes : (latest?.notes ?? null),
+      // 0057: the yield range is copied to the new version unless given.
+      yieldMinPct: input.yieldMinPct !== undefined ? input.yieldMinPct : (latest?.yieldMinPct ?? null),
+      yieldMaxPct: input.yieldMaxPct !== undefined ? input.yieldMaxPct : (latest?.yieldMaxPct ?? null),
       status: 'DRAFT',
     });
     await recordInitialStatus(tx, FormulaMoves, { entityId: formula.id, to: 'DRAFT', actor: auth });
