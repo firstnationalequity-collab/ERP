@@ -213,10 +213,6 @@ beforeAll(async () => {
         event, ids.apiCategory, acct['1315'],
       ]);
     }
-    const id = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ('2026-27', 5, 'Nov-2026', '2026-11-01', '2026-11-30', 'OPEN') RETURNING id`,
-    );
-    await history('core.fiscal_periods', id, null, 'OPEN', fm);
   });
 });
 

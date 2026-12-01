@@ -520,12 +520,6 @@ describe('purchase orders: cancel', () => {
       const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('PRW', 'PO test store') RETURNING id`);
       return one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'Q1', 'Quarantine') RETURNING id`, [wh]);
     });
-    await inTx(users.fm!, async () => {
-      const p = await one(
-        `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ('2026-27', 5, 'Nov-2026', '2026-11-01', '2026-11-30', 'OPEN') RETURNING id`,
-      );
-      await history('core.fiscal_periods', p, null, 'OPEN', users.fm!);
-    });
     const grn = await call('store', 'post', '/purch/grns', { poId: po.id, grnDate: PO_DATE, locationId: loc, lines: [{ poLineId: po.lines[0].id, qty: '4' }] });
     expect(grn.status).toBe(201);
     expect((await call('store', 'post', `/purch/grns/${grn.body.id}/post`).set('Idempotency-Key', 'pr-test-grn-1')).status).toBe(200);

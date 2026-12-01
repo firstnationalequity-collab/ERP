@@ -11,6 +11,7 @@ import { assertTaxRateConfirmed } from '../catalog.service';
 import { PLACEHOLDER_TAX_CODES } from '../../../db/seed/finance';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { addDays, companyToday, setTestToday } from '../../../core/dates';
+import { resetTestToday } from '../../../test/clock';
 import { sql } from 'drizzle-orm';
 
 const app = createApp();
@@ -621,7 +622,7 @@ async function approveList(id: string | undefined, who = 'sm', approver = 'sm2')
 }
 
 /**
- * Test clock (0046): run `work` as if today were `day(n)`, then return to the real day. The service (companyToday)
+ * Test clock (0046): run `work` as if today were `day(n)`, then return to the fixed test date. The service (companyToday)
  * and the DB guards (core.today()) both see that day; no guard is ever switched off.
  */
 async function atDay<T>(n: number, work: () => Promise<T>): Promise<T> {
@@ -629,7 +630,7 @@ async function atDay<T>(n: number, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } finally {
-    setTestToday(null);
+    resetTestToday();
   }
 }
 const rawSql = (q: ReturnType<typeof sql>) => withTransaction(systemContext('test: price backstop'), (tx) => tx.execute(q));

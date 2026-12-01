@@ -32,6 +32,10 @@ import {
   type MovementInput,
   type NewLot,
 } from '..';
+import { ownFiscalPeriods } from '../../../test/clock';
+
+// This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
+ownFiscalPeriods();
 
 const client = new pg.Client({ connectionString: databaseUrl });
 const ids: Record<string, string> = {};

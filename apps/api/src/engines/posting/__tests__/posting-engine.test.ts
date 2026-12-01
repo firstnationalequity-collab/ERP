@@ -13,6 +13,10 @@ import type { Actor } from '../../../core/transition/transition';
 import { createTestUser } from '../../../test/factories';
 import { createLot, postMovement, reverseMovements, transfer, type MovementInput, type NewLot, type PostedMovement } from '../../inventory';
 import { postJournal, postStockJournal, reverseJournal, reverseStockJournal, type JournalEntry } from '..';
+import { ownFiscalPeriods } from '../../../test/clock';
+
+// This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
+ownFiscalPeriods();
 
 const client = new pg.Client({ connectionString: databaseUrl });
 const ids: Record<string, string> = {};

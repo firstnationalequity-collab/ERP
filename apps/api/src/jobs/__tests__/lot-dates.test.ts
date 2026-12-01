@@ -10,6 +10,7 @@ import { databaseUrl } from '../../config/env';
 import { systemContext, withTransaction } from '../../db/client';
 import { runSeed } from '../../db/seed/run';
 import { companyToday, setTestToday } from '../../core/dates';
+import { resetTestToday } from '../../test/clock';
 import { permissionKeysForUser } from '../../core/auth/auth.repo';
 import { transition, type Actor } from '../../core/transition/transition';
 import { createLot, LotDateMoves, postMovement, statusByDate } from '../../engines/inventory';
@@ -117,14 +118,6 @@ async function tryIssue(lotId: string): Promise<string> {
   return 'NOT_REACHED';
 }
 
-function periodOf(date: string) {
-  const [y, m] = date.split('-').map(Number) as [number, number];
-  const fyStart = m >= 7 ? y : y - 1;
-  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
-  return { fy: `${fyStart}-${String((fyStart + 1) % 100).padStart(2, '0')}`, no: ((m + 5) % 12) + 1, name: `${name}-${y}`, start: `${date.slice(0, 7)}-01`, end };
-}
-
 beforeAll(async () => {
   await client.connect();
   await runSeed({ nodeEnv: 'test' });
@@ -148,14 +141,7 @@ beforeAll(async () => {
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MS', 'Main store') RETURNING id`);
     ids.loc1 = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'A1', 'Bay A1') RETURNING id`, [wh]);
   });
-  const p = periodOf(TODAY);
-  await inTx(users.fm!, async () => {
-    const id = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
-      [p.fy, p.no, p.name, p.start, p.end],
-    );
-    await history('core.fiscal_periods', id, null, 'OPEN', users.fm!);
-  });
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   ids.free = await item('API-NOQC', false);
 });
 
@@ -243,7 +229,7 @@ describe('nightly job', () => {
     try {
       run = await runLotDateSweep();
     } finally {
-      setTestToday(null);
+      resetTestToday();
     }
     expect(run.changed.find((c) => c.lotId === lotId)).toMatchObject({ from: 'RETEST_DUE', to: 'EXPIRED', cancelledRequests: 1 });
     expect(await lotStatus(lotId)).toBe('EXPIRED');

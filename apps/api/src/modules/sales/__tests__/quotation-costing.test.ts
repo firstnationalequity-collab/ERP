@@ -67,14 +67,6 @@ const history = (table: string, id: string, from: string | null, to: string, act
     actor,
   ]);
 
-function periodOf(date: string) {
-  const [y, m] = date.split('-').map(Number) as [number, number];
-  const fyStart = m >= 7 ? y : y - 1;
-  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
-  return { fy: `${fyStart}-${String((fyStart + 1) % 100).padStart(2, '0')}`, no: ((m + 5) % 12) + 1, name: `${name}-${y}`, start: `${date.slice(0, 7)}-01`, end };
-}
-
 /** An ACTIVE item (drafted by the Warehouse Manager, activated by the QA Manager). */
 async function item(code: string, type: string, baseUom: string, category: string): Promise<string> {
   const id = await inTx(userIds.wm!, async () => {
@@ -153,14 +145,7 @@ beforeAll(async () => {
     // 1 kg = 1000 g (general).
     await client.query(`INSERT INTO master.uom_conversions (from_uom_id, to_uom_id, factor) VALUES ($1, $2, 1000)`, [ids.kg, ids.g]);
   });
-  const p = periodOf(TODAY);
-  await inTx(userIds.fm!, async () => {
-    const id = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
-      [p.fy, p.no, p.name, p.start, p.end],
-    );
-    await history('core.fiscal_periods', id, null, 'OPEN', userIds.fm);
-  });
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
 
   ids.fg = await item('FG-COST', 'FG', ids.tab!, ids.cat!);
   ids.fgGap = await item('FG-GAP', 'FG', ids.tab!, ids.cat!);

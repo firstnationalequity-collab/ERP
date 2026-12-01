@@ -185,15 +185,7 @@ beforeAll(async () => {
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('QS', 'Quarantine store') RETURNING id`);
     ids.loc = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'Q1', 'Bay Q1') RETURNING id`, [wh]);
   });
-  const [y, m] = TODAY.split('-').map(Number) as [number, number];
-  const fy = m >= 7 ? y : y - 1;
-  await inTx(users.fm!, async () => {
-    const p = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
-      [`${fy}-${String((fy + 1) % 100).padStart(2, '0')}`, ((m + 5) % 12) + 1, `P-${TODAY.slice(0, 7)}`, `${TODAY.slice(0, 7)}-01`, new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)],
-    );
-    await history('core.fiscal_periods', p, null, 'OPEN', users.fm!);
-  });
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   ids.api = await item('DW-API', 'API', true);
   ids.free = await item('DW-FREE', 'EXCIPIENT', false);
   const spec = await call('analyst', 'post', '/qc/specs', { itemId: ids.api });

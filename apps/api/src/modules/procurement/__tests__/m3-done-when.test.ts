@@ -202,12 +202,7 @@ beforeAll(async () => {
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);
     ids.loc = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'QUAR', 'Quarantine bay') RETURNING id`, [wh]);
   });
-  await inTx(users.fm!, async () => {
-    const p = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ('2026-27', 5, 'Nov-2026', '2026-11-01', '2026-11-30', 'OPEN') RETURNING id`,
-    );
-    await history('core.fiscal_periods', p, null, 'OPEN', users.fm!);
-  });
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   for (const [date, rate] of [
     [PO_DATE, '279.500000'],
     [GRN_DATE, '280.000000'],

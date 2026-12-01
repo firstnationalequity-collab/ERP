@@ -152,15 +152,6 @@ async function journalOf(sourceType: string, sourceId: string) {
   return rows;
 }
 
-/** The fiscal period of a date in FY July–June, e.g. 2026-11-26 → 2026-27 period 5. */
-function periodOf(date: string) {
-  const [y, m] = date.split('-').map(Number) as [number, number];
-  const fyStart = m >= 7 ? y : y - 1;
-  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
-  return { fy: `${fyStart}-${String((fyStart + 1) % 100).padStart(2, '0')}`, no: ((m + 5) % 12) + 1, name: `${name}-${y}`, start: `${date.slice(0, 7)}-01`, end };
-}
-
 beforeAll(async () => {
   await client.connect();
   await runSeed({ nodeEnv: 'test' });
@@ -186,17 +177,7 @@ beforeAll(async () => {
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);
     ids.loc = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'BAY', 'Receiving bay') RETURNING id`, [wh]);
   });
-  // Periods for the documents (Nov-2026) and for today, when reversals are dated.
-  const periods = new Map([[periodOf(INV_DATE).name, periodOf(INV_DATE)], [periodOf(TODAY).name, periodOf(TODAY)]]);
-  await inTx(users.fm!, async () => {
-    for (const p of periods.values()) {
-      const id = await one(
-        `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
-        [p.fy, p.no, p.name, p.start, p.end],
-      );
-      await history('core.fiscal_periods', id, null, 'OPEN', users.fm!);
-    }
-  });
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   await inTx(users.wm!, async () => {
     const i = await one(`INSERT INTO master.items (code, name, type, category_id, base_uom_id, status) VALUES ('SP-1', 'Spare', 'SPARE', $1, $2, 'DRAFT') RETURNING id`, [
       ids.category, ids.uom,

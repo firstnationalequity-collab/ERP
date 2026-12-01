@@ -12,6 +12,7 @@ import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { addDays, companyToday } from '../../../core/dates';
+import { testPeriodId } from '../../../test/clock';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 
 const app = createApp();
@@ -66,14 +67,6 @@ async function statusHistory(id: string): Promise<string[]> {
     [id],
   );
   return rows.map((r) => `${r.f ?? '-'}>${r.t}`);
-}
-
-function periodOf(date: string) {
-  const [y, m] = date.split('-').map(Number) as [number, number];
-  const fyStart = m >= 7 ? y : y - 1;
-  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
-  return { fy: `${fyStart}-${String((fyStart + 1) % 100).padStart(2, '0')}`, no: ((m + 5) % 12) + 1, name: `${name}-${y}`, start: `${date.slice(0, 7)}-01`, end };
 }
 
 /** A POSTED sales-invoice journal (Dr AR / Cr revenue) as SYSTEM: stands in for the M8 invoice. Open AR reads the GL. */
@@ -136,14 +129,7 @@ beforeAll(async () => {
     await client.query(`UPDATE master.items SET status = 'ACTIVE' WHERE id = $1`, [ids.fg]);
   });
   await inTx('1', () => client.query(`INSERT INTO master.products (item_id) VALUES ($1)`, [ids.fg]));
-  const p = periodOf(TODAY);
-  await inTx(userIds.fm!, async () => {
-    ids.period = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
-      [p.fy, p.no, p.name, p.start, p.end],
-    );
-    await history('core.fiscal_periods', ids.period!, null, 'OPEN', userIds.fm);
-  });
+  ids.period = await testPeriodId(client, TODAY); // FY 2026-27 is seeded by the test setup (test/clock.ts)
 }, 120_000);
 
 afterAll(async () => {

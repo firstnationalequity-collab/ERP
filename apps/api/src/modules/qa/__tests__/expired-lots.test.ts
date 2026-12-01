@@ -139,15 +139,7 @@ beforeAll(async () => {
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MS', 'Main store') RETURNING id`);
     ids.loc1 = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'A1', 'Bay A1') RETURNING id`, [wh]);
   });
-  const [y, m] = TODAY.split('-').map(Number) as [number, number];
-  const fyStart = m >= 7 ? y : y - 1;
-  await inTx(users.fm!, async () => {
-    const id = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
-      [`${fyStart}-${String((fyStart + 1) % 100).padStart(2, '0')}`, ((m + 5) % 12) + 1, `P-${TODAY.slice(0, 7)}`, `${TODAY.slice(0, 7)}-01`, new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)],
-    );
-    await client.query(`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id) VALUES ('core.fiscal_periods', $1, NULL, 'OPEN', $2)`, [id, users.fm]);
-  });
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   ids.rm = await item('EXP-API', 'API', false);
   ids.fg = await item('EXP-FG', 'FG', true);
 });

@@ -12,6 +12,10 @@ import { nextDocNo } from '../core/settings/numbering.service';
 import { assertPeriodOpen, closePeriod } from '../core/settings/periods.service';
 import { authenticateToken, login } from '../core/auth/auth.service';
 import { createTestUser, TEST_PASSWORD } from '../test/factories';
+import { ownFiscalPeriods, resetTestToday, TEST_TODAY } from '../test/clock';
+
+// This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
+ownFiscalPeriods();
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -134,20 +138,29 @@ describe('one business clock: core.today() and companyToday(), test date only un
   const dbToday = () =>
     withTransaction(systemContext('test'), async (tx) => (await tx.execute(sql`SELECT core.today()::text AS d`)).rows[0]!.d as string);
 
+  const rawDbToday = async () => (await client.query<{ d: string }>(`SELECT core.today()::text AS d`)).rows[0]!.d;
+
   it('moves the service date and the DB date together, and only for tests', async () => {
-    const real = companyToday();
-    expect(await dbToday()).toBe(real);
+    // Every test file starts on the fixed test date (test/clock.ts), in TS, in withTransaction and in raw sessions.
+    expect(companyToday()).toBe(TEST_TODAY);
+    expect(await dbToday()).toBe(TEST_TODAY);
+    expect(await rawDbToday()).toBe(TEST_TODAY);
     setTestToday('2027-03-15');
     try {
       expect(companyToday()).toBe('2027-03-15');
       expect(await dbToday()).toBe('2027-03-15');
       // An explicit instant is never affected.
       expect(companyToday(new Date('2026-06-30T20:00:00Z'))).toBe('2026-07-01');
-    } finally {
+      // null = the real calendar, in TS and in every transaction (the database default never leaks in).
       setTestToday(null);
+      const real = companyToday(new Date());
+      expect(companyToday()).toBe(real);
+      expect(await dbToday()).toBe(real);
+    } finally {
+      resetTestToday();
     }
-    expect(companyToday()).toBe(real);
-    expect(await dbToday()).toBe(real);
+    expect(companyToday()).toBe(TEST_TODAY);
+    expect(await dbToday()).toBe(TEST_TODAY);
     expect(() => setTestToday('15-03-2027')).toThrow(/not a YYYY-MM-DD date/);
     expect(() => setTestToday('2027-02-30x')).toThrow(/not a YYYY-MM-DD date/);
   });

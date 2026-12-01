@@ -8,6 +8,7 @@ import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { addDays, companyToday } from '../../../core/dates';
+import { testPeriodId } from '../../../test/clock';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { creditFigures } from '../orders.service';
 
@@ -65,14 +66,6 @@ async function statusHistory(id: string): Promise<string[]> {
     [id],
   );
   return rows.map((r) => `${r.f ?? '-'}>${r.t}`);
-}
-
-function periodOf(date: string) {
-  const [y, m] = date.split('-').map(Number) as [number, number];
-  const fyStart = m >= 7 ? y : y - 1;
-  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
-  return { fy: `${fyStart}-${String((fyStart + 1) % 100).padStart(2, '0')}`, no: ((m + 5) % 12) + 1, name: `${name}-${y}`, start: `${date.slice(0, 7)}-01`, end };
 }
 
 /**
@@ -163,14 +156,7 @@ beforeAll(async () => {
   await inTx('1', async () => {
     await client.query(`INSERT INTO master.products (item_id) VALUES ($1), ($2)`, [ids.fg, ids.fgNoPrice]);
   });
-  const p = periodOf(TODAY);
-  await inTx(userIds.fm!, async () => {
-    ids.period = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
-      [p.fy, p.no, p.name, p.start, p.end],
-    );
-    await history('core.fiscal_periods', ids.period!, null, 'OPEN', userIds.fm);
-  });
+  ids.period = await testPeriodId(client, TODAY); // FY 2026-27 is seeded by the test setup (test/clock.ts)
 
   // General trade prices from today: PKR 10.00 and USD 0.05 per tablet (approved by a second Sales Manager).
   for (const [code, currency, price] of [['TP', 'PKR', '10'], ['EXP', 'USD', '0.05']] as const) {

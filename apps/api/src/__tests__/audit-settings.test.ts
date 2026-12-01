@@ -12,6 +12,10 @@ import { recordSignature, verifySignature } from '../core/esign/esign.service';
 import { fieldChanges } from '../core/audit/audit.service';
 import { getSetting, registerSetting } from '../core/settings/app-settings.service';
 import { createTestUser, TEST_PASSWORD } from '../test/factories';
+import { ownFiscalPeriods } from '../test/clock';
+
+// This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
+ownFiscalPeriods();
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });

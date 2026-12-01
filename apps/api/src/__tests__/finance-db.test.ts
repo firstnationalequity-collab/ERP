@@ -7,6 +7,10 @@ import { databaseUrl } from '../config/env';
 import { runSeed } from '../db/seed/run';
 import { PLACEHOLDER_ACCOUNTS, PLACEHOLDER_TAX_CODES } from '../db/seed/finance';
 import { createTestUser } from '../test/factories';
+import { ownFiscalPeriods } from '../test/clock';
+
+// This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
+ownFiscalPeriods();
 
 const client = new pg.Client({ connectionString: databaseUrl });
 let fm: string;

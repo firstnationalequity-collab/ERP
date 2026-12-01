@@ -11,7 +11,6 @@ import { systemContext, withTransaction } from '../../../db/client';
 import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import type { Actor } from '../../../core/transition/transition';
 import { reserve, transfer } from '../../../engines/inventory';
-import { companyToday, setTestToday } from '../../../core/dates';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -129,12 +128,10 @@ const grnBody = (poId: string, lines: object[], extra: object = {}) => ({ poId, 
 const rmLine = (poLineId: string, qty: string, extra: object = {}) => ({ poLineId, qty, approvedSourceId: ids.rmSource, ...extra });
 const apiDates = { mfrBatchNo: 'MB-77', mfgDate: '2026-06-01', expiryDate: '2028-05-31', retestDate: '2027-05-31' };
 
-// The fixtures are dated in Oct / Nov 2026 (fiscal periods, GRN dates); postings dated "today" (reversals, sampling)
-// must fall in them, so the test clock stays on 30-11-2026 (0046) whatever the calendar says.
-const FIXTURE_TODAY = '2026-11-30';
+// The fixtures are dated in Oct / Nov 2026 (GRN dates); postings dated "today" (reversals, sampling) fall in Nov-2026
+// because every test runs on the fixed test date 30-11-2026 (test/clock.ts).
 
 beforeAll(async () => {
-  setTestToday(FIXTURE_TODAY);
   await client.connect();
   await runSeed({ nodeEnv: 'test' });
   for (const [name, roles] of [
@@ -159,12 +156,7 @@ beforeAll(async () => {
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);
     ids.loc = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'QUAR', 'Quarantine bay') RETURNING id`, [wh]);
   });
-  await inTx(users.fm!, async () => {
-    const p = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ('2026-27', 5, 'Nov-2026', '2026-11-01', '2026-11-30', 'OPEN') RETURNING id`,
-    );
-    await history('core.fiscal_periods', p, null, 'OPEN', users.fm!);
-  });
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   ids.vendor = await vendor('V-LOCAL');
   ids.usdVendor = await vendor('V-CN', { foreign: true, currency: 'USD' });
   ids.api = await item('API-1', 'API');
@@ -177,7 +169,6 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  setTestToday(null);
   await client.end();
 });
 
@@ -692,19 +683,6 @@ describe('GRN reversal (owner 2026-11-25, answer 5)', () => {
   });
 
   it('refuses with GRN_LOTS_IN_USE once QC has taken a sample (carried over from M3; M4 task 6)', async () => {
-    // Sampling is dated today: make sure an OPEN period covers it.
-    const today = companyToday();
-    if ((await count(`SELECT count(*) AS n FROM core.fiscal_periods WHERE $1::date BETWEEN start_date AND end_date`, [today])) === 0) {
-      const [y, m] = today.split('-').map(Number) as [number, number];
-      const fy = m >= 7 ? y : y - 1;
-      await inTx(users.fm!, async () => {
-        const p = await one(
-          `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
-          [`${fy}-${String((fy + 1) % 100).padStart(2, '0')}`, ((m + 5) % 12) + 1, `P-${today.slice(0, 7)}`, `${today.slice(0, 7)}-01`, new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)],
-        );
-        await history('core.fiscal_periods', p, null, 'OPEN', users.fm!);
-      });
-    }
     // The item needs an APPROVED spec before QC samples it (0034).
     const spec = await call('analyst', 'post', '/qc/specs', { itemId: ids.rm });
     await call('analyst', 'put', `/qc/specs/${spec.body.id}/tests`, { tests: [{ name: 'Assay', resultType: 'NUMERIC', minValue: '98', maxValue: '102', unit: '%', isAssay: true }] });

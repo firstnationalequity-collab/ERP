@@ -8,6 +8,10 @@ import { databaseUrl } from '../config/env';
 import { runSeed } from '../db/seed/run';
 import { createTestUser } from '../test/factories';
 import { rejectLotForTest, moveLotForTest } from '../test/lot-fixtures';
+import { ownFiscalPeriods } from '../test/clock';
+
+// This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
+ownFiscalPeriods();
 
 const client = new pg.Client({ connectionString: databaseUrl });
 let wm: string; // Warehouse Manager: creates items

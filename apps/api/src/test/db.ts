@@ -2,6 +2,7 @@
 import pg from 'pg';
 import { databaseUrl, env } from '../config/env';
 import { migrate } from '../db/migrate';
+import { TEST_TODAY } from './clock';
 
 const MODULE_SCHEMAS = ['core', 'inv', 'sales', 'purch', 'qc', 'prod', 'qa', 'fin', 'master'] as const;
 
@@ -22,6 +23,9 @@ export async function resetTestDatabase(): Promise<void> {
   await client.connect();
   try {
     await client.query(`DROP SCHEMA IF EXISTS ${MODULE_SCHEMAS.join(', ')} CASCADE`);
+    // Raw pg sessions in tests read the fixed test date from core.today() too (test/clock.ts). New sessions only.
+    const name = new URL(databaseUrl).pathname.replace(/^\//, '');
+    await client.query(`ALTER DATABASE ${pg.escapeIdentifier(name)} SET app.test_today = ${pg.escapeLiteral(TEST_TODAY)}`);
   } finally {
     await client.end();
   }

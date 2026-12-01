@@ -7,6 +7,7 @@ import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { addDays, companyToday, setTestToday, testTodayInForce } from '../../../core/dates';
+import { resetTestToday } from '../../../test/clock';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { priceLine } from '../quotations.service';
 
@@ -36,13 +37,13 @@ function expectOk(res: request.Response, status = 200): void {
 const TODAY = companyToday();
 const day = (n: number) => addDays(TODAY, n);
 
-/** Run `work` as if today were day(n) (test clock, 0046), then return to the real day. */
+/** Run `work` as if today were day(n) (test clock, 0046), then return to the fixed test date. */
 async function atDay<T>(n: number, work: () => Promise<T>): Promise<T> {
   setTestToday(day(n));
   try {
     return await work();
   } finally {
-    setTestToday(null);
+    resetTestToday();
   }
 }
 
@@ -178,7 +179,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  setTestToday(null);
+  resetTestToday();
   await client.end();
 });
 

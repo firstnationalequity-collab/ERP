@@ -55,14 +55,6 @@ const lotStatus = async (lotId: string) => (await client.query<{ status: string 
 const balance = async (lotId: string) =>
   (await client.query<{ q: string }>(`SELECT COALESCE(sum(qty), 0)::numeric(18,4)::text AS q FROM inv.stock_balances WHERE lot_id = $1`, [lotId])).rows[0]!.q;
 
-function periodOf(date: string) {
-  const [y, m] = date.split('-').map(Number) as [number, number];
-  const fyStart = m >= 7 ? y : y - 1;
-  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const name = new Date(Date.UTC(y, m - 1, 1)).toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' });
-  return { fy: `${fyStart}-${String((fyStart + 1) % 100).padStart(2, '0')}`, no: ((m + 5) % 12) + 1, name: `${name}-${y}`, start: `${date.slice(0, 7)}-01`, end };
-}
-
 async function item(code: string, type: string): Promise<string> {
   const id = await inTx(users.wm!, async () => {
     const i = await one(
@@ -145,14 +137,7 @@ beforeAll(async () => {
     ids.toll = await one(`INSERT INTO master.customers (code, name, ntn, is_toll_customer, status) VALUES ('TOLL', 'Toll Co', '1234567', true, 'ACTIVE') RETURNING id`);
     await history('master.customers', ids.toll!, null, 'ACTIVE', '1');
   });
-  const p = periodOf(TODAY);
-  await inTx(users.fm!, async () => {
-    const id = await one(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ($1, $2, $3, $4, $5, 'OPEN') RETURNING id`,
-      [p.fy, p.no, p.name, p.start, p.end],
-    );
-    await history('core.fiscal_periods', id, null, 'OPEN', users.fm!);
-  });
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   ids.api = await item('API-PCM', 'API');
   ids.fg = await item('FG-TAB', 'FG');
   ids.nospec = await item('RM-NOSPEC', 'RM');

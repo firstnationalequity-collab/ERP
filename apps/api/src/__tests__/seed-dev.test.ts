@@ -5,6 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { databaseUrl } from '../config/env';
 import { assertDevTarget, demoUsers, runDevSeed } from '../db/seed/dev';
 import { ROLE_SEEDS } from '../db/seed/roles';
+import { ownFiscalPeriods } from '../test/clock';
+
+// This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
+ownFiscalPeriods();
 
 const client = new pg.Client({ connectionString: databaseUrl });
 const DEMO = 'Demo-Password-2026';

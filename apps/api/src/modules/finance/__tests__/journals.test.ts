@@ -37,23 +37,7 @@ beforeAll(async () => {
     const res = await request(app).post('/api/v1/core/auth/login').send({ username: `j_${who}`, password: TEST_PASSWORD });
     tokens[who] = res.body.accessToken as string;
   }
-  // Periods as the Finance Manager creates them (history row first, rule 7).
-  await client.query('BEGIN');
-  await client.query(`SELECT set_config('app.user_id', $1, true), set_config('app.company_id', '1', true)`, [ids.fm]);
-  for (const [no, name, start, end] of [
-    [5, 'Nov-2026', '2026-11-01', '2026-11-30'],
-    [6, 'Dec-2026', '2026-12-01', '2026-12-31'],
-  ] as const) {
-    const { rows } = await client.query<{ id: string }>(
-      `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ('2026-27', $1, $2, $3, $4, 'OPEN') RETURNING id`,
-      [no, name, start, end],
-    );
-    await client.query(
-      `INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id) VALUES ('core.fiscal_periods', $1, NULL, 'OPEN', $2)`,
-      [rows[0]!.id, ids.fm],
-    );
-  }
-  await client.query('COMMIT');
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   const keys = await withTransaction(systemContext('test'), (tx) => permissionKeysForUser(tx, ids.store!));
   const store: Actor = { userId: ids.store!, companyId: '1', permissions: new Set(keys) };
   const as = <T>(work: (tx: Tx) => Promise<T>) =>

@@ -184,18 +184,7 @@ beforeAll(async () => {
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);
     ids.loc = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'BAY', 'Receiving bay') RETURNING id`, [wh]);
   });
-  await inTx(users.fm!, async () => {
-    for (const [no, name, start, end] of [
-      [4, 'Oct-2026', '2026-10-01', '2026-10-31'],
-      [5, 'Nov-2026', '2026-11-01', '2026-11-30'],
-    ] as const) {
-      const p = await one(
-        `INSERT INTO core.fiscal_periods (fiscal_year, period_no, name, start_date, end_date, status) VALUES ('2026-27', $1, $2, $3, $4, 'OPEN') RETURNING id`,
-        [no, name, start, end],
-      );
-      await history('core.fiscal_periods', p, null, 'OPEN', users.fm!);
-    }
-  });
+  // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   ids.vendor = await vendor('V-LOCAL', { terms: 30 });
   ids.usdVendor = await vendor('V-CN', { foreign: true, currency: 'USD', terms: 60 });
   ids.customs = await vendor('PK-CUSTOMS');

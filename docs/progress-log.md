@@ -208,3 +208,4 @@ Open questions 1–6, 11, 13, 17, 18, 20, 21 answered by the owner on 19-11-2026
 01-12-2026 · M5 · /check-rules since m4: rules 1–12 OK; added DB test for CREDIT_LIMIT_EXCEEDED (both directions), fixed misplaced doc comment in attachments.service · owner tags m5, then M6
 01-12-2026 · M5 · CI broke on the month change (GRN / landed-cost tests hard-code Oct/Nov periods; reversals post today): pinned both suites to 30-11-2026 with the test clock; CI run 46578194367 green on 3ff6ef8 · owner tags m5, then M6
 01-12-2026 · M5 · Owner approved: tag m5 on b6788d8 (CI green), pushed; M5 marked Done · next: M6 Production
+01-12-2026 · M6 prep · Fixed test date: every DB test file runs on 30-11-2026 (test/clock.ts, DB default app.test_today), FY 2026-27 seeded by setup, ownFiscalPeriods() for files that close periods; 858 tests green locally · next: M6 /milestone plan

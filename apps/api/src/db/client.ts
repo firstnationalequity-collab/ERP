@@ -41,14 +41,15 @@ export function systemContext(reason?: string): TxContext {
 export async function withTransaction<T>(ctx: TxContext, work: (tx: Tx) => Promise<T>): Promise<T> {
   return db.transaction(async (tx) => {
     // set_config(..., true) = local to this transaction only
+    // Test clock (0046): a date only under NODE_ENV=test (core/dates.ts setTestToday); core.today() reads it. Always
+    // set, '' = the real calendar, so a database-level default (the test database's fixed date) never leaks in.
+    const testToday = testTodayInForce() ?? '';
     await tx.execute(
       sql`select set_config('app.user_id', ${ctx.userId}, true),
                  set_config('app.company_id', ${ctx.companyId}, true),
-                 set_config('app.reason', ${ctx.reason ?? ''}, true)`,
+                 set_config('app.reason', ${ctx.reason ?? ''}, true),
+                 set_config('app.test_today', ${testToday}, true)`,
     );
-    // Test clock (0046): only ever set under NODE_ENV=test (core/dates.ts setTestToday); core.today() reads it.
-    const testToday = testTodayInForce();
-    if (testToday !== null) await tx.execute(sql`select set_config('app.test_today', ${testToday}, true)`);
     return work(tx);
   });
 }
