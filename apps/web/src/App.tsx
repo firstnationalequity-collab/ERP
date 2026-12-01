@@ -26,6 +26,7 @@ import { ExchangeRatesPage } from './pages/fin/ExchangeRatesPage';
 import { CostRatesPage } from './pages/fin/CostRatesPage';
 import { PurchaseOrdersPage, RequisitionsPage } from './pages/purch/PurchasingPages';
 import { QuotationsPage } from './pages/sales/QuotationsPage';
+import { CustomerReturnsPage, DeliveriesPage } from './pages/sales/DeliveriesPage';
 import { SalesOrdersPage } from './pages/sales/SalesOrdersPage';
 import { ProductionOrdersPage } from './pages/prod/ProductionOrdersPage';
 import { GrnPage } from './pages/purch/GrnPage';
@@ -69,6 +70,8 @@ export function App() {
         <Route path="/master/customers" element={<RequirePermission anyOf={['master.view']}><CustomersPage /></RequirePermission>} />
         <Route path="/master/price-lists" element={<RequirePermission anyOf={['master.view']}><PriceListsPage /></RequirePermission>} />
         <Route path="/sales/quotations" element={<RequirePermission anyOf={['sales.view']}><QuotationsPage /></RequirePermission>} />
+        <Route path="/sales/delivery-orders" element={<RequirePermission anyOf={['fg.view']}><DeliveriesPage /></RequirePermission>} />
+        <Route path="/sales/customer-returns" element={<RequirePermission anyOf={['fg.view']}><CustomerReturnsPage /></RequirePermission>} />
         <Route path="/sales/orders" element={<RequirePermission anyOf={['sales.view']}><SalesOrdersPage /></RequirePermission>} />
         <Route path="/sales/credit-hold" element={<RequirePermission anyOf={['sales.view']}><SalesOrdersPage key="hold" creditHold /></RequirePermission>} />
         <Route path="/prod/orders" element={<RequirePermission anyOf={['prod.view']}><ProductionOrdersPage /></RequirePermission>} />

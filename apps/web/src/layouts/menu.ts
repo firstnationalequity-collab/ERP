@@ -19,6 +19,8 @@ export const MENU: MenuEntry[] = [
   { key: 'price-lookup', label: 'Price lookup', path: '/sales/price-lookup', group: 'Sales', anyOf: ['master.view', 'sales.view'] },
   { key: 'quotations', label: 'Quotations', path: '/sales/quotations', group: 'Sales', anyOf: ['sales.view'] },
   { key: 'sales-orders', label: 'Sales orders', path: '/sales/orders', group: 'Sales', anyOf: ['sales.view'] },
+  { key: 'delivery-orders', label: 'Delivery orders', path: '/sales/delivery-orders', group: 'Sales', anyOf: ['fg.view'] },
+  { key: 'customer-returns', label: 'Customer returns', path: '/sales/customer-returns', group: 'Sales', anyOf: ['fg.view'] },
   { key: 'credit-hold', label: 'Credit hold', path: '/sales/credit-hold', group: 'Sales', anyOf: ['sales.order.credit_override'] },
   { key: 'requisitions', label: 'Requisitions', path: '/purch/requisitions', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'purchase-orders', label: 'Purchase orders', path: '/purch/orders', group: 'Procurement', anyOf: ['purch.view'] },

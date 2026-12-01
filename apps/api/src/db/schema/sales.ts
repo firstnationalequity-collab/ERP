@@ -1,7 +1,7 @@
 // Drizzle description of the `sales` schema. Source of truth: src/db/migrations/0047_sales_quotations.sql, 0048, 0049_sales_orders.sql, 0050_credit_release_exposure.sql.
 import { sql } from 'drizzle-orm';
 import { boolean, date, integer, jsonb, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { CostGap, CostSource, PriceSource, QuotationStatus, SalesOrderStatus } from '@albert/shared';
+import type { CostGap, CostSource, DeliveryStatus, PriceSource, QuotationStatus, SalesOrderStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const sales = pgSchema('sales');
@@ -112,5 +112,55 @@ export const creditChecks = sales.table('credit_checks', {
   kind: text('kind').$type<'CONFIRM' | 'RELEASE'>().notNull(),
   otherHeldAmount: numeric('other_held_amount', { precision: 18, scale: 2 }),
   exposureAllReleased: numeric('exposure_all_released', { precision: 18, scale: 2 }),
+  ...auditColumns(),
+});
+
+export const deliveryOrders = sales.table('delivery_orders', {
+  id: identityId(),
+  companyId: companyId(),
+  docNo: text('doc_no').notNull(),
+  orderId: bigintString('order_id').notNull(),
+  status: text('status').$type<DeliveryStatus>().notNull(),
+  pickedBy: bigintString('picked_by'),
+  pickedAt: tstz('picked_at'),
+  dispatchedBy: bigintString('dispatched_by'),
+  dispatchEsignId: bigintString('dispatch_esign_id'),
+  dispatchedAt: tstz('dispatched_at'),
+  fileName: text('file_name'),
+  sha256: text('checksum'),
+  ...auditColumns(),
+});
+
+export const deliveryLines = sales.table('delivery_lines', {
+  id: identityId(),
+  companyId: companyId(),
+  deliveryId: bigintString('delivery_id').notNull(),
+  orderLineId: bigintString('order_line_id').notNull(),
+  qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
+  baseQty: numeric('base_qty', { precision: 18, scale: 4 }).notNull(),
+  ownerCustomerId: bigintString('owner_customer_id'),
+  ...auditColumns(),
+});
+
+export const deliveryPicks = sales.table('delivery_picks', {
+  id: identityId(),
+  companyId: companyId(),
+  lineId: bigintString('line_id').notNull(),
+  lotId: bigintString('lot_id').notNull(),
+  locationId: bigintString('location_id').notNull(),
+  qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
+  overrideReason: text('override_reason'),
+  ...auditColumns(),
+});
+
+export const returnReceipts = sales.table('return_receipts', {
+  id: identityId(),
+  companyId: companyId(),
+  docNo: text('doc_no').notNull(),
+  pickId: bigintString('pick_id').notNull(),
+  lotId: bigintString('lot_id').notNull(),
+  movementId: bigintString('movement_id').notNull(),
+  qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
+  reason: text('reason').notNull(),
   ...auditColumns(),
 });

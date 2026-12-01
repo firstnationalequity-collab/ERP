@@ -186,7 +186,7 @@ export async function unbilledOrders(q: Queryable, companyId: string, customerId
     SELECT coalesce(sum(round((o.total_amount - o.invoiced_amount) * o.exchange_rate, 2)), 0)::numeric(18,2)::text AS v
       FROM sales.sales_orders o
      WHERE o.company_id = ${companyId} AND o.customer_id = ${customerId} AND o.id <> ${exceptOrderId}
-       AND o.status IN ('CONFIRMED', 'PARTIALLY_DISPATCHED', 'DISPATCHED')`);
+       AND o.status IN ('CONFIRMED', 'PARTIALLY_DELIVERED', 'DELIVERED')`);
   return rows.rows[0]?.v ?? '0.00';
 }
 

@@ -1,11 +1,11 @@
 // Master data the sales module needs, exported so modules/sales never reads master tables itself
 // (CLAUDE.md "Modules talk to each other only through exported service functions"). Run inside the caller's
 // query or transaction; no permission checks here (the calling module's route did them).
-import { and, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import type { PartyStatus } from '@albert/shared';
 import type { Queryable } from '../../db/client';
 import { AppError } from '../../core/errors';
-import { customers, items, priceLists, products, uomConversions, uoms } from '../../db/schema/masters';
+import { customerAddresses, customers, items, locations, priceLists, products, uomConversions, uoms } from '../../db/schema/masters';
 
 export interface SalesCustomerRef {
   id: string;
@@ -181,4 +181,17 @@ export async function priceListCodes(q: Queryable, companyId: string, ids: strin
     .from(priceLists)
     .where(and(eq(priceLists.companyId, companyId), inArray(priceLists.id, unique)));
   return new Map(rows.map((r) => [r.id, r.code]));
+}
+
+export async function deliveryAddress(q: Queryable, companyId: string, customerId: string): Promise<string | null> {
+  const rows = await q.select().from(customerAddresses)
+    .where(and(eq(customerAddresses.companyId, companyId), eq(customerAddresses.customerId, customerId), eq(customerAddresses.isActive, true)))
+    .orderBy(desc(customerAddresses.isDefault), asc(customerAddresses.id));
+  const address = rows.find((row) => row.type === 'SHIPPING') ?? rows.find((row) => row.type === 'BILLING');
+  return address ? [address.line1, address.line2, address.city, address.province].filter(Boolean).join(', ') : null;
+}
+
+export async function activeDeliveryLocations(q: Queryable, companyId: string) {
+  return q.select({ id: locations.id, code: locations.code, name: locations.name, isReturnsArea: locations.isReturnsArea })
+    .from(locations).where(and(eq(locations.companyId, companyId), eq(locations.isActive, true))).orderBy(asc(locations.code));
 }
