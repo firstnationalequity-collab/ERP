@@ -359,6 +359,7 @@ Each module below lists its screens and the rules its services must enforce; end
 
 - Screens: production orders, release check (shows any material short or not approved), material requirement with potency calculation, issue by scan, stage execution (sign each stage in order; the one signature per batch stage records the line, machine and labour hours, which are the batch's resource hours), output and yield, batch close.
 - Rules: batch number format set in number series (e.g. `AP26-0001`); output/yield has a doer and a checker (§4, owner 2026-11-18): the doer signs (`prod.stage.sign`), a different user verifies (`prod.output.verify`), and only the verification creates the FG lot and posts FG_OUTPUT; stages follow the formula's routing and cannot be signed out of order; yield outside the product's range (e.g. 98–101%) requires a deviation before close.
+- FG expiry (owner 2026-12-01; 0058): an FG item's shelf life is in months; the FG lot's expiry is the last day of the month (mfg month + shelf life months − 1), e.g. mfg 12-2026, 24 months → 30-11-2028. Materials keep shelf life in days.
 
 ### 7.8 QA
 

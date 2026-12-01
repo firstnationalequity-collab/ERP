@@ -88,6 +88,8 @@ interface DemoItem {
   category: CategoryCode;
   uom: UomCode;
   shelfLifeDays: number | null;
+  /** FG items: shelf life in months (owner 2026-12-01; 0058). */
+  shelfLifeMonths?: number;
   retestDays: number | null;
 }
 const ITEMS: DemoItem[] = [
@@ -99,8 +101,8 @@ const ITEMS: DemoItem[] = [
   { code: 'DM-PM-001', name: 'PVC Film 250 micron, clear', type: 'PM', category: 'DM-PACKING', uom: 'KG', shelfLifeDays: null, retestDays: null },
   { code: 'DM-PM-002', name: 'Aluminium Blister Foil 20 micron, printed', type: 'PM', category: 'DM-PACKING', uom: 'KG', shelfLifeDays: null, retestDays: null },
   { code: 'DM-PM-003', name: 'Printed Carton, Paracetamol 500 mg 10x10', type: 'PM', category: 'DM-PACKING', uom: 'NOS', shelfLifeDays: null, retestDays: null },
-  { code: 'DM-FG-001', name: 'Paracetamol 500 mg Tablets', type: 'FG', category: 'DM-FG', uom: 'TAB', shelfLifeDays: 1095, retestDays: null },
-  { code: 'DM-FG-002', name: 'Amoxicillin 250 mg Capsules', type: 'FG', category: 'DM-FG', uom: 'CAP', shelfLifeDays: 730, retestDays: null },
+  { code: 'DM-FG-001', name: 'Paracetamol 500 mg Tablets', type: 'FG', category: 'DM-FG', uom: 'TAB', shelfLifeDays: null, shelfLifeMonths: 36, retestDays: null },
+  { code: 'DM-FG-002', name: 'Amoxicillin 250 mg Capsules', type: 'FG', category: 'DM-FG', uom: 'CAP', shelfLifeDays: null, shelfLifeMonths: 24, retestDays: null },
 ];
 
 const VENDORS = [
@@ -278,6 +280,7 @@ async function ensureItems(ctx: Ctx, uomIds: Map<string, string>): Promise<Map<s
           baseUomId: need(uomIds, it.uom, 'UoM'),
           categoryId: need(categoryIds, it.category, 'category'),
           shelfLifeDays: it.shelfLifeDays,
+          shelfLifeMonths: it.shelfLifeMonths ?? null,
           retestDays: it.retestDays,
           storageZone: 'AMBIENT',
         }),

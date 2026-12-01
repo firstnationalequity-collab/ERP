@@ -115,6 +115,13 @@ export async function updateItem(auth: AuthContext, id: string, input: UpdateIte
       await assertReference(tx, 'master.item_categories', auth.companyId, changes.categoryId, 'Item category');
     }
     if (changes.taxCodeId && changes.taxCodeId !== item.taxCodeId) await assertItemTaxCode(tx, auth.companyId, changes.taxCodeId);
+    // Owner 2026-12-01 (0058): an FG item's shelf life is in months, other items' in days.
+    if (item.type === 'FG' && changes.shelfLifeDays != null) {
+      throw new AppError('VALIDATION_FAILED', "An FG item's shelf life is in months", { field: 'shelfLifeDays' });
+    }
+    if (item.type !== 'FG' && changes.shelfLifeMonths != null) {
+      throw new AppError('VALIDATION_FAILED', 'Shelf life in months is for FG items', { field: 'shelfLifeMonths' });
+    }
     const shelf = changes.shelfLifeDays !== undefined ? changes.shelfLifeDays : item.shelfLifeDays;
     const retest = changes.retestDays !== undefined ? changes.retestDays : item.retestDays;
     if (shelf != null && retest != null && retest > shelf) {

@@ -186,13 +186,14 @@ export interface ProductionOutputItemRef {
   id: string;
   code: string;
   baseUomId: string;
-  shelfLifeDays: number | null;
+  /** FG shelf life in months (owner 2026-12-01; 0058). */
+  shelfLifeMonths: number | null;
 }
 
-/** The FG item an output books into (0057): base unit and shelf life. */
+/** The FG item an output books into (0057): base unit and shelf life in months (0058). */
 export async function productionOutputItem(q: Queryable, companyId: string, itemId: string): Promise<ProductionOutputItemRef | null> {
   const [i] = await q
-    .select({ id: items.id, code: items.code, baseUomId: items.baseUomId, shelfLifeDays: items.shelfLifeDays })
+    .select({ id: items.id, code: items.code, baseUomId: items.baseUomId, shelfLifeMonths: items.shelfLifeMonths })
     .from(items)
     .where(and(eq(items.companyId, companyId), eq(items.id, itemId)));
   return i ?? null;

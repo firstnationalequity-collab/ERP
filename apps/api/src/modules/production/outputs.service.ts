@@ -3,7 +3,7 @@
 //   Record (doer, prod.stage.sign, e-signature PERFORMED): IN_PROCESS batch, every stage signed (STAGE_OUT_OF_ORDER),
 //   no issue waiting for its dispensing checker (DISPENSING_NOT_VERIFIED), no open entry. Quantity in the FG item's
 //   base unit; yield = quantity ÷ theoretical output (batch size in that unit) × 100, 4 decimals, judged against the
-//   formula's range; mfg date from the first issue to today; expiry = mfg date + the item's shelf life
+//   formula's range; mfg date from the first issue to today; expiry = last day of (mfg month + the FG item's shelf life months − 1), owner 2026-12-01, 0058
 //   (SHELF_LIFE_REQUIRED). SIGNED; nothing is created.
 //   Verify (checker, prod.output.verify, a different user — SEGREGATION_OF_DUTIES — e-signature REVIEWED): one
 //   transaction creates the FG lot (lot no = batch no, QUARANTINE; a toll batch's lot is the customer's, zero value)
@@ -21,7 +21,7 @@ import {
 } from '@albert/shared';
 import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { AppError } from '../../core/errors';
-import { addDays, companyToday } from '../../core/dates';
+import { companyToday } from '../../core/dates';
 import { txContext, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
 import { recordSignature, verifySignature } from '../../core/esign/esign.service';
 import { defineTransitions, recordInitialStatus, transition } from '../../core/transition/transition';
@@ -51,6 +51,16 @@ const q4 = (v: Decimal.Value) => new Decimal(v).toDecimalPlaces(4, Decimal.ROUND
 /** What the doer signs for: the batch, the quantity, where it goes and the manufacturing date. */
 export const outputSubject = (orderId: string, qty: string, locationId: string, mfgDate: string) =>
   `PRODUCTION_OUTPUT:${orderId}:${q4(qty).toFixed(4)}:${locationId}:${mfgDate}`;
+
+/**
+ * FG expiry (owner — confirmed 2026-12-01; 0058 master.fg_expiry_date): the last day of the month
+ * (mfg month + shelf life months − 1). Mfg 12-2026, 24 months → 30-11-2028.
+ */
+export function fgExpiryDate(mfgDate: string, months: number): string {
+  const [y, m] = mfgDate.split('-').map(Number) as [number, number];
+  // Day 0 of the month after the last month = the last day of the last month (mfg month + months − 1).
+  return new Date(Date.UTC(y, m - 1 + months, 0)).toISOString().slice(0, 10);
+}
 
 /** Yield % = quantity ÷ theoretical × 100, half-up to 4 decimals (the DB checks the same formula). */
 export function yieldPct(qty: string, theoretical: string): string {
@@ -180,8 +190,8 @@ async function prepareOutput(tx: Tx, auth: AuthContext, orderId: string, input: 
     throw new AppError('YIELD_RANGE_REQUIRED', `The master formula of batch ${order.batchNo} has no yield range`);
   }
   const { item, qty: theoreticalQty } = await theoreticalOutput(tx, auth.companyId, order);
-  if (!item.shelfLifeDays) {
-    throw new AppError('SHELF_LIFE_REQUIRED', `Item ${item.code} has no shelf life; the lot's expiry cannot be set`, { itemId: item.id });
+  if (!item.shelfLifeMonths) {
+    throw new AppError('SHELF_LIFE_REQUIRED', `Item ${item.code} has no shelf life in months; the lot's expiry cannot be set`, { itemId: item.id });
   }
   await assertStockLocation(tx, auth.companyId, input.locationId, true);
   const qty = q4(input.qty).toFixed(4);
@@ -193,7 +203,7 @@ async function prepareOutput(tx: Tx, auth: AuthContext, orderId: string, input: 
     qty,
     locationId: input.locationId,
     mfgDate,
-    expiryDate: addDays(mfgDate, item.shelfLifeDays),
+    expiryDate: fgExpiryDate(mfgDate, item.shelfLifeMonths),
     theoreticalQty,
     yieldPct: pct,
     yieldMinPct: formula.yieldMinPct,

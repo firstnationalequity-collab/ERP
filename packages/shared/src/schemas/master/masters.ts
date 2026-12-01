@@ -155,6 +155,8 @@ const itemFields = {
   categoryId: id,
   taxCodeId: id.nullable().optional(),
   shelfLifeDays: days.nullable().optional(),
+  /** FG items only (owner 2026-12-01; 0058): whole months; FG expiry = last day of (mfg month + months − 1). */
+  shelfLifeMonths: z.number().int().min(1).max(120).nullable().optional(),
   retestDays: days.nullable().optional(),
   isControlled: z.boolean().optional(),
   storageZone: z.enum(StorageZone).optional(),
@@ -167,13 +169,15 @@ const retestWithinShelfLife = (v: { shelfLifeDays?: number | null; retestDays?: 
 export const CreateItemRequest = z
   .object({ code: code(/^[A-Z0-9][A-Z0-9_./-]*$/, 40), type: z.enum(ItemType), baseUomId: id, ...itemFields })
   .strict()
-  .refine(retestWithinShelfLife, { message: 'Retest period cannot exceed shelf life', path: ['retestDays'] });
+  .refine(retestWithinShelfLife, { message: 'Retest period cannot exceed shelf life', path: ['retestDays'] })
+  .refine((v) => v.shelfLifeMonths == null || v.type === 'FG', { message: 'Shelf life in months is for FG items', path: ['shelfLifeMonths'] })
+  .refine((v) => v.shelfLifeDays == null || v.type !== 'FG', { message: "An FG item's shelf life is in months", path: ['shelfLifeDays'] });
 export type CreateItemRequest = z.infer<typeof CreateItemRequest>;
 /**
  * Fields of a GMP item whose change after DRAFT needs a countersign by a holder of master.item.approve who is
  * not the editor (owner decision 18-11-2026; DB guard 0011). Name, category and tax code stay free.
  */
-export const GmpItemSensitiveFields = ['shelfLifeDays', 'retestDays', 'storageZone', 'isControlled'] as const;
+export const GmpItemSensitiveFields = ['shelfLifeDays', 'shelfLifeMonths', 'retestDays', 'storageZone', 'isControlled'] as const;
 /** Owner 2026-11-25 (answer 4): qc_required of ANY item type, after DRAFT, needs the same QA countersign (0028). */
 export const QcItemSensitiveFields = ['qcRequired'] as const;
 export const UpdateItemRequest = z
@@ -188,6 +192,8 @@ export interface ItemDto extends Stamped {
   baseUomId: string;
   taxCodeId: string | null;
   shelfLifeDays: number | null;
+  /** FG items only (0058). */
+  shelfLifeMonths: number | null;
   retestDays: number | null;
   isControlled: boolean;
   storageZone: StorageZone;

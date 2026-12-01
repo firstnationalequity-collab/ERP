@@ -13,7 +13,7 @@ import { addDays, companyToday } from '../../../core/dates';
 import { type Actor } from '../../../core/transition/transition';
 import { createLot, postMovement } from '../../../engines/inventory';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
-import { yieldPct } from '../outputs.service';
+import { fgExpiryDate, yieldPct } from '../outputs.service';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -55,12 +55,12 @@ const one = async (text: string, values: unknown[] = []) => (await client.query<
 const history = (table: string, id: string, from: string | null, to: string, actor = '1') =>
   client.query(`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id) VALUES ($1, $2, $3, $4, $5)`, [table, id, from, to, actor]);
 
-/** An ACTIVE item (lots created APPROVED at receipt); FG items get a shelf life unless null. */
-async function item(code: string, type: string, baseUom: string, shelfLifeDays: number | null = null): Promise<string> {
+/** An ACTIVE item (lots created APPROVED at receipt); FG items get a shelf life in months unless null (0058). */
+async function item(code: string, type: string, baseUom: string, shelfLifeMonths: number | null = null): Promise<string> {
   const id = await inTx(userIds.wm!, async () => {
     const i = await one(
-      `INSERT INTO master.items (code, name, type, category_id, base_uom_id, status, qc_required, shelf_life_days) VALUES ($1, $1, $2, $3, $4, 'DRAFT', false, $5) RETURNING id`,
-      [code, type, ids.cat, baseUom, shelfLifeDays],
+      `INSERT INTO master.items (code, name, type, category_id, base_uom_id, status, qc_required, shelf_life_months) VALUES ($1, $1, $2, $3, $4, 'DRAFT', false, $5) RETURNING id`,
+      [code, type, ids.cat, baseUom, shelfLifeMonths],
     );
     await history('master.items', i, null, 'DRAFT', userIds.wm);
     return i;
@@ -182,8 +182,8 @@ beforeAll(async () => {
   expectOk(line, 201);
   ids.line = line.body.id;
   ids.exc = await item('EXC-OUT', 'EXCIPIENT', ids.kg!);
-  ids.product = await product(await item('FG-OUT', 'FG', ids.tab!, 730));
-  ids.productToll = await product(await item('FG-OUT-TOLL', 'FG', ids.tab!, 365), ids.toll);
+  ids.product = await product(await item('FG-OUT', 'FG', ids.tab!, 24));
+  ids.productToll = await product(await item('FG-OUT-TOLL', 'FG', ids.tab!, 12), ids.toll);
   ids.productNoShelf = await product(await item('FG-OUT-NOSL', 'FG', ids.tab!));
   ids.formula = await approvedFormula(ids.product!, [{ itemId: ids.exc, qtyPerBatch: '10', uomId: ids.kg }]);
   await approvedFormula(ids.productToll!, [{ itemId: ids.exc, qtyPerBatch: '10', uomId: ids.kg, suppliedBy: 'CUSTOMER' }]);
@@ -214,7 +214,7 @@ describe('yield range on the formula version (0057)', () => {
   });
 
   it('YIELD_RANGE_REQUIRED: a batch whose formula has no yield range is not released (service and DB)', async () => {
-    const p = await product(await item('FG-OUT-NORANGE', 'FG', ids.tab!, 730));
+    const p = await product(await item('FG-OUT-NORANGE', 'FG', ids.tab!, 24));
     const formula = await approvedFormula(p, [{ itemId: ids.exc, qtyPerBatch: '1', uomId: ids.kg }], {});
     const o = await post('planner', '/prod/orders', { productId: p, plannedDate: TODAY, batchSize: '1000' });
     expect((await get('planner', `/prod/orders/${o.body.id}/release-check`)).body.problems.map((x: Body) => x.code)).toEqual(['YIELD_RANGE_REQUIRED']);
@@ -235,6 +235,38 @@ describe('yield range on the formula version (0057)', () => {
         await client.query(`UPDATE prod.production_orders SET status = 'RELEASED', released_by = $2, released_at = now() WHERE id = $1`, [o.body.id, userIds.planner]);
       }),
     ).rejects.toThrow(/YIELD_RANGE_REQUIRED/);
+  });
+});
+
+describe('FG expiry: shelf life in months, last day of (mfg month + months − 1) (owner — confirmed 2026-12-01; 0058)', () => {
+  const cases: [string, number, string][] = [
+    ['2026-12-01', 24, '2028-11-30'], // the owner's example: mfg 12-2026, 24 months → 30-11-2028
+    ['2026-12-31', 24, '2028-11-30'],
+    ['2026-11-30', 24, '2028-10-31'],
+    ['2026-01-15', 1, '2026-01-31'],
+    ['2027-03-10', 12, '2028-02-29'], // leap year
+    ['2026-02-10', 36, '2029-01-31'],
+  ];
+
+  it('TS and the DB function give the same date', async () => {
+    for (const [mfg, months, expiry] of cases) {
+      expect(fgExpiryDate(mfg, months)).toBe(expiry);
+      const db = await client.query<{ d: string }>(`SELECT to_char(master.fg_expiry_date($1::date, $2), 'YYYY-MM-DD') AS d`, [mfg, months]);
+      expect(db.rows[0]!.d).toBe(expiry);
+    }
+  });
+
+  it('months are for FG items only; an FG item takes no shelf life in days (service and DB)', async () => {
+    const base = { categoryId: ids.cat, baseUomId: ids.tab };
+    expectError(await post('wm', '/master/items', { code: 'FG-DAYS', name: 'FG days', type: 'FG', shelfLifeDays: 730, ...base }), 400, 'VALIDATION_FAILED');
+    expectError(await post('wm', '/master/items', { code: 'EXC-MONTHS', name: 'Exc months', type: 'EXCIPIENT', shelfLifeMonths: 24, ...base }), 400, 'VALIDATION_FAILED');
+    const fg = await post('wm', '/master/items', { code: 'FG-MONTHS', name: 'FG months', type: 'FG', shelfLifeMonths: 24, ...base });
+    expectOk(fg, 201);
+    expect(fg.body).toMatchObject({ shelfLifeMonths: 24, shelfLifeDays: null });
+    expectError(await call('patch', 'wm', `/master/items/${fg.body.id}`, { shelfLifeDays: 700 }), 400, 'VALIDATION_FAILED');
+    await expect(inTx(userIds.wm!, () => client.query(`UPDATE master.items SET shelf_life_months = 12 WHERE id = $1`, [ids.exc]))).rejects.toThrow(
+      /items_shelf_life_months_fg/,
+    );
   });
 });
 
@@ -259,7 +291,7 @@ describe('output / yield: the doer signs, a different user verifies', () => {
         client.query(
           `INSERT INTO prod.production_outputs (order_id, item_id, qty, location_id, mfg_date, expiry_date, theoretical_qty, yield_pct, yield_min_pct, yield_max_pct,
              yield_in_range, doer_esign_id, status)
-           SELECT o.id, p.item_id, 990, $2, current_date, current_date + 730, 1000, 99, 98, 101, true, (SELECT max(id) FROM core.e_signatures), 'SIGNED'
+           SELECT o.id, p.item_id, 990, $2, current_date, master.fg_expiry_date(current_date, 24), 1000, 99, 98, 101, true, (SELECT max(id) FROM core.e_signatures), 'SIGNED'
              FROM prod.production_orders o JOIN master.products p ON p.id = o.product_id WHERE o.id = $1`,
           [ids.order, ids.fgLoc],
         ),
@@ -292,7 +324,7 @@ describe('output / yield: the doer signs, a different user verifies', () => {
       yieldMaxPct: '101.0000',
       yieldInRange: false,
       mfgDate: TODAY,
-      expiryDate: addDays(TODAY, 730),
+      expiryDate: '2028-10-31', // owner 2026-12-01: mfg 11-2026 + 24 months → last day of 10-2028
       recordedBy: userIds.op,
       lotId: null,
     });
@@ -345,7 +377,7 @@ describe('output / yield: the doer signs, a different user verifies', () => {
       owner_type: 'OWN',
       source: 'PRODUCTION_OUTPUT',
       mfg_date: TODAY,
-      expiry_date: addDays(TODAY, 730),
+      expiry_date: '2028-10-31',
     });
     expect(await journal(ids.order!, 'FG_OUTPUT')).toEqual([
       ['125.00', '0.00'],
@@ -375,7 +407,7 @@ describe('toll batch and missing master data', () => {
     expectOk(rec, 201);
     const ver = await check('sup2', b.order, rec.body.outputs[0].id, 'verify', 'REVIEWED');
     expectOk(ver);
-    expect(ver.body.outputs[0]).toMatchObject({ status: 'VERIFIED', yieldPct: '100.0000', outputValue: '0.00', expiryDate: addDays(TODAY, 365) });
+    expect(ver.body.outputs[0]).toMatchObject({ status: 'VERIFIED', yieldPct: '100.0000', outputValue: '0.00', expiryDate: '2027-10-31' });
     expect(await lotOf(b.batchNo)).toMatchObject({ status: 'QUARANTINE', unit_cost: '0.000000', owner_type: 'CUSTOMER' });
     expect(await journal(b.order, 'FG_OUTPUT')).toEqual([]);
   });
@@ -383,5 +415,18 @@ describe('toll batch and missing master data', () => {
   it('SHELF_LIFE_REQUIRED when the FG item has no shelf life (the expiry cannot be set)', async () => {
     const b = await readyBatch(ids.productNoShelf!, ids.lot!);
     expectError(await record('op', b.order, '1000'), 422, 'SHELF_LIFE_REQUIRED');
+    // DB backstop (0058): no shelf life in months → refused; an expiry off the month rule → refused.
+    const raw = (order: string, expiry: string) =>
+      inTx(userIds.op!, () =>
+        client.query(
+          `INSERT INTO prod.production_outputs (order_id, item_id, qty, location_id, mfg_date, expiry_date, theoretical_qty, yield_pct, yield_min_pct, yield_max_pct,
+             yield_in_range, doer_esign_id, status)
+           SELECT o.id, p.item_id, 1000, $2, DATE '2026-11-30', $3::date, 1000, 100, 98, 101, true, (SELECT max(id) FROM core.e_signatures), 'SIGNED'
+             FROM prod.production_orders o JOIN master.products p ON p.id = o.product_id WHERE o.id = $1`,
+          [order, ids.fgLoc, expiry],
+        ),
+      );
+    await expect(raw(b.order, '2028-11-30')).rejects.toThrow(/SHELF_LIFE_REQUIRED/);
+    await expect(raw(ids.order!, addDays('2026-11-30', 730))).rejects.toThrow(/last day of the month/);
   });
 });

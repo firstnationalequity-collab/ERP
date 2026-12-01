@@ -63,6 +63,8 @@ export const items = master.table('items', {
   baseUomId: bigintString('base_uom_id').notNull(),
   taxCodeId: bigintString('tax_code_id'),
   shelfLifeDays: integer('shelf_life_days'),
+  /** FG items only: shelf life in months; expiry = last day of (mfg month + months − 1) (owner 2026-12-01; 0058). */
+  shelfLifeMonths: integer('shelf_life_months'),
   retestDays: integer('retest_days'),
   isControlled: boolean('is_controlled').notNull().default(false),
   // Owner 2026-11-25 (0028): defaults by type in the insert trigger; after DRAFT a change needs a QA countersign.
