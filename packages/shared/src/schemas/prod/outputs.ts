@@ -13,7 +13,7 @@ export const RecordOutputRequest = z
     qty: decimalString(14, 4, 'Output quantity').refine((v) => /[1-9]/.test(v), 'Output quantity must be above zero'),
     /** Where the FG goes (quarantine area / FG store location). */
     locationId: id,
-    /** Manufacturing date; default today (Asia/Karachi). The lot's expiry = this date + the item's shelf life. */
+    /** Manufacturing date; default today (Asia/Karachi). Expiry = last day of (mfg month + FG shelf life months − 1) (0058). */
     mfgDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD').optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
     signature: ESignRequest,

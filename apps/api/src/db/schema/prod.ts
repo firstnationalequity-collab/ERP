@@ -1,4 +1,4 @@
-// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054, 0055, 0056, 0057.
+// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054, 0055, 0056, 0057, 0059.
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
 import type { AssayBasis, BatchStageStatus, BatchStatus, LineClearanceStatus, MaterialIssueKind, MaterialIssueStatus, MaterialSupplier, ProductionOutputStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
@@ -132,5 +132,49 @@ export const productionOutputs = prod.table('production_outputs', {
   rejectReason: text('reject_reason'),
   lotId: bigintString('lot_id'),
   movementId: bigintString('movement_id'),
+  ...auditColumns(),
+});
+
+// ---- 0059_batch_close.sql: the batch close (Production Manager's approval of BATCH_CLOSE) and its stage costs
+
+export const batchCloses = prod.table('batch_closes', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  approvalId: bigintString('approval_id').notNull(),
+  lotId: bigintString('lot_id').notNull(),
+  closeDate: date('close_date', { mode: 'string' }).notNull(),
+  isToll: boolean('is_toll').notNull(),
+  materialsCost: numeric('materials_cost', { precision: 18, scale: 2 }).notNull(),
+  machineCost: numeric('machine_cost', { precision: 18, scale: 2 }).notNull(),
+  labourCost: numeric('labour_cost', { precision: 18, scale: 2 }).notNull(),
+  overheadCost: numeric('overhead_cost', { precision: 18, scale: 2 }).notNull(),
+  conversionCost: numeric('conversion_cost', { precision: 18, scale: 2 }).notNull(),
+  batchCost: numeric('batch_cost', { precision: 18, scale: 2 }).notNull(),
+  outputValue: numeric('output_value', { precision: 18, scale: 2 }).notNull(),
+  fgAdjustment: numeric('fg_adjustment', { precision: 18, scale: 2 }).notNull(),
+  varianceValue: numeric('variance_value', { precision: 18, scale: 2 }).notNull(),
+  tollCost: numeric('toll_cost', { precision: 18, scale: 2 }).notNull(),
+  conversionEntryId: bigintString('conversion_entry_id'),
+  adjustmentMovementId: bigintString('adjustment_movement_id'),
+  closingEntryId: bigintString('closing_entry_id'),
+  ...auditColumns(),
+});
+
+export const batchCloseResources = prod.table('batch_close_resources', {
+  id: identityId(),
+  companyId: companyId(),
+  closeId: bigintString('close_id').notNull(),
+  batchStageId: bigintString('batch_stage_id').notNull(),
+  productionLineId: bigintString('production_line_id').notNull(),
+  costRateId: bigintString('cost_rate_id').notNull(),
+  machineHours: numeric('machine_hours', { precision: 18, scale: 4 }).notNull(),
+  labourHours: numeric('labour_hours', { precision: 18, scale: 4 }).notNull(),
+  machineRate: numeric('machine_rate', { precision: 18, scale: 6 }).notNull(),
+  labourRate: numeric('labour_rate', { precision: 18, scale: 6 }).notNull(),
+  overheadPct: numeric('overhead_pct', { precision: 9, scale: 4 }).notNull(),
+  machineCost: numeric('machine_cost', { precision: 18, scale: 2 }).notNull(),
+  labourCost: numeric('labour_cost', { precision: 18, scale: 2 }).notNull(),
+  overheadCost: numeric('overhead_cost', { precision: 18, scale: 2 }).notNull(),
   ...auditColumns(),
 });

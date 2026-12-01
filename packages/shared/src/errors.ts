@@ -165,6 +165,14 @@ export const ErrorCodes = [
   'YIELD_RANGE_REQUIRED',
   /** Output (0057): the FG item has no shelf life, so the lot's expiry cannot be set (422). */
   'SHELF_LIFE_REQUIRED',
+  /** Batch close (M6 task 6; 0059): the output is outside the formula's yield range; a deviation is needed first (M7) (422). */
+  'YIELD_OUT_OF_RANGE',
+  /** Batch close: a production line the batch ran on has no cost rate in force on the close date (422). */
+  'COST_RATE_MISSING',
+  /** Batch close: the batch has no verified output entry (422). */
+  'OUTPUT_NOT_VERIFIED',
+  /** Cost rates (0059): the rate is in force (from today or earlier) and is never changed; enter a new dated rate (409). */
+  'COST_RATE_IN_FORCE',
   /** The product (or its FG item) is not active (422). */
   'PRODUCT_NOT_ACTIVE',
   /** A formula quantity has no unit conversion to the material's base unit (422). */

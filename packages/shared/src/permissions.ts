@@ -134,6 +134,7 @@ export const Permissions = {
   'fin.approval_rules.countersign': action('Countersign changes to the approval matrix (Finance Manager)'),
   'fin.bank.reconcile': action('Bank reconciliation'),
   'fin.rate.manage': action('Maintain daily exchange rates (Finance Manager; owner 2026-11-25, Q4)'),
+  'fin.cost_rate.manage': action('Maintain dated cost rates per production line: machine-hour, labour-hour, overhead % (Finance Manager; M6, 0059)'),
   'fin.costing.view': view('Batch cost and margin'),
   'fin.report.view': view('Financial statements and ledgers'),
 

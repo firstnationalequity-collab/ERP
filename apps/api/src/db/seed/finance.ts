@@ -55,6 +55,10 @@ export const PLACEHOLDER_ACCOUNTS: readonly AccountSeed[] = [
   { code: '5310', name: 'Machine overhead absorbed', type: 'EXPENSE', parent: '5000' },
   // Owner 18-11-2026: paisa left on an empty lot are swept here (0016). Finance to confirm the account and its type.
   { code: '5400', name: 'Rounding difference - stock values (Finance to confirm)', type: 'EXPENSE', parent: '5000' },
+  // Owner Q11 (2026-11-19): batch cost left when the FG lot is empty at close (0059). Placeholder: Finance to confirm.
+  { code: '5500', name: 'Production variance (Finance to confirm)', type: 'EXPENSE', parent: '5000' },
+  // Owner 2026-12-01: toll batch close, ALBERT material + conversion (0059). Placeholder: Finance to confirm.
+  { code: '5600', name: 'Cost of toll manufacturing (Finance to confirm)', type: 'EXPENSE', parent: '5000' },
   { code: '6000', name: 'Operating expenses', type: 'EXPENSE', header: true },
   { code: '6100', name: 'Stock loss on adjustment', type: 'EXPENSE', parent: '6000' },
   { code: '6200', name: 'Rejected material write-off', type: 'EXPENSE', parent: '6000' },
@@ -90,6 +94,8 @@ export const PLACEHOLDER_ROLE_ACCOUNTS: Readonly<Record<AccountRole, string>> = 
   REJECTION_WRITE_OFF: '6200',
   ROUNDING_DIFFERENCE: '5400',
   QC_SAMPLE_EXPENSE: '6400',
+  PRODUCTION_VARIANCE: '5500',
+  TOLL_MANUFACTURING_COST: '5600',
 };
 
 /**

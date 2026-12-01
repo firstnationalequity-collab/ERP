@@ -5,7 +5,9 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
+  CostRateQuery,
   CreateAccountRequest,
+  CreateCostRateRequest,
   CreateCostCenterRequest,
   CreatePostingRuleRequest,
   DeactivateRequest,
@@ -16,6 +18,7 @@ import {
   SetExchangeRateRequest,
   UpdateAccountRequest,
   UpdateCostCenterRequest,
+  UpdateCostRateRequest,
   UpdatePostingRuleRequest,
   type PermissionKey,
 } from '@albert/shared';
@@ -25,6 +28,7 @@ import type { ActiveFlagTable } from './finance.repo';
 import * as journals from './journals.service';
 import * as svc from './masters.service';
 import * as rates from './rates.service';
+import * as costRates from './cost-rates.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -104,4 +108,16 @@ r.get('/exchange-rates', requireAnyPermission('fin.view', 'purch.view'), asyncHa
 }));
 r.post('/exchange-rates', requirePermission('fin.rate.manage'), asyncHandler(async (req, res) => {
   res.json(await rates.setRate(authOf(req), SetExchangeRateRequest.parse(req.body)));
+}));
+
+// ---------------------------------------------------------------- cost rates per production line (M6 task 6; 0059)
+// Read by Finance and Production; kept by the Finance Manager (fin.cost_rate.manage). PATCH corrects a rate not yet in force.
+r.get('/cost-rates', requireAnyPermission('fin.view', 'prod.view'), asyncHandler(async (req, res) => {
+  res.json(await costRates.listCostRates(authOf(req), CostRateQuery.parse(req.query)));
+}));
+r.post('/cost-rates', requirePermission('fin.cost_rate.manage'), asyncHandler(async (req, res) => {
+  res.status(201).json(await costRates.createCostRate(authOf(req), CreateCostRateRequest.parse(req.body)));
+}));
+r.patch('/cost-rates/:id', requirePermission('fin.cost_rate.manage'), asyncHandler(async (req, res) => {
+  res.json(await costRates.updateCostRate(authOf(req), idOf(req), UpdateCostRateRequest.parse(req.body)));
 }));

@@ -14,6 +14,7 @@ import {
   RecordOutputRequest,
   ReturnMaterialRequest,
   SignStageRequest,
+  SubmitBatchCloseRequest,
   UpdateProductionOrderRequest,
   VerifyIssueRequest,
 } from '@albert/shared';
@@ -24,6 +25,7 @@ import * as orders from './orders.service';
 import * as issues from './issues.service';
 import * as stages from './stages.service';
 import * as outputs from './outputs.service';
+import * as closes from './closes.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -95,4 +97,13 @@ r.post('/orders/:id/outputs/:outputId/verify', requirePermission('prod.output.ve
 }));
 r.post('/orders/:id/outputs/:outputId/reject', requirePermission('prod.output.verify'), once, asyncHandler(async (req, res) => {
   res.json(await outputs.checkOutput(authOf(req), idOf(req), subId(req, 'outputId'), 'REJECTED', CheckOutputRequest.parse(req.body), requestMeta(req)));
+}));
+
+// ---------------------------------------------------------------- batch close (task 6; 0059)
+// Submit: the Production Supervisor (prod.batch.close) opens the BATCH_CLOSE approval; the Production Manager approves it in
+// the approvals inbox (e-signature, prod.batch.approve_close), which costs the batch and moves it to AWAITING_QA.
+r.get('/orders/:id/close', VIEW, asyncHandler(async (req, res) => { res.json(await closes.getBatchClose(authOf(req), idOf(req))); }));
+r.post('/orders/:id/close', requirePermission('prod.batch.close'), once, asyncHandler(async (req, res) => {
+  SubmitBatchCloseRequest.parse(req.body ?? {});
+  res.json(await closes.submitBatchClose(authOf(req), idOf(req)));
 }));

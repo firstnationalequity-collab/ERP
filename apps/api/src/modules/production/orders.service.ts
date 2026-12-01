@@ -70,6 +70,8 @@ export const ProductionOrderMoves = defineTransitions<BatchStatus>({
     { from: 'RELEASED', to: 'CANCELLED', permission: 'prod.order.cancel_released', reasonRequired: true },
     // First material issue posted (task 3): the issue service moves the batch as the system.
     { from: 'RELEASED', to: 'IN_PROCESS', permission: 'SYSTEM' },
+    // Batch close (task 6; 0059): the Production Manager's e-signed approval of the BATCH_CLOSE request (owner Q13).
+    { from: 'IN_PROCESS', to: 'AWAITING_QA', permission: 'prod.batch.approve_close' },
   ],
 });
 

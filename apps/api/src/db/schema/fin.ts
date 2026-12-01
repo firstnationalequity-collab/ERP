@@ -90,3 +90,17 @@ export const exchangeRates = fin.table('exchange_rates', {
   source: text('source').notNull(),
   ...auditColumns(),
 });
+
+// ---- 0059_batch_close.sql: dated cost rates per production line (Finance Manager, fin.cost_rate.manage)
+
+export const costRates = fin.table('cost_rates', {
+  id: identityId(),
+  companyId: companyId(),
+  productionLineId: bigintString('production_line_id').notNull(),
+  effectiveFrom: date('effective_from', { mode: 'string' }).notNull(),
+  machineRate: numeric('machine_rate', { precision: 18, scale: 6 }).notNull(),
+  labourRate: numeric('labour_rate', { precision: 18, scale: 6 }).notNull(),
+  overheadPct: numeric('overhead_pct', { precision: 9, scale: 4 }).notNull(),
+  notes: text('notes'),
+  ...auditColumns(),
+});

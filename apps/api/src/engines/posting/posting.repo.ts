@@ -147,3 +147,12 @@ export async function customerBalance(q: Queryable, companyId: string, role: Acc
        AND l.account_id IN (SELECT pr.account_id FROM fin.posting_rules pr WHERE pr.company_id = ${companyId} AND pr.account_role = ${role})`);
   return rows.rows[0]?.v ?? '0.00';
 }
+
+/** Σ (debit − credit) of a production order's lines on the accounts a role maps to, in posted / reversed journals. */
+export async function productionOrderRoleBalance(q: Queryable, companyId: string, role: AccountRole, orderId: string): Promise<string> {
+  const { rows } = await q.execute<{ v: string }>(sql`SELECT coalesce(sum(l.debit - l.credit), 0)::text AS v
+      FROM fin.journal_lines l JOIN fin.journal_entries e ON e.id = l.entry_id
+     WHERE e.company_id = ${companyId} AND e.status IN ('POSTED', 'REVERSED') AND l.production_order_id = ${orderId}
+       AND l.account_id IN (SELECT pr.account_id FROM fin.posting_rules pr WHERE pr.company_id = ${companyId} AND pr.account_role = ${role})`);
+  return rows[0]?.v ?? '0';
+}

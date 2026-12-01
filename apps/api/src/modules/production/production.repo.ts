@@ -1,7 +1,17 @@
-// Queries for the prod schema (0052–0057). No business rules here; services hold them.
+// Queries for the prod schema (0052–0059). No business rules here; services hold them.
 import { and, asc, count, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Queryable, Tx } from '../../db/client';
-import { batchStages, lineClearances, materialIssues, productionOrderLots, productionOrderMaterials, productionOrders, productionOutputs } from '../../db/schema/prod';
+import {
+  batchCloseResources,
+  batchCloses,
+  batchStages,
+  lineClearances,
+  materialIssues,
+  productionOrderLots,
+  productionOrderMaterials,
+  productionOrders,
+  productionOutputs,
+} from '../../db/schema/prod';
 
 export type ProductionOrderRow = typeof productionOrders.$inferSelect;
 export type ProductionOrderMaterialRow = typeof productionOrderMaterials.$inferSelect;
@@ -207,3 +217,28 @@ export async function lockOutput(tx: Tx, companyId: string, id: string): Promise
   const [row] = await tx.select().from(productionOutputs).where(and(eq(productionOutputs.companyId, companyId), eq(productionOutputs.id, id))).for('update');
   return row;
 }
+
+// ---------------------------------------------------------------- batch close (0059)
+
+export type BatchCloseRow = typeof batchCloses.$inferSelect;
+export type BatchCloseResourceRow = typeof batchCloseResources.$inferSelect;
+
+export async function findClose(q: Queryable, orderId: string): Promise<BatchCloseRow | undefined> {
+  const [row] = await q.select().from(batchCloses).where(eq(batchCloses.orderId, orderId));
+  return row;
+}
+
+export async function insertClose(tx: Tx, v: typeof batchCloses.$inferInsert): Promise<BatchCloseRow> {
+  const [row] = await tx.insert(batchCloses).values(v).returning();
+  if (!row) throw new Error('batch close insert returned no row');
+  return row;
+}
+
+export async function insertCloseResources(tx: Tx, rows: (typeof batchCloseResources.$inferInsert)[]): Promise<void> {
+  if (rows.length > 0) await tx.insert(batchCloseResources).values(rows);
+}
+
+export async function closeResourcesOf(q: Queryable, closeId: string): Promise<BatchCloseResourceRow[]> {
+  return q.select().from(batchCloseResources).where(eq(batchCloseResources.closeId, closeId)).orderBy(asc(batchCloseResources.id));
+}
+

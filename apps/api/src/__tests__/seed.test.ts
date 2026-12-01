@@ -22,7 +22,7 @@ async function keysOf(roleCode: string): Promise<string[]> {
   const { rows } = await client.query<{ key: string }>(
     `SELECT p.key FROM core.role_permissions rp
        JOIN core.roles r ON r.id = rp.role_id JOIN core.permissions p ON p.id = rp.permission_id
-      WHERE r.code = $1 ORDER BY p.key`,
+      WHERE r.code = $1 ORDER BY p.key COLLATE "C"`, // byte order, as JS sort()
     [roleCode],
   );
   return rows.map((r) => r.key);

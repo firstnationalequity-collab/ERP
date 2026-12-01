@@ -570,3 +570,16 @@ export async function listRules(auth: AuthContext): Promise<ApprovalRuleSetDto[]
   }
   return [...sets.values()];
 }
+
+/** For module screens and checks: a document's latest approval (id and status), or null when it never had one. */
+export async function latestApprovalOf(
+  q: Queryable,
+  companyId: string,
+  docTable: string,
+  docId: string,
+): Promise<{ id: string; status: ApprovalStatus; docType: string } | null> {
+  const id = (await repo.latestApprovalIds(q, companyId, docTable, [docId])).get(docId);
+  if (!id) return null;
+  const row = await repo.findApproval(q, companyId, id);
+  return row ? { id: row.id, status: row.status, docType: row.docType } : null;
+}

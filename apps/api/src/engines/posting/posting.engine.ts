@@ -69,6 +69,11 @@ export const JournalPostingKeys: Readonly<Partial<Record<PostingEvent, Permissio
   VENDOR_DEBIT_NOTE: 'fin.debit_note.manage',
   // Owner 2026-11-27 (0035): the QC sample is taken out of stock under the QC sampling key.
   QC_SAMPLE: 'qc.result.enter',
+  // M6 task 6 (owner Q13; 0059): the Production Manager's approval of the batch close posts the conversion, the
+  // production variance (owner Q11) and a toll batch's cost of toll manufacturing (owner 2026-12-01).
+  CONVERSION_ABSORB: 'prod.batch.approve_close',
+  PRODUCTION_VARIANCE: 'prod.batch.approve_close',
+  TOLL_BATCH_COST: 'prod.batch.approve_close',
 };
 
 /**
@@ -289,6 +294,14 @@ export interface SubledgerLine {
   narration: string;
   debit: string;
   credit: string;
+}
+
+/**
+ * Read-only: what a production order holds on the accounts a role maps to (debit − credit), e.g. its WIP. Batch close
+ * (M6 task 6; 0059) clears the batch's WIP to zero.
+ */
+export async function productionOrderBalance(q: Queryable, companyId: string, role: AccountRole, orderId: string): Promise<string> {
+  return repo.productionOrderRoleBalance(q, companyId, role, orderId);
 }
 
 /**

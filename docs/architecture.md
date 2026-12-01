@@ -287,6 +287,8 @@ Accounts are not hard-coded: `posting_rules` maps (event, account role, item cat
 | Conversion absorbed at batch close | — | WIP | Labour absorbed; Machine overhead absorbed |
 | FG output verified (checker, `prod.output.verify`) | + FG lot in QUARANTINE at the provisional value (materials issued so far) | FG inventory | WIP |
 | FG cost adjustment at batch close (owner Q8) | Value-only row: lot value + (actual batch cost − value booked at output) | FG inventory (WIP if the batch cost is lower) | WIP (FG inventory if lower) |
+| Batch close, FG lot empty (owner Q11; event `PRODUCTION_VARIANCE`, 0059) | — (the lot is marked closed) | Production variance (placeholder 5500), or WIP if the batch cost is lower | WIP (or production variance) |
+| Toll batch close (owner 2026-12-01; event `TOLL_BATCH_COST`, 0059) | — (the customer's FG lot stays at zero value and is marked closed) | Cost of toll manufacturing (placeholder 5600): ALBERT-supplied material left in WIP + conversion | WIP |
 | Dispatch posted | − FG lot (batch closed) | Cost of goods sold | FG inventory |
 | Customer return received — `SALES_RETURN_RECEIPT` (owner Q9) | + new return lot in HOLD at a returns area; value = original lot's unit cost × returned qty, same rounding (reverses the COGS taken at dispatch). Toll stock: zero value, no journal | FG inventory | Cost of goods sold |
 | Sales invoice (own product) | — | Accounts receivable | Sales revenue; Output sales tax |
@@ -360,6 +362,7 @@ Each module below lists its screens and the rules its services must enforce; end
 - Screens: production orders, release check (shows any material short or not approved), material requirement with potency calculation, issue by scan, stage execution (sign each stage in order; the one signature per batch stage records the line, machine and labour hours, which are the batch's resource hours), output and yield, batch close.
 - Rules: batch number format set in number series (e.g. `AP26-0001`); output/yield has a doer and a checker (§4, owner 2026-11-18): the doer signs (`prod.stage.sign`), a different user verifies (`prod.output.verify`), and only the verification creates the FG lot and posts FG_OUTPUT; stages follow the formula's routing and cannot be signed out of order; yield outside the product's range (e.g. 98–101%) requires a deviation before close.
 - FG expiry (owner 2026-12-01; 0058): an FG item's shelf life is in months; the FG lot's expiry is the last day of the month (mfg month + shelf life months − 1), e.g. mfg 12-2026, 24 months → 30-11-2028. Materials keep shelf life in days.
+- Batch close (0059): the Supervisor submits (`prod.batch.close`, BATCH_CLOSE approval), the Production Manager approves with e-signature; conversion = per signed stage machine h × line machine rate + labour h × line labour rate + overhead % of (machine + labour), at the line's `fin.cost_rates` in force on the close date (Finance Manager, `fin.cost_rate.manage`). The close leaves the batch's WIP at zero. Yield out of range blocks the close until M7 deviations.
 
 ### 7.8 QA
 

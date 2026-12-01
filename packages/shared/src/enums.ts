@@ -397,6 +397,8 @@ export const PostingEvent = [
   'LOT_RETURNED',
   'ROUNDING_DIFFERENCE', // paisa left on an empty lot, swept by the posting engine (owner 18-11-2026; 0016)
   'QC_SAMPLE', // QC sample taken from a lot: Dr QC sample expense / Cr inventory (owner 2026-11-27; 0035)
+  'PRODUCTION_VARIANCE', // batch close with the FG lot empty: conversion + true-up to production variance (owner Q11; 0059)
+  'TOLL_BATCH_COST', // toll batch close: ALBERT material in WIP + conversion to cost of toll manufacturing (owner 2026-12-01; 0059)
 ] as const;
 export type PostingEvent = (typeof PostingEvent)[number];
 
@@ -426,6 +428,8 @@ export const AccountRole = [
   'REJECTION_WRITE_OFF',
   'ROUNDING_DIFFERENCE',
   'QC_SAMPLE_EXPENSE', // QC samples taken out of stock (owner 2026-11-27; 0035). Placeholder account 6400, Finance to confirm
+  'PRODUCTION_VARIANCE', // owner Q11 (2026-11-19): batch cost not absorbed because the FG lot left before close. Placeholder 5500
+  'TOLL_MANUFACTURING_COST', // owner 2026-12-01: cost of toll manufacturing (ALBERT material + conversion of toll batches). Placeholder 5600
 ] as const;
 export type AccountRole = (typeof AccountRole)[number];
 
@@ -458,4 +462,6 @@ export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRo
   LOT_RETURNED: ['ACCOUNTS_PAYABLE', 'INVENTORY', 'PRICE_VARIANCE', 'INPUT_TAX'],
   ROUNDING_DIFFERENCE: ['INVENTORY', 'ROUNDING_DIFFERENCE'],
   QC_SAMPLE: ['QC_SAMPLE_EXPENSE', 'INVENTORY'],
+  PRODUCTION_VARIANCE: ['PRODUCTION_VARIANCE', 'WIP'],
+  TOLL_BATCH_COST: ['TOLL_MANUFACTURING_COST', 'WIP'],
 };
