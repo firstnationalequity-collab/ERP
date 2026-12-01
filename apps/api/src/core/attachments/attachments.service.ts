@@ -261,7 +261,6 @@ export async function listForDocument(auth: AuthContext, recordTable: string, re
   return list(auth, recordTable, recordId);
 }
 
-/** How many files a record has, voided files not counted (for module rules such as "AVL approval needs evidence"). */
 /** Where a stored file is attached and whether it is voided (for a service that cites a file as evidence). */
 export async function attachmentRef(
   q: Queryable,
@@ -275,6 +274,7 @@ export async function attachmentRef(
   return row ? { recordTable: row.recordTable, recordId: row.recordId, voided: row.voidedAt !== null } : undefined;
 }
 
+/** How many files a record has, voided files not counted (for module rules such as "AVL approval needs evidence"). */
 export async function countForDocument(q: Queryable, companyId: string, recordTable: string, recordId: string): Promise<number> {
   const rows = await q
     .select({ id: attachments.id })

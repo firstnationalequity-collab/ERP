@@ -507,6 +507,37 @@ describe('the database refuses the shortcuts (0049)', () => {
         await client.query(confirmSql, [draft.id]);
       }),
     ).rejects.toThrow(/PRICE_MISMATCH/);
+    // A credit check that matches the ledger (the DB's own figures) but says HOLD: the order cannot be CONFIRMED
+    // straight from DRAFT; and a PASS check cannot put an order on credit hold.
+    const ledgerCheck = (orderId: string, result: 'PASS' | 'HOLD') =>
+      client.query(
+        `INSERT INTO sales.credit_checks (order_id, checked_on, credit_limit, open_ar, unbilled_orders, order_amount, exposure, excess, result,
+                                          kind, other_held_amount, exposure_all_released)
+         SELECT o.id, o.order_date, c.credit_limit, f.ar, f.ub, f.amt, f.ar + f.ub + f.amt, greatest(0, f.ar + f.ub + f.amt - c.credit_limit),
+                $2, 'CONFIRM', f.held, f.ar + f.ub + f.amt + f.held
+           FROM sales.sales_orders o
+           JOIN master.customers c ON c.id = o.customer_id
+          CROSS JOIN LATERAL (SELECT sales.open_ar(o.customer_id) AS ar, sales.unbilled_orders(o.customer_id, o.id) AS ub,
+                                     round(o.total_amount * o.exchange_rate, 2) AS amt, sales.held_orders(o.customer_id, o.id) AS held) f
+          WHERE o.id = $1`,
+        [orderId, result],
+      );
+    const over = (await post('se', '/sales/orders', order({ customerId: ids.cust2, lines: [line({ qty: '10000' })] }))).body as Body; // 100,000 > 50,000
+    await expect(
+      inTx('1', async () => {
+        await ledgerCheck(over.id as string, 'HOLD');
+        await history('sales.sales_orders', over.id as string, 'DRAFT', 'CONFIRMED');
+        await client.query(confirmSql, [over.id]);
+      }),
+    ).rejects.toThrow(/CREDIT_LIMIT_EXCEEDED/);
+    await expect(
+      inTx('1', async () => {
+        await ledgerCheck(draft.id as string, 'PASS');
+        await history('sales.sales_orders', draft.id as string, 'DRAFT', 'ON_CREDIT_HOLD');
+        await client.query(confirmSql.replace(`'CONFIRMED'`, `'ON_CREDIT_HOLD'`), [draft.id]);
+      }),
+    ).rejects.toThrow(/CREDIT_LIMIT_EXCEEDED/);
+    expect((await get('se', `/sales/orders/${over.id}`)).body.status).toBe('DRAFT');
     // A held order is not CONFIRMED without its approval; dispatch statuses come with M7.
     await expect(
       inTx('1', async () => {
