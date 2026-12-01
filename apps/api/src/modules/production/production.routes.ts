@@ -7,6 +7,7 @@ import {
   CheckLineClearanceRequest,
   CheckOutputRequest,
   CreateProductionOrderRequest,
+  GenerateBmrRequest,
   IssueMaterialRequest,
   ProductionOrderCancelRequest,
   ProductionOrderListQuery,
@@ -26,6 +27,7 @@ import * as issues from './issues.service';
 import * as stages from './stages.service';
 import * as outputs from './outputs.service';
 import * as closes from './closes.service';
+import * as bmrs from './bmrs.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -106,4 +108,15 @@ r.get('/orders/:id/close', VIEW, asyncHandler(async (req, res) => { res.json(awa
 r.post('/orders/:id/close', requirePermission('prod.batch.close'), once, asyncHandler(async (req, res) => {
   SubmitBatchCloseRequest.parse(req.body ?? {});
   res.json(await closes.submitBatchClose(authOf(req), idOf(req)));
+}));
+
+r.get('/orders/:id/bmr', VIEW, asyncHandler(async (req, res) => {
+  res.json(await bmrs.listBatchRecords(authOf(req), idOf(req)));
+}));
+r.post('/orders/:id/bmr', requirePermission('prod.batch.close'), once, asyncHandler(async (req, res) => {
+  res.status(201).json(await bmrs.generateBatchRecord(authOf(req), idOf(req), GenerateBmrRequest.parse(req.body ?? {})));
+}));
+r.get('/orders/:id/bmr/:docId/pdf', VIEW, asyncHandler(async (req, res) => {
+  const { fileName, bytes } = await bmrs.batchRecordPdf(authOf(req), idOf(req), subId(req, 'docId'));
+  res.attachment(fileName).set('Cache-Control', 'no-store').send(bytes);
 }));

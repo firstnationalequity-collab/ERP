@@ -26,6 +26,7 @@ import { IssuesPanel } from './IssuesPanel';
 import { StagesPanel } from './StagesPanel';
 import { OutputPanel } from './OutputPanel';
 import { ClosePanel } from './ClosePanel';
+import { BatchRecordPanel } from './BatchRecordPanel';
 import { RefSelect } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
 import { formatDate, formatDecimal, toBusinessDate } from '../../lib/format';
@@ -261,6 +262,7 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
           {o.status !== 'PLANNED' && o.status !== 'CANCELLED' && <StagesPanel order={o} />}
           {o.status !== 'PLANNED' && o.status !== 'RELEASED' && o.status !== 'CANCELLED' && <OutputPanel order={o} onChanged={reload} />}
           {o.status !== 'PLANNED' && o.status !== 'RELEASED' && o.status !== 'CANCELLED' && <ClosePanel order={o} onChanged={reload} />}
+          <BatchRecordPanel key={o.id} orderId={o.id} />
           <ReasonModal
             open={cancelling}
             title={`Cancel batch ${o.batchNo}`}
