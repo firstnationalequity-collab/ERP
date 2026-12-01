@@ -393,6 +393,43 @@ describe('rejection without a failed test (owner 2026-11-27; 0038)', () => {
 });
 
 describe('finished goods are QA\'s decision (build-plan M4)', () => {
+  it.each(['APPROVED', 'REJECTED'] as const)('refuses a QC Manager decision of %s on an UNDER_TEST FG lot at the API and database', async (decision) => {
+    const fg = await testedLot({ assay: '100', water: '0.1', complies: true }, { itemId: ids.fg!, fg: true });
+    const rejection = { category: 'DAMAGED_CONTAINER', description: 'Damage found on finished-goods packaging' };
+    const response = decision === 'APPROVED' ? await approve('qcm', fg.lotId) : await reject('qcm', fg.lotId, decision, rejection);
+    expect([response.status, response.body.error.code]).toEqual([422, 'FG_LOT_QA_DECIDES']);
+
+    const actor = users.qcm!;
+    const reason = 'FG disposition guard test';
+    const sign = () => one(
+      `INSERT INTO core.e_signatures (user_id, signer_username, signer_name, meaning, reason, record_table, record_id)
+       SELECT id, username, full_name, $2, $3, 'inv.lots', $4 FROM core.users WHERE id = $1 RETURNING id`,
+      [actor, decision, reason, fg.lotId],
+    );
+    await expect(inTx(actor, async () => {
+      const esignId = await sign();
+      await client.query(
+        `INSERT INTO qc.dispositions (lot_id, sample_request_id, from_status, decision, assay_pct, water_pct, reason, reject_category, reject_description, esign_id)
+         VALUES ($1, $2, 'UNDER_TEST', $3, $4, $5, $6, $7, $8, $9)`,
+        [fg.lotId, fg.requestId, decision, decision === 'APPROVED' ? '100' : null, decision === 'APPROVED' ? '0.1' : null, reason,
+          decision === 'REJECTED' ? rejection.category : null, decision === 'REJECTED' ? rejection.description : null, esignId],
+      );
+    })).rejects.toThrow(/FG_LOT_QA_DECIDES/);
+
+    await expect(inTx(actor, async () => {
+      const esignId = await sign();
+      await client.query(
+        `INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id, esign_id, reason)
+         VALUES ('inv.lots', $1, 'UNDER_TEST', $2, $3, $4, $5)`,
+        [fg.lotId, decision, actor, esignId, reason],
+      );
+      await client.query(`UPDATE inv.lots SET status = $2 WHERE id = $1`, [fg.lotId, decision]);
+    })).rejects.toThrow(decision === 'APPROVED' ? /INVALID_TRANSITION: a fg lot cannot move/ : /FORBIDDEN:.*qa\.batch\.release/);
+
+    expect((await lotRow(fg.lotId)).status).toBe('UNDER_TEST');
+    expect(await requestStatus(fg.requestId)).toBe('SAMPLED');
+  });
+
   it('refuses FG_LOT_QA_DECIDES to approve a passing FG lot or reject one on HOLD after a failure; FG lots are not in the queue', async () => {
     const pass = await sampledLot({ itemId: ids.fg!, fg: true });
     await enter(pass, { assay: '100', water: '0.1', complies: true });

@@ -28,6 +28,7 @@ import {
   type NewLot,
 } from '../../inventory';
 import { postStockJournal, reverseStockJournal, type JournalEntry } from '..';
+import { TEST_TODAY } from '../../../test/clock';
 import { moveLotForTest } from '../../../test/lot-fixtures';
 
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -36,7 +37,7 @@ const acct: Record<string, string> = {};
 const actors: Record<string, Actor> = {};
 let seq = 0;
 let docSeq = 5000;
-const DATE = '2026-11-18';
+const DATE = TEST_TODAY;
 
 const history = (table: string, id: string, from: string | null, to: string, actor = '1') =>
   client.query(`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id) VALUES ($1, $2, $3, $4, $5)`, [
@@ -146,6 +147,15 @@ const closeBatch = (lotId: string, order: string, batchCost: string, who = 'pm')
     return { ...closed, entry: posting?.entry ?? null };
   });
 
+const insertDispatch = (lotId: string) => inTx(actors.store!.userId, async () => {
+  await client.query(
+    `INSERT INTO inv.stock_movements
+       (movement_type, movement_date, lot_id, from_location_id, qty, unit_cost, value, ref_doc_type, ref_doc_id, customer_id)
+     VALUES ('DISPATCH', $1, $2, $3, -1, 10, -10, 'TEST', $4, $5)`,
+    [DATE, lotId, ids.loc, doc(), ids.cust],
+  );
+});
+
 beforeAll(async () => {
   await client.connect();
   await runSeed({ nodeEnv: 'test' });
@@ -252,22 +262,60 @@ describe('FG lot valuation (owner Q8, Option A)', () => {
     await expectGlEqualsLedger();
   });
 
-  it('refuses to dispatch an FG lot before its batch is closed (BATCH_NOT_CLOSED), in the engine and the database', async () => {
+  it('refuses dispatch of an UNDER_TEST FG lot even after batch close, in the engine and the database', async () => {
     const { fg, order } = await producedLot({ fgQty: '5', rmQty: '5', rmCost: '10' });
+    await setLot(fg, 'UNDER_TEST');
+    await closeBatch(fg, order, '50.00');
+    expect(await lotRow(fg)).toMatchObject({ status: 'UNDER_TEST', batch_closed_at: expect.any(Date) });
+    await expect(postWithJournal('store', { type: 'DISPATCH', lotId: fg, qty: '1' }))
+      .rejects.toMatchObject({ code: 'LOT_NOT_RELEASED', details: { status: 'UNDER_TEST' } });
+    await expect(insertDispatch(fg)).rejects.toThrow(/LOT_NOT_RELEASED:.*UNDER_TEST/);
+    expect(await ledger(fg)).toEqual({ qty: '5.0000', value: '50.00' });
+  });
+
+  it('refuses to dispatch a RELEASED FG lot before its batch is closed (BATCH_NOT_CLOSED), in the engine and the database', async () => {
+    const { fg, order } = await producedLot({ fgQty: '5', rmQty: '5', rmCost: '10' });
+    // The lot fixture sets RELEASED to isolate the dispatch guard from the M7 release workflow.
     await setLot(fg, 'UNDER_TEST', 'RELEASED');
+    expect(await lotRow(fg)).toMatchObject({ status: 'RELEASED', batch_closed_at: null });
     await expect(postWithJournal('store', { type: 'DISPATCH', lotId: fg, qty: '1' })).rejects.toMatchObject({ code: 'BATCH_NOT_CLOSED' });
-    await expect(
-      inTx(actors.store!.userId, async () => {
-        await client.query(
-          `INSERT INTO inv.stock_movements (movement_type, movement_date, lot_id, from_location_id, qty, unit_cost, value, ref_doc_type, ref_doc_id, customer_id)
-           VALUES ('DISPATCH', $1, $2, $3, -1, 10, -10, 'TEST', 1, $4)`,
-          [DATE, fg, ids.loc, ids.cust],
-        );
-      }),
-    ).rejects.toThrow(/BATCH_NOT_CLOSED/);
+    await expect(insertDispatch(fg)).rejects.toThrow(/BATCH_NOT_CLOSED/);
+    expect(await ledger(fg)).toEqual({ qty: '5.0000', value: '50.00' });
     await closeBatch(fg, order, '50.00');
     expect((await postWithJournal('store', { type: 'DISPATCH', lotId: fg, qty: '1' })).m.value).toBe('-10.00');
   });
+
+  it.each(['QC_MANAGER', 'PRODUCTION_MANAGER', 'CEO', 'SYSTEM_ADMIN', 'QA_MANAGER'] as const)(
+    'enforces the FG UNDER_TEST to RELEASED database guard for %s', async (role) => {
+      const { fg, order } = await producedLot({ fgQty: '5', rmQty: '5', rmCost: '10' });
+      await setLot(fg, 'UNDER_TEST');
+      await closeBatch(fg, order, '50.00');
+      const actor = await createTestUser({ username: `q_release_${role.toLowerCase()}`, roleCodes: [role] });
+      const release = () => inTx(actor, async () => {
+        const reason = 'FG release guard test';
+        const { rows } = await client.query<{ id: string }>(
+          `INSERT INTO core.e_signatures (user_id, signer_username, signer_name, meaning, reason, record_table, record_id)
+           SELECT id, username, full_name, 'RELEASED', $2, 'inv.lots', $3 FROM core.users WHERE id = $1 RETURNING id`,
+          [actor, reason, fg],
+        );
+        await client.query(
+          `INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id, esign_id, reason)
+           VALUES ('inv.lots', $1, 'UNDER_TEST', 'RELEASED', $2, $3, $4)`,
+          [fg, actor, rows[0]!.id, reason],
+        );
+        await client.query(`UPDATE inv.lots SET status = 'RELEASED' WHERE id = $1`, [fg]);
+      });
+
+      // This exercises the M6 transition key. The QA release workflow and its QC prerequisites are M7.
+      if (role === 'QA_MANAGER') {
+        await release();
+        expect((await lotRow(fg)).status).toBe('RELEASED');
+      } else {
+        await expect(release()).rejects.toThrow(/FORBIDDEN:.*qa\.batch\.release/);
+        expect((await lotRow(fg)).status).toBe('UNDER_TEST');
+      }
+    },
+  );
 
   it('closeBatchCost refuses an actor without prod.batch.approve_close, a non-production lot, a second close; nothing is saved', async () => {
     const { fg, order } = await producedLot({ fgQty: '2', rmQty: '2', rmCost: '10' });
