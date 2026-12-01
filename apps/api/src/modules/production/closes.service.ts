@@ -1,7 +1,7 @@
 // Batch close (build-plan M6 task 6; architecture §4 IN_PROCESS → AWAITING_QA, §6 conversion / FG cost adjustment /
 // actual batch cost; owner Q8, Q11, Q13; owner 2026-12-01 toll batch close; 0059).
 //   Submit (Production Supervisor, prod.batch.close): IN_PROCESS batch with a VERIFIED output in its yield range
-//   (YIELD_OUT_OF_RANGE until deviations exist, M7), every issue verified (DISPENSING_NOT_VERIFIED) and a cost rate in
+//   (YIELD_OUT_OF_RANGE unless a matching deviation is closed), every issue verified (DISPENSING_NOT_VERIFIED) and a cost rate in
 //   force today for every line it ran on (COST_RATE_MISSING); opens the BATCH_CLOSE approval (one open at a time).
 //   Approve (Production Manager in the approvals inbox, e-signature APPROVED, prod.batch.approve_close; never the
 //   requester): one transaction
@@ -40,6 +40,7 @@ import {
 import { postJournal, postStockJournal, productionOrderBalance, type JournalLineInput } from '../../engines/posting';
 import { costRatesOn, type CostRateInForce } from '../finance/cost-rates.service';
 import { productionLineRefs } from '../masters/production-refs.service';
+import { hasClosedYieldDeviation } from '../qa/deviations.service';
 import { PROD_ORDER_DOC, PRODUCTION_ORDER_TABLE, ProductionOrderMoves } from './orders.service';
 import * as repo from './production.repo';
 
@@ -328,7 +329,7 @@ async function costBatch(q: Queryable, companyId: string, order: repo.Production
   if (unverified > 0) {
     problems.push({ code: 'DISPENSING_NOT_VERIFIED', message: `${unverified} material issue(s) of batch ${order.batchNo} wait for the dispensing checker` });
   }
-  if (output && !output.yieldInRange) {
+  if (output && !output.yieldInRange && !(await hasClosedYieldDeviation(q, companyId, order.id))) {
     problems.push({
       code: 'YIELD_OUT_OF_RANGE',
       message: `Yield ${output.yieldPct} % is outside ${output.yieldMinPct}–${output.yieldMaxPct} %; a deviation is needed before close`,

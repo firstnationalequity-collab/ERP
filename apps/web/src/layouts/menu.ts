@@ -37,6 +37,8 @@ export const MENU: MenuEntry[] = [
   { key: 'qc-oos', label: 'OOS investigations', path: '/qc/oos', group: 'Quality control', anyOf: ['qc.view'] },
   { key: 'qc-coas', label: 'Certificates of analysis', path: '/qc/coas', group: 'Quality control', anyOf: ['qc.view'] },
   { key: 'qa-expired', label: 'Expired lots', path: '/qa/expired-lots', group: 'Quality assurance', anyOf: ['qa.view'] },
+  { key: 'qa-deviations', label: 'Deviations', path: '/qa/deviations', group: 'Quality assurance', anyOf: ['qa.view'] },
+  { key: 'qa-batch-release', label: 'Batch release queue', path: '/qa/batches', group: 'Quality assurance', anyOf: ['qa.view'] },
   { key: 'items', label: 'Items', path: '/master/items', group: 'Masters', anyOf: ['master.view'] },
   { key: 'formulas', label: 'Master formulas', path: '/master/formulas', group: 'Masters', anyOf: ['master.view'] },
   { key: 'products', label: 'Products', path: '/master/products', group: 'Masters', anyOf: ['master.view'] },

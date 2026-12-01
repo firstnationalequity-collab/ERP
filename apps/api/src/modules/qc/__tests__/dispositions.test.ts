@@ -424,7 +424,7 @@ describe('finished goods are QA\'s decision (build-plan M4)', () => {
         [fg.lotId, decision, actor, esignId, reason],
       );
       await client.query(`UPDATE inv.lots SET status = $2 WHERE id = $1`, [fg.lotId, decision]);
-    })).rejects.toThrow(decision === 'APPROVED' ? /INVALID_TRANSITION: a fg lot cannot move/ : /FORBIDDEN:.*qa\.batch\.release/);
+    })).rejects.toThrow(decision === 'APPROVED' ? /INVALID_TRANSITION: a fg lot cannot move/ : /FORBIDDEN:.*qa\.lot\.reject_fg/);
 
     expect((await lotRow(fg.lotId)).status).toBe('UNDER_TEST');
     expect(await requestStatus(fg.requestId)).toBe('SAMPLED');

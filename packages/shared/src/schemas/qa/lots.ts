@@ -2,7 +2,7 @@
 // finished-goods or return lot with an e-signature (meaning REJECTED), reason category EXPIRED, before the witnessed
 // disposal. M7 adds HOLD → REJECTED and release. Rules mirror apps/api/src/db/migrations/0042_expired_lots_lot_move_keys.sql.
 import { z } from 'zod';
-import { QaRejectCategory, type LotStatus } from '../../enums';
+import type { QaRejectCategory, LotStatus } from '../../enums';
 import { ESignRequest } from '../core/esign';
 
 export const QaLotListQuery = z.object({
@@ -14,7 +14,7 @@ export type QaLotListQuery = z.infer<typeof QaLotListQuery>;
 
 export const QaRejectLotRequest = z
   .object({
-    category: z.enum(QaRejectCategory),
+    category: z.literal('EXPIRED'),
     description: z.string().trim().min(10, 'Describe what was found (at least 10 characters)').max(2000).optional(),
     signature: ESignRequest,
   })

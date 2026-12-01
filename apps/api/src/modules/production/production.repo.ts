@@ -67,6 +67,17 @@ export async function findOrder(q: Queryable, companyId: string, id: string): Pr
   return row;
 }
 
+export async function ordersByIds(q: Queryable, companyId: string, ids: string[]): Promise<ProductionOrderRow[]> {
+  if (!ids.length) return [];
+  return q.select().from(productionOrders).where(and(eq(productionOrders.companyId, companyId), inArray(productionOrders.id, ids)));
+}
+
+export async function awaitingQa(q: Queryable, companyId: string): Promise<ProductionOrderRow[]> {
+  return q.select().from(productionOrders)
+    .where(and(eq(productionOrders.companyId, companyId), eq(productionOrders.status, 'AWAITING_QA')))
+    .orderBy(asc(productionOrders.id));
+}
+
 export async function lockOrder(tx: Tx, companyId: string, id: string): Promise<ProductionOrderRow | undefined> {
   const [row] = await tx
     .select()

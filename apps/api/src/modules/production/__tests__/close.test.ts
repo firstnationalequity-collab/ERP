@@ -19,9 +19,10 @@ import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import { runSeed } from '../../../db/seed/run';
 import { addDays, companyToday } from '../../../core/dates';
 import { type Actor } from '../../../core/transition/transition';
-import { createLot, postMovement } from '../../../engines/inventory';
+import { createLot, createReturnLot, postMovement } from '../../../engines/inventory';
 import { postStockJournal } from '../../../engines/posting';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { moveLotForTest } from '../../../test/lot-fixtures';
 import { stageCost } from '../closes.service';
 
 const app = createApp();
@@ -31,6 +32,7 @@ const userIds: Record<string, string> = {};
 const ids: Record<string, string> = {};
 const TODAY = companyToday();
 let seq = 0;
+let sampleSequence = 0;
 
 type Body = Record<string, unknown>;
 const call = (method: 'get' | 'post' | 'put' | 'patch', who: string, url: string, body?: unknown) => {
@@ -144,14 +146,43 @@ async function runBatch(productId: string, issues: [string, string][], line = id
   return { order: o.body.id, batchNo: o.body.batchNo };
 }
 /** Records (op) and verifies (sup2) the output. */
-async function output(order: string, qty: string): Promise<void> {
-  const rec = await post('op', `/prod/orders/${order}/outputs`, { qty, locationId: ids.fgLoc, signature: sign('PERFORMED', 'Counted at packing') });
+async function output(order: string, qty: string, doer = 'op', checker = 'sup2'): Promise<void> {
+  const rec = await post(doer, `/prod/orders/${order}/outputs`, { qty, locationId: ids.fgLoc, signature: sign('PERFORMED', 'Counted at packing') });
   expectOk(rec, 201);
-  expectOk(await post('sup2', `/prod/orders/${order}/outputs/${rec.body.outputs[0].id}/verify`, { signature: sign('REVIEWED', 'Count checked') }));
+  expectOk(await post(checker, `/prod/orders/${order}/outputs/${rec.body.outputs[0].id}/verify`, { signature: sign('REVIEWED', 'Count checked') }));
 }
 const submit = (who: string, order: string) => post(who, `/prod/orders/${order}/close`, {});
 const decide = (who: string, approvalId: string, action: 'approve' | 'reject', reason = 'Batch record checked') =>
   post(who, `/core/approvals/${approvalId}/${action}`, { signature: sign(action === 'approve' ? 'APPROVED' : 'REJECTED', reason) });
+
+async function approveFgSpec(itemId: string): Promise<void> {
+  const spec = await post('qc', '/qc/specs', { itemId });
+  expectOk(spec, 201);
+  expectOk(await call('put', 'qc', `/qc/specs/${spec.body.id}/tests`, {
+    tests: [{ name: 'FG identification', resultType: 'TEXT', textLimit: 'Matches reference' }],
+  }));
+  expectOk(await post('qc', `/qc/specs/${spec.body.id}/submit`));
+  expectOk(await post('qcm', `/qc/specs/${spec.body.id}/approve`, { signature: sign('APPROVED') }));
+}
+
+async function sampleOutput(lotId: string): Promise<{ requestId: string; specTestId: string }> {
+  const requestId = await one('SELECT id FROM qc.sample_requests WHERE lot_id = $1', [lotId]);
+  const taken = await request(app).post(`/api/v1/qc/samples/${requestId}/take`)
+    .set('Authorization', `Bearer ${tokens.qc}`).set('Idempotency-Key', `m7-sample-${++sampleSequence}`)
+    .send({ locationId: ids.fgLoc, testQty: '1' });
+  expectOk(taken);
+  return { requestId, specTestId: taken.body.tests[0].id as string };
+}
+
+const enterFgResult = (sample: Awaited<ReturnType<typeof sampleOutput>>, complies = true, analyst = 'qc') => post(analyst, `/qc/samples/${sample.requestId}/results`, {
+  results: [{ specTestId: sample.specTestId, textValue: complies ? 'Matches reference' : 'Unexpected result', complies }],
+});
+const reviewFgResult = (requestId: string, who = 'qcm') =>
+  post(who, `/qc/samples/${requestId}/review`, { signature: sign('REVIEWED') });
+const qaRelease = (order: string, who = 'qam') =>
+  post(who, `/qa/batches/${order}/release`, { signature: sign('RELEASED', 'QA reviewed the complete record') });
+const qaReject = (order: string, who = 'qam') =>
+  post(who, `/qa/batches/${order}/reject`, { signature: sign('REJECTED', 'QA rejects the finished goods') });
 
 /** The batch's journal lines of an event: [account code, debit, credit]. */
 const journal = async (order: string, event: string) =>
@@ -201,6 +232,12 @@ beforeAll(async () => {
     ['ipqa', ['QA_OFFICER']],
     ['admin', ['SYSTEM_ADMIN']],
     ['qc', ['QC_ANALYST']],
+    ['qcm', ['QC_MANAGER']],
+    ['qaReviewer', ['QA_MANAGER', 'QC_MANAGER']],
+    ['qaOutputDoer', ['QA_MANAGER', 'PRODUCTION_OPERATOR']],
+    ['qaOutputChecker', ['QA_MANAGER', 'PRODUCTION_SUPERVISOR']],
+    ['qaCloser', ['QA_MANAGER', 'PRODUCTION_MANAGER']],
+    ['qaAnalyst', ['QA_MANAGER', 'QC_ANALYST']],
     ['wm', ['WAREHOUSE_MANAGER']],
     ['store', ['STOREKEEPER']],
     ['fm', ['FINANCE_MANAGER']],
@@ -262,7 +299,9 @@ describe('batch manufacturing record', () => {
   beforeAll(async () => {
     const api = await item('API-BMR', 'API', ids.kg!);
     const filler = await item('FILLER-BMR', 'EXCIPIENT', ids.kg!);
-    ids.bmrProduct = await product(await item('FG-BMR', 'FG', ids.tab!, 24));
+    const fgItem = await item('FG-BMR', 'FG', ids.tab!, 24);
+    ids.bmrProduct = await product(fgItem);
+    await approveFgSpec(fgItem);
     await approvedFormula(ids.bmrProduct, [
       { itemId: api, qtyPerBatch: '10', uomId: ids.kg, isApi: true, assayBasis: 'AS_IS' },
       { itemId: filler, qtyPerBatch: '50', uomId: ids.kg, isFiller: true },
@@ -377,18 +416,17 @@ describe('batch manufacturing record', () => {
   });
 
   it('freezes versions after QA release and leaves the issued PDF readable', async () => {
-    const { order } = await batch();
+    const { order, batchNo } = await batch();
     await output(order, '990');
+    const sample = await sampleOutput((await lotOf(batchNo)).id);
+    expectOk(await enterFgResult(sample));
+    expectOk(await reviewFgResult(sample.requestId));
     const generated = await create(order);
     expectOk(generated, 201);
     const submitted = await submit('sup', order);
     expectOk(submitted);
     expectOk(await decide('pdm', submitted.body.approvalId, 'approve'));
-    // The QA release action is M7. Model its terminal batch status with a QA actor and status history.
-    await inTx(userIds.qam!, async () => {
-      await history('prod.production_orders', order, 'AWAITING_QA', 'RELEASED_FOR_SALE', userIds.qam);
-      await client.query(`UPDATE prod.production_orders SET status = 'RELEASED_FOR_SALE' WHERE id = $1`, [order]);
-    });
+    expectOk(await qaRelease(order));
     expectError(await create(order, 'QA released the batch'), 409, 'INVALID_TRANSITION');
     await expect(inTx(userIds.sup!, () => client.query(
       `UPDATE prod.batch_records SET status = 'SUPERSEDED' WHERE id = $1`, [generated.body.id],
@@ -434,6 +472,201 @@ describe('batch manufacturing record', () => {
       await client.query(`UPDATE prod.batch_records SET status = 'SUPERSEDED' WHERE id = $1`, [recordId]);
     })).rejects.toThrow(/superseding a BMR requires a new version/);
     expect((await get('op', bmr(order))).body.items).toMatchObject([{ id: recordId, status: 'CURRENT' }]);
+  });
+
+  it('reviews and independently closes a yield deviation, then releases and dispatches the batch with reviewed QC and a current BMR', async () => {
+    const { order, batchNo } = await batch();
+    await output(order, '950');
+    const lot = await lotOf(batchNo);
+    const sample = await sampleOutput(lot.id);
+    expectOk(await enterFgResult(sample));
+    expectOk(await reviewFgResult(sample.requestId));
+    expectError(await submit('sup', order), 422, 'YIELD_OUT_OF_RANGE');
+    const process = await post('pdm', '/qa/deviations', {
+      orderId: order, category: 'PROCESS', description: 'Separate process observation',
+    });
+    expectOk(process, 201);
+    const unrelated = `/qa/deviations/${process.body.id}`;
+    expectOk(await post('ipqa', `${unrelated}/review`, { impactAssessment: 'No additional quality impact', capa: 'Observe next run' }));
+    expectOk(await post('qam', `${unrelated}/close`, { signature: sign('APPROVED') }));
+    expectError(await submit('sup', order), 422, 'YIELD_OUT_OF_RANGE');
+    const deviation = await post('pdm', '/qa/deviations', {
+      orderId: order, lotId: lot.id, category: 'YIELD_OUT_OF_RANGE', description: 'Recorded packing yield was 95 percent',
+    });
+    expectOk(deviation, 201);
+    expect(deviation.body).toMatchObject({ docNo: expect.stringMatching(/^DEV-\d{4}-\d{5}$/), status: 'OPEN' });
+    const dev = `/qa/deviations/${deviation.body.id}`;
+    expectError(await post('qam', `${dev}/close`, { signature: sign('APPROVED') }), 409, 'INVALID_TRANSITION');
+    expectError(await submit('sup', order), 422, 'YIELD_OUT_OF_RANGE');
+    const review = await post('ipqa', `${dev}/review`, {
+      impactAssessment: 'Reviewed reconciliation and batch quality', capa: 'Verify packing setup before the next run',
+    });
+    expectOk(review);
+    expect(review.body.status).toBe('UNDER_REVIEW');
+    expectError(await post('pdm', `${dev}/close`, { signature: sign('APPROVED') }), 403, 'FORBIDDEN');
+    expectError(await submit('sup', order), 422, 'YIELD_OUT_OF_RANGE');
+    expectOk(await post('qam', `${dev}/close`, { signature: sign('APPROVED', 'Yield investigated and accepted') }));
+    await expect(inTx(userIds.qam!, () => client.query(`UPDATE qa.deviations SET conclusion = 'Edited' WHERE id = $1`, [deviation.body.id])))
+      .rejects.toThrow(/RECORD_LOCKED/);
+    const submitted = await submit('sup', order);
+    expectOk(submitted);
+    expectOk(await decide('pdm', submitted.body.approvalId, 'approve'));
+    expectError(await qaRelease(order), 422, 'BMR_REQUIRED');
+    await expect(moveLotForTest(lot.id, 'RELEASED')).rejects.toThrow(/BMR_REQUIRED/);
+    const spy = vi.spyOn(pdfmake, 'createPdf');
+    try {
+      expectOk(await create(order), 201);
+      const contents = JSON.stringify(spy.mock.calls[0]![0].content);
+      for (const value of [deviation.body.docNo, 'YIELD_OUT_OF_RANGE', 'CLOSED', 'Yield investigated and accepted']) {
+        expect(contents).toContain(value);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await get('qam', '/qa/batches')).body).toContainEqual(expect.objectContaining({
+      orderId: order, checks: expect.objectContaining({ batchClosed: true, currentBmr: true, deviationsClosed: true, allReviewed: true }),
+    }));
+    const released = await qaRelease(order);
+    expectOk(released);
+    expect(released.body).toMatchObject({ status: 'RELEASED_FOR_SALE', lotStatus: 'RELEASED' });
+    const customer = await inTx('1', async () => {
+      const id = await one(`INSERT INTO master.customers (code,name,ntn,status) VALUES ('M7-DSP','M7 Dispatch','7654321','ACTIVE') RETURNING id`);
+      await history('master.customers', id, null, 'ACTIVE');
+      return id;
+    });
+    const store = await actorOf('store');
+    await withTransaction({ userId: store.userId, companyId: '1' }, async (tx) => {
+      const movement = await postMovement(tx, store, {
+        type: 'DISPATCH', lotId: lot.id, locationId: ids.fgLoc!, qty: '2', customerId: customer,
+        date: TODAY, refDocType: 'TEST_DELIVERY', refDocId: order,
+      });
+      expect(movement.qty).toBe('-2.0000');
+      await postStockJournal(tx, store, { movements: [movement], narration: 'QA released dispatch' });
+      const firstReturn = await createReturnLot(tx, store, { originalLotId: lot.id });
+      const secondReturn = await createReturnLot(tx, store, { originalLotId: lot.id });
+      ids.m7Return1 = firstReturn.id;
+      ids.m7Return2 = secondReturn.id;
+    });
+    expectError(await post('qam', `/qa/return-lots/${ids.m7Return1}/release`, { signature: sign('RELEASED', '') }), 400, 'VALIDATION_FAILED');
+    const accepted = await post('qam', `/qa/return-lots/${ids.m7Return1}/release`, { signature: sign('RELEASED', 'Reviewed return condition') });
+    expectOk(accepted);
+    expect(accepted.body.lotStatus).toBe('RELEASED');
+    const rejected = await post('qam', `/qa/return-lots/${ids.m7Return2}/reject`, { signature: sign('REJECTED') });
+    expectOk(rejected);
+    expect(rejected.body.lotStatus).toBe('REJECTED');
+    await glEqualsLedger();
+  });
+
+  it('refuses false QA release checklists, unclosed batch in the DB, and a QC signer acting as QA', async () => {
+    const { order, batchNo } = await batch();
+    await output(order, '990');
+    const lot = await lotOf(batchNo);
+    const sample = await sampleOutput(lot.id);
+    expectError(await qaRelease(order, 'qcm'), 403, 'FORBIDDEN');
+    expectError(await qaRelease(order), 422, 'BATCH_NOT_CLOSED');
+    await expect(inTx(userIds.qam!, async () => {
+      const signature = await one(
+        `INSERT INTO core.e_signatures (user_id, signer_username, signer_name, meaning, reason, record_table, record_id)
+         SELECT id, username, full_name, 'RELEASED', 'Release review', 'inv.lots', $2 FROM core.users WHERE id = $1 RETURNING id`,
+        [userIds.qam, lot.id],
+      );
+      await client.query(
+        `INSERT INTO core.status_history (entity_table,entity_id,from_status,to_status,actor_id,esign_id)
+         VALUES ('inv.lots',$1,'UNDER_TEST','RELEASED',$2,$3)`, [lot.id, userIds.qam, signature],
+      );
+      await client.query(`UPDATE inv.lots SET status = 'RELEASED' WHERE id = $1`, [lot.id]);
+    })).rejects.toThrow(/BATCH_NOT_CLOSED/);
+    const submitted = await submit('sup', order);
+    expectOk(submitted);
+    expectOk(await decide('pdm', submitted.body.approvalId, 'approve'));
+    const open = await post('qaReviewer', '/qa/deviations', { orderId: order, category: 'PROCESS', description: 'Unexpected process observation' });
+    expectOk(open, 201);
+    expectError(await qaRelease(order), 422, 'OPEN_DEVIATIONS');
+    await expect(moveLotForTest(lot.id, 'RELEASED')).rejects.toThrow(/OPEN_DEVIATIONS/);
+    expectOk(await post('ipqa', `/qa/deviations/${open.body.id}/review`, { impactAssessment: 'No batch quality impact found', capa: 'Observe next run' }));
+    expectError(await post('qaReviewer', `/qa/deviations/${open.body.id}/close`, { signature: sign('APPROVED') }), 403, 'SEGREGATION_OF_DUTIES');
+    expectOk(await post('qam', `/qa/deviations/${open.body.id}/close`, { signature: sign('APPROVED') }));
+    expectOk(await create(order), 201);
+    expectError(await qaRelease(order), 422, 'QC_RESULTS_INCOMPLETE');
+    await expect(moveLotForTest(lot.id, 'RELEASED')).rejects.toThrow(/QC_RESULTS_INCOMPLETE/);
+    expectOk(await enterFgResult(sample));
+    expectError(await qaRelease(order), 422, 'QC_RESULTS_NOT_REVIEWED');
+    await expect(moveLotForTest(lot.id, 'RELEASED')).rejects.toThrow(/QC_RESULTS_NOT_REVIEWED/);
+    expectOk(await reviewFgResult(sample.requestId, 'qaReviewer'));
+    expectError(await qaRelease(order, 'qaReviewer'), 403, 'SEGREGATION_OF_DUTIES');
+    expectOk(await qaRelease(order));
+  });
+
+  it('refuses release while OOS is open and lets QA reject the batch after investigation', async () => {
+    const { order, batchNo } = await batch();
+    await output(order, '990');
+    const sample = await sampleOutput((await lotOf(batchNo)).id);
+    expectOk(await enterFgResult(sample, false));
+    expectOk(await reviewFgResult(sample.requestId));
+    const submitted = await submit('sup', order);
+    expectOk(submitted);
+    expectOk(await decide('pdm', submitted.body.approvalId, 'approve'));
+    expectOk(await create(order), 201);
+    expectError(await qaRelease(order), 422, 'OOS_OPEN');
+    expectError(await qaReject(order), 422, 'OOS_OPEN');
+    const oos = await one('SELECT id FROM qc.oos_investigations WHERE sample_request_id = $1', [sample.requestId]);
+    expectOk(await post('qcm', `/qc/oos/${oos}/close`, { outcome: 'CONFIRMED', signature: sign('APPROVED', 'Failure confirmed by investigation') }));
+    expectError(await qaRelease(order), 422, 'QC_TEST_FAILED');
+    const rejected = await qaReject(order);
+    expectOk(rejected);
+    expect(rejected.body).toMatchObject({ status: 'REJECTED', lotStatus: 'REJECTED' });
+  });
+
+  it('keeps the lot on HOLD after invalidation and retest until the independent QA decision', async () => {
+    const { order, batchNo } = await batch();
+    await output(order, '990');
+    const lot = await lotOf(batchNo);
+    const sample = await sampleOutput(lot.id);
+    expectOk(await enterFgResult(sample, false));
+    expectOk(await reviewFgResult(sample.requestId));
+    const submitted = await submit('sup', order);
+    expectOk(submitted);
+    expectOk(await decide('pdm', submitted.body.approvalId, 'approve'));
+    expectOk(await create(order), 201);
+    const oos = await one('SELECT id FROM qc.oos_investigations WHERE sample_request_id = $1', [sample.requestId]);
+    expectOk(await post('qcm', `/qc/oos/${oos}/close`, {
+      outcome: 'INVALIDATED', causeCategory: 'LAB_ERROR', causeDescription: 'The original reference standard was incorrect',
+      signature: sign('APPROVED', 'Invalidated with documented cause'),
+    }));
+    expectError(await qaRelease(order), 422, 'QC_RESULTS_INCOMPLETE');
+    const failed = await one('SELECT id FROM qc.results WHERE sample_request_id = $1', [sample.requestId]);
+    expectOk(await post('qc', `/qc/samples/${sample.requestId}/results/${failed}/retest`, {
+      textValue: 'Matches reference', complies: true, reason: 'Retest using the correct reference standard',
+    }));
+    expectError(await qaRelease(order), 422, 'QC_RESULTS_NOT_REVIEWED');
+    expectOk(await reviewFgResult(sample.requestId));
+    expect((await get('qam', '/qa/batches')).body).toContainEqual(expect.objectContaining({ orderId: order, lotStatus: 'HOLD' }));
+    expectOk(await qaRelease(order));
+    const history = await client.query(`SELECT from_status, to_status, actor_id FROM core.status_history
+      WHERE entity_table = 'inv.lots' AND entity_id = $1 AND to_status IN ('UNDER_TEST','RELEASED') ORDER BY id`, [lot.id]);
+    expect(history.rows.slice(-2)).toEqual([
+      { from_status: 'HOLD', to_status: 'UNDER_TEST', actor_id: userIds.qam },
+      { from_status: 'UNDER_TEST', to_status: 'RELEASED', actor_id: userIds.qam },
+    ]);
+  });
+
+  it.each([
+    ['the output doer', 'qaOutputDoer'],
+    ['the output checker', 'qaOutputChecker'],
+    ['the batch close approver', 'qaCloser'],
+    ['the QC analyst', 'qaAnalyst'],
+  ] as const)('refuses %s as the QA releaser', async (_label, actor) => {
+    const { order, batchNo } = await batch();
+    await output(order, '990', actor === 'qaOutputDoer' ? actor : 'op', actor === 'qaOutputChecker' ? actor : 'sup2');
+    const sample = await sampleOutput((await lotOf(batchNo)).id);
+    expectOk(await enterFgResult(sample, true, actor === 'qaAnalyst' ? actor : 'qc'));
+    expectOk(await reviewFgResult(sample.requestId));
+    const submitted = await submit('sup', order);
+    expectOk(submitted);
+    expectOk(await decide(actor === 'qaCloser' ? actor : 'pdm', submitted.body.approvalId, 'approve'));
+    expectOk(await create(order), 201);
+    expectError(await qaRelease(order, actor), 403, 'SEGREGATION_OF_DUTIES');
+    expectOk(await qaRelease(order));
   });
 });
 

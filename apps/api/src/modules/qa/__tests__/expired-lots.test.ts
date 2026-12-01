@@ -10,10 +10,12 @@ import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { systemContext, withTransaction } from '../../../db/client';
 import { runSeed } from '../../../db/seed/run';
-import { companyToday } from '../../../core/dates';
+import { companyToday, setTestToday } from '../../../core/dates';
+import { resetTestToday } from '../../../test/clock';
+import { batchReleaseFixture } from '../../../test/batch-release-fixtures';
 import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import type { Actor, TransitionMap } from '../../../core/transition/transition';
-import { createLot, createReturnLot, fgUnitCost, LotDateMoves, LotDisposalMoves, postMovement } from '../../../engines/inventory';
+import { createLot, createReturnLot, LotDateMoves, LotDisposalMoves, postMovement } from '../../../engines/inventory';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { moveLotForTest } from '../../../test/lot-fixtures';
 import { runLotDateSweep } from '../../../jobs/lot-dates.job';
@@ -103,16 +105,15 @@ async function materialLot(expiryDate: string): Promise<string> {
   });
 }
 
-/** An FG output lot with 10 in stock, walked to RELEASED (QA release is M7: test fixture by the key holder). */
+/** Release before expiry through the M7 workflow, then restore the date so the nightly job can expire it. */
 async function releasedFgLot(expiryDate: string): Promise<string> {
-  const a = actors.sup!;
-  const id = await withTransaction({ userId: a.userId, companyId: '1' }, async (tx) => {
-    const lot = await createLot(tx, a, { source: 'PRODUCTION_OUTPUT', itemId: ids.fg!, lotNo: `XF-${++seq}`, unitCost: fgUnitCost('100.00', '10'), expiryDate });
-    await postMovement(tx, a, { type: 'OUTPUT', lotId: lot.id, locationId: ids.loc1!, qty: '10', date: TODAY, refDocType: 'PROD_ORDER', refDocId: String(seq), value: '100.00' });
-    return lot.id;
-  });
-  await moveLotForTest(id, 'UNDER_TEST', 'RELEASED');
-  return id;
+  const past = expiryDate <= TODAY;
+  if (past) setTestToday('2026-10-15');
+  try {
+    return (await batchReleaseFixture({ locationId: ids.loc1!, quantity: '10', value: '100.00', shelfLifeMonths: past ? 1 : 24 })).lotId;
+  } finally {
+    if (past) resetTestToday();
+  }
 }
 
 beforeAll(async () => {

@@ -13,7 +13,9 @@ import type { AuthContext } from '../../../core/auth/auth.service';
 import { PROOF_TTL_MS, verifyWitness, type SignatureProof } from '../../../core/esign/esign.service';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { rejectLotForTest, moveLotForTest } from '../../../test/lot-fixtures';
-import { companyToday } from '../../../core/dates';
+import { companyToday, setTestToday } from '../../../core/dates';
+import { resetTestToday } from '../../../test/clock';
+import { batchReleaseFixture, closeFixtureBatch, releaseFixtureBatch, tryEarlyFixtureRelease } from '../../../test/batch-release-fixtures';
 import {
   allocateFefo,
   closeBatchCost,
@@ -337,14 +339,18 @@ describe('postMovement', () => {
     await setLot(fg.id, 'UNDER_TEST');
     // Refused by the engine first (its details name the status), the database refuses it again (0014).
     await expect(post({ type: 'DISPATCH', lotId: fg.id, qty: '1' })).rejects.toMatchObject({ code: 'LOT_NOT_RELEASED', details: { status: 'UNDER_TEST' } });
-    await setLot(fg.id, 'RELEASED');
-    // Owner Q8: not before its batch is closed (output already at the batch cost: no adjustment).
-    await expect(post({ type: 'DISPATCH', lotId: fg.id, qty: '1' })).rejects.toMatchObject({ code: 'BATCH_NOT_CLOSED' });
+    const batch = await batchReleaseFixture({ locationId: ids.loc1!, quantity: '3', value: '1000.00', state: 'IN_PROCESS' });
+    const early = await tryEarlyFixtureRelease(batch.orderId);
+    expect([early.status, early.body.error.code]).toEqual([422, 'BATCH_NOT_CLOSED']);
+    await expect(setLot(batch.lotId, 'RELEASED')).rejects.toThrow(/BATCH_NOT_CLOSED/);
     const closed = await as('pm', (tx, a) => closeBatchCost(tx, a, { lotId: fg.id, batchCost: '1000.00', date: '2026-11-18', refDocType: 'PROD_ORDER', refDocId: '1' }));
     expect(closed.adjustment).toBeNull();
-    expect((await post({ type: 'DISPATCH', lotId: fg.id, qty: '1' })).value).toBe('-333.33');
-    expect((await post({ type: 'DISPATCH', lotId: fg.id, qty: '2' })).value).toBe('-666.67');
-    expect(await ledger(fg.id)).toEqual({ qty: '0.0000', value: '0.00' });
+    await expect(post({ type: 'DISPATCH', lotId: fg.id, qty: '1' })).rejects.toMatchObject({ code: 'LOT_NOT_RELEASED', details: { status: 'UNDER_TEST' } });
+    await closeFixtureBatch(batch.orderId);
+    await releaseFixtureBatch(batch.orderId);
+    expect((await post({ type: 'DISPATCH', lotId: batch.lotId, qty: '1' })).value).toBe('-333.33');
+    expect((await post({ type: 'DISPATCH', lotId: batch.lotId, qty: '2' })).value).toBe('-666.67');
+    expect(await ledger(batch.lotId)).toEqual({ qty: '0.0000', value: '0.00' });
   });
 
   it('moves customer-owned stock at zero value (rule 12)', async () => {
@@ -766,10 +772,14 @@ describe('expiry at use, before the nightly job runs (owner 2026-11-27)', () => 
   });
 
   it('a RELEASED FG lot past its expiry is not dispatched, whatever its status (service + DB)', async () => {
-    const fg = await lot({ source: 'PRODUCTION_OUTPUT', itemId: ids.fg, unitCost: fgUnitCost('100.00', '10'), expiryDate: yesterday }, 'sup');
-    await post({ type: 'OUTPUT', lotId: fg.id, qty: '10', value: '100.00' });
-    await as('pm', (tx, a) => closeBatchCost(tx, a, { lotId: fg.id, batchCost: '100.00', date: '2026-11-18', refDocType: 'PROD_ORDER', refDocId: '7' }));
-    await setLot(fg.id, 'UNDER_TEST', 'RELEASED');
+    setTestToday('2026-11-15');
+    let lotId: string;
+    try {
+      ({ lotId } = await batchReleaseFixture({ locationId: ids.loc1!, quantity: '10', value: '100.00', shelfLifeMonths: 1 }));
+    } finally {
+      resetTestToday();
+    }
+    const fg = { id: lotId };
     await expect(post({ type: 'DISPATCH', lotId: fg.id, qty: '1' })).rejects.toMatchObject({ code: 'LOT_EXPIRED', details: { status: 'RELEASED' } });
     await expect(
       raw(

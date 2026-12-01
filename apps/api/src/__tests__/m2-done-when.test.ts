@@ -18,7 +18,8 @@ import { permissionKeysForUser } from '../core/auth/auth.repo';
 import type { Actor } from '../core/transition/transition';
 import { verifyWitness } from '../core/esign/esign.service';
 import { createTestUser, TEST_PASSWORD } from '../test/factories';
-import { rejectLotForTest, moveLotForTest } from '../test/lot-fixtures';
+import { rejectLotForTest } from '../test/lot-fixtures';
+import { batchReleaseFixture } from '../test/batch-release-fixtures';
 import {
   closeBatchCost,
   closeDisposedLot,
@@ -68,7 +69,6 @@ const as = <T>(who: string, work: (tx: Tx, actor: Actor) => Promise<T>) =>
   withTransaction({ userId: actors[who]!.userId, companyId: '1' }, (tx) => work(tx, actors[who]!));
 
 /** Walks a lot as a holder of each move's key (0042; test/lot-fixtures.ts). */
-const setLot = moveLotForTest;
 
 const doc = () => String(++docSeq);
 /** DISPATCH and SALES_RETURN name a customer (0018): the toll customer for its own stock, else CUST1. */
@@ -214,6 +214,7 @@ beforeAll(async () => {
       ]);
     }
   });
+  ids.releasedOwnFg = (await batchReleaseFixture({ locationId: ids.loc1!, quantity: '1000', value: '3000.00', batchSequence: 1 })).lotId;
 });
 
 afterAll(async () => {
@@ -311,9 +312,9 @@ describe('M2 Done when', () => {
     const fg = await as('sup', (tx, a) => createLot(tx, a, { source: 'PRODUCTION_OUTPUT', itemId: ids.fg!, lotNo: 'DW-TOLL-FG', ownerCustomerId: ids.toll, unitCost: '0' }));
     const out = await postDoc('sup', [{ type: 'OUTPUT', lotId: fg.id, qty: '200', value: '0.00' }], 'PROD_ORDER');
     const close = await as('pm', (tx, a) => closeBatchCost(tx, a, { lotId: fg.id, batchCost: '0.00', date: DATE, refDocType: 'PROD_ORDER', refDocId: doc() }));
-    await setLot(fg.id, 'UNDER_TEST', 'RELEASED');
-    const dsp = await postDoc('store', [{ type: 'DISPATCH', lotId: fg.id, qty: '150', customerId: ids.toll }], 'DELIVERY');
-    const ret = await as('store', (tx, a) => createReturnLot(tx, a, { originalLotId: fg.id }));
+    const released = await batchReleaseFixture({ locationId: ids.loc1!, quantity: '200', value: '0.00', customerId: ids.toll, batchSequence: 510 });
+    const dsp = await postDoc('store', [{ type: 'DISPATCH', lotId: released.lotId, qty: '150', customerId: ids.toll }], 'DELIVERY');
+    const ret = await as('store', (tx, a) => createReturnLot(tx, a, { originalLotId: released.lotId }));
     const back = await postDoc('store', [{ type: 'SALES_RETURN', lotId: ret.id, qty: '10', locationId: ids.ret, customerId: ids.toll }], 'SALES_RETURN');
     for (const p of [rec, iss, out, dsp, back]) {
       expect(p.movements.every((m) => m.value === '0.00' && m.customerOwned)).toBe(true);
@@ -370,7 +371,7 @@ describe('M2 Done when', () => {
 
     // OUTPUT at the provisional value (materials net of returns), then VALUE_ADJUSTMENT at batch close (owner Q8).
     const provisional = new Decimal('133.20').plus('2469.12').minus('16.65').toFixed(2); // 2585.67
-    const fg = await as('sup', (tx, a) => createLot(tx, a, { source: 'PRODUCTION_OUTPUT', itemId: ids.fg!, lotNo: 'AP26-0001', unitCost: fgUnitCost(provisional, '1000') }));
+    const fg = await as('sup', (tx, a) => createLot(tx, a, { source: 'PRODUCTION_OUTPUT', itemId: ids.fg!, lotNo: 'DW-COST-FG', unitCost: fgUnitCost(provisional, '1000') }));
     await as('sup', async (tx, a) => {
       const m = await postMovement(tx, a, mv({ type: 'OUTPUT', lotId: fg.id, qty: '1000', value: provisional, refDocType: 'PROD_ORDER', refDocId: order }));
       await postStockJournal(tx, a, { movements: [m], narration: 'Output recorded at packing' });
@@ -385,11 +386,10 @@ describe('M2 Done when', () => {
     await expectGlEqualsLedger('VALUE_ADJUSTMENT');
 
     // DISPATCH (released, batch closed), then SALES_RETURN into AP26-0001-R1 (owner Q9).
-    await setLot(fg.id, 'UNDER_TEST', 'RELEASED');
-    const dsp = await postDoc('store', [{ type: 'DISPATCH', lotId: fg.id, qty: '400' }], 'DELIVERY');
+    const dsp = await postDoc('store', [{ type: 'DISPATCH', lotId: ids.releasedOwnFg!, qty: '400' }], 'DELIVERY');
     expect(dsp.movements[0]!.value).toBe('-1200.00');
     await expectGlEqualsLedger('DISPATCH');
-    const r1 = await as('store', (tx, a) => createReturnLot(tx, a, { originalLotId: fg.id }));
+    const r1 = await as('store', (tx, a) => createReturnLot(tx, a, { originalLotId: ids.releasedOwnFg! }));
     expect([r1.lotNo, r1.status]).toEqual(['AP26-0001-R1', 'HOLD']);
     const sret = await postDoc('store', [{ type: 'SALES_RETURN', lotId: r1.id, qty: '25', locationId: ids.ret }], 'SALES_RETURN');
     expect(lineView(sret.entry!)).toEqual([['1310', '75.00', '0.00'], ['5100', '0.00', '75.00']]);
