@@ -17,6 +17,7 @@ import { latestLotCosts, postMovement, postValueAdjustment } from '../../../engi
 import { formulaCostPer1000 } from '../../../engines/costing';
 import { postStockJournal } from '../../../engines/posting';
 import { allocateCharge, splitByWeights } from '../landed-costs.service';
+import { setTestToday } from '../../../core/dates';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -202,7 +203,12 @@ async function glEqualsLedger(): Promise<void> {
   expect(new Decimal(gl[0]!.v).toFixed(2)).toBe(new Decimal(led[0]!.v).toFixed(2));
 }
 
+// The fixtures are dated in Oct / Nov 2026 (fiscal periods, GRN dates); postings dated "today" (reversals, sampling)
+// must fall in them, so the test clock stays on 30-11-2026 (0046) whatever the calendar says.
+const FIXTURE_TODAY = '2026-11-30';
+
 beforeAll(async () => {
+  setTestToday(FIXTURE_TODAY);
   await client.connect();
   await runSeed({ nodeEnv: 'test' });
   for (const [name, roles] of [
@@ -252,6 +258,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  setTestToday(null);
   await client.end();
 });
 
