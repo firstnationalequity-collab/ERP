@@ -1,6 +1,7 @@
 // Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054, 0055, 0056, 0057, 0059.
+import { sql } from 'drizzle-orm';
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { AssayBasis, BatchStageStatus, BatchStatus, LineClearanceStatus, MaterialIssueKind, MaterialIssueStatus, MaterialSupplier, ProductionOutputStatus } from '@albert/shared';
+import type { AssayBasis, BatchRecordStatus, BatchStageStatus, BatchStatus, LineClearanceStatus, MaterialIssueKind, MaterialIssueStatus, MaterialSupplier, ProductionOutputStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const prod = pgSchema('prod');
@@ -48,6 +49,8 @@ export const productionOrderLots = prod.table('production_order_lots', {
   lotId: bigintString('lot_id').notNull(),
   plannedQty: numeric('planned_qty', { precision: 18, scale: 4 }).notNull(),
   potencyPct: numeric('potency_pct', { precision: 9, scale: 4 }),
+  plannedAssayPct: numeric('planned_assay_pct', { precision: 9, scale: 4 }),
+  plannedWaterPct: numeric('planned_water_pct', { precision: 9, scale: 4 }),
   issuedQty: numeric('issued_qty', { precision: 18, scale: 4 }).notNull().default('0'),
   ...auditColumns(),
 });
@@ -176,5 +179,19 @@ export const batchCloseResources = prod.table('batch_close_resources', {
   machineCost: numeric('machine_cost', { precision: 18, scale: 2 }).notNull(),
   labourCost: numeric('labour_cost', { precision: 18, scale: 2 }).notNull(),
   overheadCost: numeric('overhead_cost', { precision: 18, scale: 2 }).notNull(),
+  ...auditColumns(),
+});
+
+// 0060: generated batch manufacturing record versions.
+export const batchRecords = prod.table('batch_records', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  version: integer('version').notNull(),
+  fileName: text('file_name').notNull(),
+  sha256: text('sha256').notNull(),
+  status: text('status').$type<BatchRecordStatus>().notNull(),
+  reason: text('reason'),
+  txId: bigintString('tx_id').notNull().default(sql`txid_current()`),
   ...auditColumns(),
 });

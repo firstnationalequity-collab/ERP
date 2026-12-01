@@ -103,7 +103,8 @@ export async function getRequirement(auth: AuthContext, id: string): Promise<Pro
   if (!row) throw new AppError('NOT_FOUND', 'Production order not found');
   const materials = await repo.materialsOf(db, [row.id]);
   if (row.status === 'PLANNED') {
-    return { orderId: row.id, batchNo: row.batchNo, basis: 'PLAN', materials: await planOrder(db, auth.companyId, row, materials, companyToday()) };
+    const plan = await planOrder(db, auth.companyId, row, materials, companyToday());
+    return { orderId: row.id, batchNo: row.batchNo, basis: 'PLAN', materials: plan.materials };
   }
   return { orderId: row.id, batchNo: row.batchNo, basis: 'RESERVED', materials: await storedPlan(db, auth.companyId, row, materials) };
 }
@@ -115,8 +116,8 @@ export async function getReleaseCheck(auth: AuthContext, id: string): Promise<Re
   if (row.status !== 'PLANNED') {
     throw new AppError('INVALID_TRANSITION', `Batch ${row.batchNo} is ${row.status}; only a PLANNED batch is checked for release`, { status: row.status });
   }
-  const check = await releaseCheck(db, auth.companyId, row, companyToday());
-  return { orderId: row.id, batchNo: row.batchNo, canRelease: check.problems.length === 0, ...check };
+  const { problems, materials } = await releaseCheck(db, auth.companyId, row, companyToday());
+  return { orderId: row.id, batchNo: row.batchNo, canRelease: problems.length === 0, problems, materials };
 }
 
 // ---------------------------------------------------------------- writes
@@ -170,7 +171,13 @@ export async function releaseProductionOrder(auth: AuthContext, id: string): Pro
       await repo.setAdjustedQty(tx, m.materialId, m.adjustedQty);
       await repo.insertLotPlan(
         tx,
-        m.lots.map((l) => ({ orderId: order.id, materialId: m.materialId, lotId: l.lotId, plannedQty: l.qty, potencyPct: l.potencyPct })),
+        m.lots.map((l) => {
+          const assays = m.isApi ? check.lots.get(l.lotId) : undefined;
+          return {
+            orderId: order.id, materialId: m.materialId, lotId: l.lotId, plannedQty: l.qty, potencyPct: l.potencyPct,
+            plannedAssayPct: assays?.assayPct ?? null, plannedWaterPct: assays?.waterPct ?? null,
+          };
+        }),
       );
       for (const l of m.lots) await reserve(tx, auth, { ...doc, lotId: l.lotId, qty: l.qty });
     }
@@ -213,7 +220,7 @@ async function releaseCheck(
   companyId: string,
   order: repo.ProductionOrderRow,
   asOf: string,
-): Promise<{ problems: ReleaseProblemDto[]; materials: ReleaseCheckMaterialDto[] }> {
+) {
   const problems: ReleaseProblemDto[] = [];
   const formula = await productionFormula(q, companyId, order.formulaId);
   if (formula?.status !== 'APPROVED') {
@@ -228,7 +235,7 @@ async function releaseCheck(
     problems.push({ code: 'YIELD_RANGE_REQUIRED', message: `Master formula v${formula.version} has no yield range; approve a version with one`, lineNo: null });
   }
   const rows = await repo.materialsOf(q, [order.id]);
-  const plan = await planOrder(q, companyId, order, rows, asOf);
+  const { materials: plan, lots } = await planOrder(q, companyId, order, rows, asOf);
   const materials: ReleaseCheckMaterialDto[] = [];
   for (const [i, m] of plan.entries()) {
     const row = rows[i]!;
@@ -250,7 +257,7 @@ async function releaseCheck(
       });
     }
   }
-  return { problems, materials };
+  return { problems, materials, lots };
 }
 
 /**
@@ -366,13 +373,13 @@ async function usableLots(q: Queryable, companyId: string, order: repo.Productio
 }
 
 /** The potency-adjusted plan of a batch's materials over the lots it may use today (planRequirement). */
-export async function planOrder(
+async function planOrder(
   q: Queryable,
   companyId: string,
   order: repo.ProductionOrderRow,
   materials: repo.ProductionOrderMaterialRow[],
   asOf: string,
-): Promise<MaterialRequirementDto[]> {
+) {
   // By material line: two lines of one item may use different owners' lots.
   const candidates = new Map<string, FefoCandidate[]>();
   for (const m of materials) candidates.set(m.id, await usableLots(q, companyId, order, m, asOf));
@@ -402,7 +409,7 @@ export async function planOrder(
   const plan = planRequirement(input, lotsByMaterial, (apiItemId) => factors.get(apiItemId) ?? null);
   const names = await productionItemNames(q, companyId, materials.map((m) => m.itemId));
   const expiry = new Map([...candidates.values()].flat().map((c) => [c.lotId, c.expiryDate]));
-  return plan.map((r, i) => {
+  const plannedMaterials: MaterialRequirementDto[] = plan.map((r, i) => {
     const m = materials[i]!;
     const n = names.get(m.itemId);
     return {
@@ -422,6 +429,7 @@ export async function planOrder(
       lotsWithoutAssay: r.lotsWithoutAssay,
     };
   });
+  return { materials: plannedMaterials, lots };
 }
 
 async function toDtos(q: Queryable, companyId: string, rows: repo.ProductionOrderRow[]): Promise<ProductionOrderDto[]> {

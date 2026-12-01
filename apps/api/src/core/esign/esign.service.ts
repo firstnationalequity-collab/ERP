@@ -5,9 +5,9 @@
 //      (failed_attempts + ESIGN_FAIL, lockout on the 5th) before ESIGN_FAILED is thrown.
 //   2. recordSignature — inside the business transaction; stores the signature row.
 // A SignatureProof can only be made here, is single-use and expires after 2 minutes.
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { ESignRequest, SignatureMeaning, WitnessSignRequest } from '@albert/shared';
-import { withTransaction, type Tx } from '../../db/client';
+import { withTransaction, type Queryable, type Tx } from '../../db/client';
 import { eSignatures, users } from '../../db/schema/core';
 import { AppError } from '../errors';
 import { registerFailedPassword, txContext, type AuthContext, type RequestMeta } from '../auth/auth.service';
@@ -16,6 +16,17 @@ import type { UserRow } from '../auth/auth.repo';
 import { verifyPassword } from '../auth/password';
 
 export const PROOF_TTL_MS = 2 * 60 * 1000;
+
+/** Names and times as recorded on signatures, even if the signer has since been renamed. */
+export async function signatureManifestations(q: Queryable, companyId: string, ids: (string | null)[]) {
+  const signed = [...new Set(ids.filter((id): id is string => id !== null))];
+  if (signed.length === 0) return new Map<string, { name: string; at: Date }>();
+  const rows = await q
+    .select({ id: eSignatures.id, name: eSignatures.signerName, at: eSignatures.signedAt })
+    .from(eSignatures)
+    .where(and(eq(eSignatures.companyId, companyId), inArray(eSignatures.id, signed)));
+  return new Map(rows.map(({ id, name, at }) => [id, { name, at }]));
+}
 
 const proofBrand: unique symbol = Symbol('SignatureProof');
 

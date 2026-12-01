@@ -3,12 +3,17 @@
 // conversion absorbed + FG cost adjustment (owner Q8, Q13), LOT_EMPTY → production variance (owner Q11), toll batch:
 // ALBERT material + conversion → cost of toll manufacturing, the toll FG lot stays at zero (owner 2026-12-01).
 // After every close the batch's WIP is zero and the inventory GL equals the stock ledger.
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { Decimal } from 'decimal.js';
+import type { BatchStagesDto } from '@albert/shared';
+import pdfmake from 'pdfmake';
 import pg from 'pg';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../../../app';
-import { databaseUrl } from '../../../config/env';
+import { databaseUrl, env } from '../../../config/env';
 import { systemContext, withTransaction } from '../../../db/client';
 import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import { runSeed } from '../../../db/seed/run';
@@ -80,11 +85,11 @@ async function item(code: string, type: string, baseUom: string, shelfLifeMonths
   return id;
 }
 
-async function receive(itemId: string, qty: string, ownerCustomerId?: string): Promise<string> {
+async function receive(itemId: string, qty: string, ownerCustomerId?: string, api?: { assayPct: string; waterPct: string }): Promise<string> {
   const lotNo = `CLS-${++seq}`;
   const store = await actorOf('store');
   await withTransaction({ userId: store.userId, companyId: '1' }, async (tx) => {
-    const lot = await createLot(tx, store, { source: 'GRN', itemId, lotNo, unitCost: ownerCustomerId ? '0' : '12.5', expiryDate: addDays(TODAY, 700), ownerCustomerId });
+    const lot = await createLot(tx, store, { source: 'GRN', itemId, lotNo, unitCost: ownerCustomerId ? '0' : '12.5', expiryDate: addDays(TODAY, 700), ownerCustomerId, ...api });
     const m = await postMovement(tx, store, { type: 'RECEIPT', lotId: lot.id, locationId: ids.loc!, qty, date: TODAY, refDocType: 'GRN', refDocId: String(seq) });
     // Its GRN journal too, so the inventory GL equals the ledger from the start (customer stock posts nothing).
     await postStockJournal(tx, store, { movements: [m], narration: 'Test receipt' });
@@ -97,11 +102,11 @@ const ROUTING: Body[] = [
   { name: 'Packing', lineClearanceRequired: false, ipcRequired: false },
 ];
 
-async function approvedFormula(productId: string, lines: Body[]): Promise<string> {
+async function approvedFormula(productId: string, lines: Body[], routing = ROUTING): Promise<string> {
   const f = await post('pdm', '/master/formulas', { productId, batchSize: '1000', batchUomId: ids.tab, yieldMinPct: '98', yieldMaxPct: '101' });
   expectOk(f, 201);
   expectOk(await call('put', 'pdm', `/master/formulas/${f.body.id}/lines`, { lines }));
-  expectOk(await call('put', 'pdm', `/master/formulas/${f.body.id}/stages`, { stages: ROUTING }));
+  expectOk(await call('put', 'pdm', `/master/formulas/${f.body.id}/stages`, { stages: routing }));
   const sub = await post('pdm', `/master/formulas/${f.body.id}/submit`);
   expectOk(sub);
   expectOk(await post('qam', `/core/approvals/${sub.body.approvalId}/approve`, { signature: sign('APPROVED', 'Formula checked') }));
@@ -122,9 +127,19 @@ async function runBatch(productId: string, issues: [string, string][], line = id
     expectOk(iss, 201);
     expectOk(await post('op2', `/prod/orders/${o.body.id}/issues/${iss.body.id}/verify`, { signature: sign('REVIEWED', 'Weight checked') }));
   }
-  const stages = (await get('op', `/prod/orders/${o.body.id}/stages`)).body.stages as Body[];
+  const stages = ((await get('op', `/prod/orders/${o.body.id}/stages`)).body as BatchStagesDto).stages;
   for (const s of stages) {
-    expectOk(await post('op', `/prod/orders/${o.body.id}/stages/${s.id}/sign`, { productionLineId: line, machineHours: '1', labourHours: '2', signature: sign('PERFORMED') }));
+    if (s.lineClearanceRequired) {
+      const clearance = await post('op', `/prod/orders/${o.body.id}/stages/${s.id}/clearances`, {
+        productionLineId: line, notes: 'Line cleared before compression', signature: sign('PERFORMED'),
+      });
+      expectOk(clearance, 201);
+      const clearanceId = (clearance.body as BatchStagesDto).stages.find((stage) => stage.id === s.id)!.clearances[0]!.id;
+      expectOk(await post('ipqa', `/prod/orders/${o.body.id}/clearances/${clearanceId}/verify`, { signature: sign('REVIEWED') }));
+    }
+    expectOk(await post('op', `/prod/orders/${o.body.id}/stages/${s.id}/sign`, {
+      productionLineId: line, machineHours: '1', labourHours: '2', ipcNotes: s.ipcRequired ? 'IPC mass confirmed' : undefined, signature: sign('PERFORMED'),
+    }));
   }
   return { order: o.body.id, batchNo: o.body.batchNo };
 }
@@ -183,6 +198,8 @@ beforeAll(async () => {
     ['sup2', ['PRODUCTION_SUPERVISOR']],
     ['pdm', ['PRODUCTION_MANAGER']],
     ['qam', ['QA_MANAGER']],
+    ['ipqa', ['QA_OFFICER']],
+    ['admin', ['SYSTEM_ADMIN']],
     ['qc', ['QC_ANALYST']],
     ['wm', ['WAREHOUSE_MANAGER']],
     ['store', ['STOREKEEPER']],
@@ -224,6 +241,200 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await client.end();
+});
+
+describe('batch manufacturing record', () => {
+  const bmr = (order: string) => `/prod/orders/${order}/bmr`;
+  const batch = () => runBatch(ids.bmrProduct!, [[ids.bmrApiLot!, '10.1833'], [ids.bmrFillerLot!, '49.8167']], ids.bmrLine);
+  const rowFile = async (id: string) => {
+    const { rows } = await client.query<{ storage_key: string }>(
+      `SELECT storage_key FROM core.attachments WHERE record_table = 'prod.batch_records' AND record_id = $1`, [id],
+    );
+    return path.resolve(env.STORAGE_DIR, rows[0]!.storage_key);
+  };
+  const pdf = (who: string, order: string, id: string) => get(who, `${bmr(order)}/${id}/pdf`).buffer(true).parse((res, cb) => {
+    const chunks: Buffer[] = [];
+    res.on('data', (chunk: Buffer) => chunks.push(chunk));
+    res.on('end', () => cb(null, Buffer.concat(chunks)));
+  });
+  const create = (order: string, reason?: string) => post('sup', bmr(order), { reason });
+
+  beforeAll(async () => {
+    const api = await item('API-BMR', 'API', ids.kg!);
+    const filler = await item('FILLER-BMR', 'EXCIPIENT', ids.kg!);
+    ids.bmrProduct = await product(await item('FG-BMR', 'FG', ids.tab!, 24));
+    await approvedFormula(ids.bmrProduct, [
+      { itemId: api, qtyPerBatch: '10', uomId: ids.kg, isApi: true, assayBasis: 'AS_IS' },
+      { itemId: filler, qtyPerBatch: '50', uomId: ids.kg, isFiller: true },
+    ], [{ name: 'BMR Compression', lineClearanceRequired: true, ipcRequired: true }]);
+    ids.bmrApiLot = await receive(api, '500', undefined, { assayPct: '98.2', waterPct: '1.2' });
+    ids.bmrFillerLot = await receive(filler, '1000');
+    const line = await post('pdm', '/master/production-lines', { code: 'BMR-LINE', name: 'BMR line' });
+    expectOk(line, 201);
+    ids.bmrLine = line.body.id;
+    expectOk(await post('fm', '/fin/cost-rates', { productionLineId: ids.bmrLine, effectiveFrom: TODAY, machineRate: '500', labourRate: '200', overheadPct: '10' }), 201);
+    for (const [key, value] of [['name', 'BMR Test Pharmaceuticals'], ['address', 'BMR Test plant address'], ['drap_licence_no', 'BMR-LICENCE-1']]) {
+      expectOk(await call('put', 'admin', `/core/settings/company.${key}`, { value, reason: 'BMR test header' }));
+    }
+  });
+
+  it('renders the recorded batch, potency, dispensing, clearance, stages, yield and close in a checksum-verified PDF', async () => {
+    const { order, batchNo } = await batch();
+    await expect(inTx(userIds.planner!, () => client.query(
+      `UPDATE prod.production_order_lots SET planned_assay_pct = 100 WHERE order_id = $1 AND potency_pct IS NOT NULL`, [order],
+    ))).rejects.toThrow(/planned assay and water are fixed/);
+    expectOk(await post('store', `/prod/orders/${order}/returns`, {
+      barcode: ids.bmrFillerLot, qty: '1', locationId: ids.loc, reason: 'Unused filler returned',
+    }), 201);
+    await output(order, '990');
+    const submitted = await submit('sup', order);
+    expectOk(submitted);
+    expectOk(await decide('pdm', submitted.body.approvalId, 'approve'));
+    const spy = vi.spyOn(pdfmake, 'createPdf');
+    try {
+      const generated = await create(order);
+      expectOk(generated, 201);
+      expect(generated.body).toMatchObject({ version: 1, status: 'CURRENT', createdBy: userIds.sup, reason: null, fileName: `BMR-${batchNo}-v1.pdf` });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const body = JSON.stringify(spy.mock.calls[0]![0].content);
+      for (const fragment of [
+        'BATCH MANUFACTURING RECORD', 'BMR Test Pharmaceuticals', 'BMR Test plant address', 'BMR-LICENCE-1',
+        batchNo, 'FG-BMR', 'Formula version  1', 'Batch size  1000.0000 TAB',
+        'API-BMR', ids.bmrApiLot!, '10.0000', '98.2000%', '1.2000%', '10.1833',
+        'Filler compensation', '49.8167', 'reduction 0.1833 KG', 'RETURN', '1.0000 KG', 'Unused filler returned',
+        'Test cls_store', 'Test cls_op2', 'No checker recorded',
+        'Line cleared before compression', 'Test cls_ipqa', 'Test cls_op', 'BMR-LINE', 'PKT',
+        'Machine hours  1.0000', 'Labour hours  2.0000', 'IPC mass confirmed',
+        'Output  990.0000 TAB', 'Yield  99.0000%', '98.0000% to 101.0000%', 'Within range', 'Test cls_sup2',
+        'Conversion cost  PKR 990.00', 'Final batch cost  PKR 1727.50', 'Test cls_pdm', 'Deviations', 'None recorded',
+      ]) expect(body, fragment).toContain(fragment);
+      const response = await pdf('op', order, generated.body.id);
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toContain('application/pdf');
+      expect(response.body.subarray(0, 5).toString()).toBe('%PDF-');
+      expect(createHash('sha256').update(response.body).digest('hex')).toBe(generated.body.sha256);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('requires a reason to supersede, keeps the old PDF and records the close in the new version', async () => {
+    const { order } = await batch();
+    await output(order, '1000');
+    expectError(await create(order, 'First generation'), 400, 'VALIDATION_FAILED');
+    const first = await create(order);
+    expectOk(first, 201);
+    const firstPdf = await pdf('op', order, first.body.id);
+    expect(firstPdf.status).toBe(200);
+    expectError(await create(order), 400, 'VALIDATION_FAILED');
+    const submitted = await submit('sup', order);
+    expectOk(submitted);
+    expectOk(await decide('pdm', submitted.body.approvalId, 'approve'));
+    const regenerated = await create(order, 'Batch close approved');
+    expectOk(regenerated, 201);
+    expect(regenerated.body).toMatchObject({ version: 2, status: 'CURRENT', reason: 'Batch close approved' });
+    expect(regenerated.body.sha256).not.toBe(first.body.sha256);
+    const list = await get('op', bmr(order));
+    expectOk(list);
+    expect(list.body).toMatchObject({
+      outputVerified: true, qaDecided: false,
+      items: [{ id: regenerated.body.id, version: 2, status: 'CURRENT' }, { id: first.body.id, version: 1, status: 'SUPERSEDED' }],
+    });
+    const old = await pdf('op', order, first.body.id);
+    expect(old.status).toBe(200);
+    expect(old.body).toEqual(firstPdf.body);
+    const { rows } = await client.query(
+      `SELECT actor_id, reason FROM core.status_history WHERE entity_table = 'prod.batch_records' AND entity_id = $1 AND to_status = 'SUPERSEDED'`,
+      [first.body.id],
+    );
+    expect(rows).toEqual([{ actor_id: userIds.sup, reason: 'Batch close approved' }]);
+  });
+
+  it('never serves a PDF whose stored bytes no longer match the hash', async () => {
+    const { order } = await batch();
+    await output(order, '1000');
+    const generated = await create(order);
+    expectOk(generated, 201);
+    const file = await rowFile(generated.body.id);
+    const original = await readFile(file);
+    try {
+      await writeFile(file, '%PDF-1.4 altered');
+      const response = await get('op', `${bmr(order)}/${generated.body.id}/pdf`);
+      expectError(response, 500, 'FILE_INTEGRITY_FAILED');
+      expect(response.headers['content-type']).toContain('application/json');
+    } finally {
+      await writeFile(file, original);
+    }
+  });
+
+  it('refuses generation until the output is verified and refuses manually supplied batch data', async () => {
+    const { order } = await batch();
+    const signed = await post('op', `/prod/orders/${order}/outputs`, { qty: '990', locationId: ids.fgLoc, signature: sign('PERFORMED') });
+    expectOk(signed, 201);
+    expectError(await create(order), 422, 'OUTPUT_NOT_VERIFIED');
+    expectError(await post('sup', bmr(order), { batchSize: '5' }), 400, 'VALIDATION_FAILED');
+    expect((await get('op', bmr(order))).body).toEqual({ outputVerified: false, qaDecided: false, items: [] });
+  });
+
+  it('freezes versions after QA release and leaves the issued PDF readable', async () => {
+    const { order } = await batch();
+    await output(order, '990');
+    const generated = await create(order);
+    expectOk(generated, 201);
+    const submitted = await submit('sup', order);
+    expectOk(submitted);
+    expectOk(await decide('pdm', submitted.body.approvalId, 'approve'));
+    // The QA release action is M7. Model its terminal batch status with a QA actor and status history.
+    await inTx(userIds.qam!, async () => {
+      await history('prod.production_orders', order, 'AWAITING_QA', 'RELEASED_FOR_SALE', userIds.qam);
+      await client.query(`UPDATE prod.production_orders SET status = 'RELEASED_FOR_SALE' WHERE id = $1`, [order]);
+    });
+    expectError(await create(order, 'QA released the batch'), 409, 'INVALID_TRANSITION');
+    await expect(inTx(userIds.sup!, () => client.query(
+      `UPDATE prod.batch_records SET status = 'SUPERSEDED' WHERE id = $1`, [generated.body.id],
+    ))).rejects.toThrow(/BMR is locked after the QA decision/);
+    expect((await get('op', bmr(order))).body).toMatchObject({ qaDecided: true, items: [{ id: generated.body.id, status: 'CURRENT' }] });
+    expect((await pdf('op', order, generated.body.id)).status).toBe(200);
+  });
+
+  it('separates generate and view permissions and scopes downloads to their batch', async () => {
+    const { order } = await batch();
+    await output(order, '990');
+    expectError(await post('op', bmr(order)), 403, 'FORBIDDEN');
+    expectError(await post('pdm', bmr(order)), 403, 'FORBIDDEN');
+    const generated = await create(order);
+    expectOk(generated, 201);
+    expectOk(await get('qam', bmr(order)));
+    expectError(await get('qc', bmr(order)), 403, 'FORBIDDEN');
+    expectError(await get('qc', `${bmr(order)}/${generated.body.id}/pdf`), 403, 'FORBIDDEN');
+    const other = await batch();
+    expectError(await get('op', `${bmr(other.order)}/${generated.body.id}/pdf`), 404, 'NOT_FOUND');
+  });
+
+  it('flags verified output outside its range and refuses DB edits, deletes and superseding without a successor', async () => {
+    const { order } = await batch();
+    await output(order, '950');
+    const spy = vi.spyOn(pdfmake, 'createPdf');
+    let recordId: string;
+    try {
+      const generated = await create(order);
+      expectOk(generated, 201);
+      recordId = generated.body.id;
+      expect(JSON.stringify(spy.mock.calls[0]![0].content)).toContain('95.0000%');
+      expect(JSON.stringify(spy.mock.calls[0]![0].content)).toContain('OUTSIDE RANGE');
+    } finally {
+      spy.mockRestore();
+    }
+    await expect(inTx(userIds.sup!, () => client.query(`UPDATE prod.batch_records SET file_name = 'changed.pdf' WHERE id = $1`, [recordId])))
+      .rejects.toThrow(/APPEND_ONLY/);
+    await expect(inTx(userIds.sup!, () => client.query(`DELETE FROM prod.batch_records WHERE id = $1`, [recordId])))
+      .rejects.toThrow(/APPEND_ONLY/);
+    await expect(inTx(userIds.sup!, async () => {
+      await history('prod.batch_records', recordId, 'CURRENT', 'SUPERSEDED', userIds.sup);
+      await client.query(`UPDATE prod.batch_records SET status = 'SUPERSEDED' WHERE id = $1`, [recordId]);
+    })).rejects.toThrow(/superseding a BMR requires a new version/);
+    expect((await get('op', bmr(order))).body.items).toMatchObject([{ id: recordId, status: 'CURRENT' }]);
+  });
 });
 
 describe('cost rates per production line (Finance Manager, fin.cost_rate.manage)', () => {

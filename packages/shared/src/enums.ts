@@ -353,6 +353,9 @@ export type LineClearanceStatus = (typeof LineClearanceStatus)[number];
 export const ProductionOutputStatus = ['SIGNED', 'VERIFIED', 'REJECTED'] as const;
 export type ProductionOutputStatus = (typeof ProductionOutputStatus)[number];
 
+export const BatchRecordStatus = ['CURRENT', 'SUPERSEDED'] as const;
+export type BatchRecordStatus = (typeof BatchRecordStatus)[number];
+
 export const MaterialSupplier = ['CUSTOMER', 'ALBERT'] as const;
 export type MaterialSupplier = (typeof MaterialSupplier)[number];
 

@@ -116,7 +116,7 @@ export async function setAdjustedQty(tx: Tx, materialId: string, qty: string): P
 
 export async function insertLotPlan(
   tx: Tx,
-  rows: { orderId: string; materialId: string; lotId: string; plannedQty: string; potencyPct: string | null }[],
+  rows: (typeof productionOrderLots.$inferInsert)[],
 ): Promise<void> {
   if (rows.length > 0) await tx.insert(productionOrderLots).values(rows);
 }
