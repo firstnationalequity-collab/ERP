@@ -1,7 +1,7 @@
-// Queries for the prod schema (0052). No business rules here; services hold them.
+// Queries for the prod schema (0052–0056). No business rules here; services hold them.
 import { and, asc, count, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Queryable, Tx } from '../../db/client';
-import { materialIssues, productionOrderLots, productionOrderMaterials, productionOrders } from '../../db/schema/prod';
+import { batchStages, lineClearances, materialIssues, productionOrderLots, productionOrderMaterials, productionOrders } from '../../db/schema/prod';
 
 export type ProductionOrderRow = typeof productionOrders.$inferSelect;
 export type ProductionOrderMaterialRow = typeof productionOrderMaterials.$inferSelect;
@@ -144,4 +144,46 @@ export async function issuesOf(q: Queryable, orderId: string): Promise<MaterialI
 /** The lot plan rows of a batch, locked (issue / return in progress). */
 export async function lockLotPlan(tx: Tx, orderId: string): Promise<ProductionOrderLotRow[]> {
   return tx.select().from(productionOrderLots).where(eq(productionOrderLots.orderId, orderId)).orderBy(asc(productionOrderLots.id)).for('update');
+}
+
+// ---------------------------------------------------------------- batch stages and line clearances (0056)
+
+export type BatchStageRow = typeof batchStages.$inferSelect;
+export type LineClearanceRow = typeof lineClearances.$inferSelect;
+
+export async function insertBatchStages(tx: Tx, rows: (typeof batchStages.$inferInsert)[]): Promise<BatchStageRow[]> {
+  return rows.length === 0 ? [] : tx.insert(batchStages).values(rows).returning();
+}
+
+export async function stagesOf(q: Queryable, orderId: string): Promise<BatchStageRow[]> {
+  return q.select().from(batchStages).where(eq(batchStages.orderId, orderId)).orderBy(asc(batchStages.stageNo));
+}
+
+/** The stages of a batch, locked (a stage or clearance is being signed). */
+export async function lockStages(tx: Tx, orderId: string): Promise<BatchStageRow[]> {
+  return tx.select().from(batchStages).where(eq(batchStages.orderId, orderId)).orderBy(asc(batchStages.stageNo)).for('update');
+}
+
+export async function insertClearance(tx: Tx, v: typeof lineClearances.$inferInsert): Promise<LineClearanceRow> {
+  const [row] = await tx.insert(lineClearances).values(v).returning();
+  if (!row) throw new Error('line clearance insert returned no row');
+  return row;
+}
+
+export async function clearancesOf(q: Queryable, orderId: string): Promise<LineClearanceRow[]> {
+  return q.select().from(lineClearances).where(eq(lineClearances.orderId, orderId)).orderBy(desc(lineClearances.id));
+}
+
+export async function lockClearance(tx: Tx, companyId: string, id: string): Promise<LineClearanceRow | undefined> {
+  const [row] = await tx.select().from(lineClearances).where(and(eq(lineClearances.companyId, companyId), eq(lineClearances.id, id))).for('update');
+  return row;
+}
+
+/** Issues of a batch still waiting for the dispensing checker. */
+export async function unverifiedIssueCount(q: Queryable, orderId: string): Promise<number> {
+  const [row] = await q
+    .select({ n: count() })
+    .from(materialIssues)
+    .where(and(eq(materialIssues.orderId, orderId), eq(materialIssues.kind, 'ISSUE'), eq(materialIssues.status, 'ISSUED')));
+  return Number(row?.n ?? 0);
 }

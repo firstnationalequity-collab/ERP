@@ -151,6 +151,16 @@ export const ErrorCodes = [
   'FEFO_VIOLATION',
   /** More than the lot plan still holds for the batch (issue), or than was issued (return) (422). */
   'ISSUE_EXCEEDS_PLAN',
+  /** Owner 2026-12-01: no stage is signed and no output recorded while an issue of the batch waits for its checker (422). */
+  'DISPENSING_NOT_VERIFIED',
+  /** Batch stages (M6 task 4; 0056): an earlier stage is not signed yet (422). */
+  'STAGE_OUT_OF_ORDER',
+  /** The stage needs a line clearance verified by IPQA on the line it runs on (422). */
+  'LINE_CLEARANCE_NOT_VERIFIED',
+  /** The stage requires IPC notes (422). */
+  'IPC_NOTES_REQUIRED',
+  /** Release: the batch's master formula has no routing (stages) (422). */
+  'ROUTING_REQUIRED',
   /** The product (or its FG item) is not active (422). */
   'PRODUCT_NOT_ACTIVE',
   /** A formula quantity has no unit conversion to the material's base unit (422). */

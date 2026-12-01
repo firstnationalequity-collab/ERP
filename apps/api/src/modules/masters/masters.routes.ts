@@ -14,6 +14,7 @@ import {
   CreateItemRequest,
   CreateLocationRequest,
   CreatePriceListLineRequest,
+  CreateProductionLineRequest,
   CreatePriceListRequest,
   CreateProductRequest,
   RecordProductMrpRequest,
@@ -26,6 +27,7 @@ import {
   MasterListQuery,
   PriceLookupQuery,
   SetFormulaLinesRequest,
+  SetFormulaStagesRequest,
   SupersedePriceListRequest,
   UpdateAddressRequest,
   UpdateCustomerRequest,
@@ -36,6 +38,7 @@ import {
   UpdatePriceListLineRequest,
   UpdatePriceListRequest,
   UpdateProductRequest,
+  UpdateProductionLineRequest,
   UpdateTaxCodeRequest,
   UpdateVendorRequest,
   UpdateWarehouseRequest,
@@ -162,6 +165,18 @@ r.patch('/locations/:id', requirePermission('master.location.manage'), asyncHand
 }));
 activeFlagRoutes('locations', 'master.location.manage');
 
+// ---------------------------------------------------------------- production lines (master.production_line.manage; 0056)
+
+r.get('/production-lines', requirePermission(VIEW), asyncHandler(async (req, res) => { res.json(await catalog.listProductionLines(authOf(req), listQuery(req))); }));
+r.get('/production-lines/:id', requirePermission(VIEW), asyncHandler(async (req, res) => { res.json(await catalog.getProductionLine(authOf(req), idOf(req))); }));
+r.post('/production-lines', requirePermission('master.production_line.manage'), asyncHandler(async (req, res) => {
+  res.status(201).json(await catalog.createProductionLine(authOf(req), CreateProductionLineRequest.parse(req.body)));
+}));
+r.patch('/production-lines/:id', requirePermission('master.production_line.manage'), asyncHandler(async (req, res) => {
+  res.json(await catalog.updateProductionLine(authOf(req), idOf(req), UpdateProductionLineRequest.parse(req.body)));
+}));
+activeFlagRoutes('production-lines', 'master.production_line.manage');
+
 // ---------------------------------------------------------------- customers and addresses
 
 r.get('/customers', requirePermission(VIEW), asyncHandler(async (req, res) => { res.json(await parties.listCustomers(authOf(req), listQuery(req))); }));
@@ -256,6 +271,9 @@ r.patch('/formulas/:id', requirePermission('master.formula.manage'), asyncHandle
 }));
 r.put('/formulas/:id/lines', requirePermission('master.formula.manage'), asyncHandler(async (req, res) => {
   res.json(await formulas.setFormulaLines(authOf(req), idOf(req), SetFormulaLinesRequest.parse(req.body)));
+}));
+r.put('/formulas/:id/stages', requirePermission('master.formula.manage'), asyncHandler(async (req, res) => {
+  res.json(await formulas.setFormulaStages(authOf(req), idOf(req), SetFormulaStagesRequest.parse(req.body)));
 }));
 r.post('/formulas/:id/submit', requirePermission('master.formula.manage'), asyncHandler(async (req, res) => {
   res.json(await formulas.submitFormula(authOf(req), idOf(req)));

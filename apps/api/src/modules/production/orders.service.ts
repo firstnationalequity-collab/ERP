@@ -13,6 +13,7 @@
 //   lots not approved); the lot plan is stored and reserved (inv reservations, ref PROD_ORDER) in one transaction; the
 //   DB re-checks it. Cancel: PLANNED (Planner), or RELEASED while nothing is issued (Production Manager only,
 //   prod.order.cancel_released, reason; reservations released; owner 2026-12-01).
+//   Routing (task 4, 0056): release also needs the formula's stages (ROUTING_REQUIRED) and copies them to the batch.
 import { Decimal } from 'decimal.js';
 import {
   BatchStatus,
@@ -38,6 +39,7 @@ import { fefoCandidates, lotsByIds, releaseReservation, reservationsOfDocument, 
 import { unitFactor } from '../masters/costing-refs.service';
 import {
   approvedProductionFormula,
+  productionFormulaStages,
   productionFormula,
   productionItemNames,
   productionProduct,
@@ -47,6 +49,7 @@ import {
 } from '../masters/production-refs.service';
 import { salesCustomers } from '../masters/sales-refs.service';
 import { planRequirement, type RequirementLot, type RequirementMaterial } from './potency';
+import { copyRouting } from './stages.service';
 import * as repo from './production.repo';
 
 export const PRODUCTION_ORDER_TABLE = 'prod.production_orders';
@@ -168,6 +171,7 @@ export async function releaseProductionOrder(auth: AuthContext, id: string): Pro
       );
       for (const l of m.lots) await reserve(tx, auth, { ...doc, lotId: l.lotId, qty: l.qty });
     }
+    await copyRouting(tx, auth, order);
     await repo.setReleased(tx, order.id, auth.userId);
     await transition(tx, ProductionOrderMoves, { entityId: order.id, to: 'RELEASED', actor: auth });
   });
@@ -198,7 +202,7 @@ export async function cancelProductionOrder(auth: AuthContext, id: string, reaso
 // ---------------------------------------------------------------- internals
 
 /** Release problems, most basic first: the first one found is the refusal's code. */
-const PROBLEM_ORDER: ReleaseProblemDto['code'][] = ['FORMULA_NOT_APPROVED', 'TOLL_SUPPLIER_REQUIRED', 'TOLL_MATERIAL_SHORT', 'MATERIAL_NOT_AVAILABLE'];
+const PROBLEM_ORDER: ReleaseProblemDto['code'][] = ['FORMULA_NOT_APPROVED', 'ROUTING_REQUIRED', 'TOLL_SUPPLIER_REQUIRED', 'TOLL_MATERIAL_SHORT', 'MATERIAL_NOT_AVAILABLE'];
 
 /** The plan of a PLANNED batch for today and every reason it cannot be released. */
 async function releaseCheck(
@@ -211,6 +215,10 @@ async function releaseCheck(
   const formula = await productionFormula(q, companyId, order.formulaId);
   if (formula?.status !== 'APPROVED') {
     problems.push({ code: 'FORMULA_NOT_APPROVED', message: `The batch's master formula is ${formula?.status ?? 'missing'}, not APPROVED`, lineNo: null });
+  }
+  // 0056: the batch is released with its routing; a formula approved without stages needs a new version.
+  if (formula && (await productionFormulaStages(q, companyId, order.formulaId)).length === 0) {
+    problems.push({ code: 'ROUTING_REQUIRED', message: `Master formula v${formula.version} has no stages; approve a version with its routing`, lineNo: null });
   }
   const rows = await repo.materialsOf(q, [order.id]);
   const plan = await planOrder(q, companyId, order, rows, asOf);

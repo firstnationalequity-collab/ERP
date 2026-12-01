@@ -4,11 +4,14 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
+  CheckLineClearanceRequest,
   CreateProductionOrderRequest,
   IssueMaterialRequest,
   ProductionOrderCancelRequest,
   ProductionOrderListQuery,
+  RecordLineClearanceRequest,
   ReturnMaterialRequest,
+  SignStageRequest,
   UpdateProductionOrderRequest,
   VerifyIssueRequest,
 } from '@albert/shared';
@@ -17,6 +20,7 @@ import { asyncHandler, authOf, requestMeta } from '../../core/auth/middleware';
 import { idempotent } from '../../core/idempotency/idempotency';
 import * as orders from './orders.service';
 import * as issues from './issues.service';
+import * as stages from './stages.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -57,4 +61,22 @@ r.post('/orders/:id/issues/:issueId/verify', requirePermission('prod.stage.sign'
 }));
 r.post('/orders/:id/returns', requirePermission('inv.movement.post'), once, asyncHandler(async (req, res) => {
   res.status(201).json(await issues.returnMaterial(authOf(req), idOf(req), ReturnMaterialRequest.parse(req.body)));
+}));
+
+// ---------------------------------------------------------------- stages, line clearance, resource hours (task 4; 0056)
+// Clear the line and sign a stage: prod.stage.sign. Verify / reject a clearance: IPQA (qa.line_clearance.verify).
+const subId = (req: Request, name: string) => z.string().regex(/^\d+$/, 'Invalid id').parse(req.params[name]);
+r.get('/production-lines', VIEW, asyncHandler(async (req, res) => { res.json(await stages.floorProductionLines(authOf(req))); }));
+r.get('/orders/:id/stages', VIEW, asyncHandler(async (req, res) => { res.json(await stages.listStages(authOf(req), idOf(req))); }));
+r.post('/orders/:id/stages/:stageId/clearances', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
+  res.status(201).json(await stages.recordClearance(authOf(req), idOf(req), subId(req, 'stageId'), RecordLineClearanceRequest.parse(req.body), requestMeta(req)));
+}));
+r.post('/orders/:id/clearances/:clearanceId/verify', requirePermission('qa.line_clearance.verify'), once, asyncHandler(async (req, res) => {
+  res.json(await stages.checkClearance(authOf(req), idOf(req), subId(req, 'clearanceId'), 'VERIFIED', CheckLineClearanceRequest.parse(req.body), requestMeta(req)));
+}));
+r.post('/orders/:id/clearances/:clearanceId/reject', requirePermission('qa.line_clearance.verify'), once, asyncHandler(async (req, res) => {
+  res.json(await stages.checkClearance(authOf(req), idOf(req), subId(req, 'clearanceId'), 'REJECTED', CheckLineClearanceRequest.parse(req.body), requestMeta(req)));
+}));
+r.post('/orders/:id/stages/:stageId/sign', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
+  res.json(await stages.signStage(authOf(req), idOf(req), subId(req, 'stageId'), SignStageRequest.parse(req.body), requestMeta(req)));
 }));

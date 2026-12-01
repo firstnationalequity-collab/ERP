@@ -48,6 +48,7 @@ export const Permissions = {
   'master.formula.manage': action('Draft master formulas'),
   'master.formula.approve': qaAction('Approve master formula versions (QA)'),
   'master.location.manage': action('Warehouses and locations'),
+  'master.production_line.manage': action('Production lines (rooms / lines a batch stage runs on)'),
   'master.product.manage': action('Products (registration, artwork and quality agreement changes need a QA countersign)'),
   'master.price.manage': action('Price lists'),
   'master.price.approve': action('Approve price lists (not one you created or submitted)', { qaControlled: false }),
@@ -107,6 +108,7 @@ export const Permissions = {
   'qa.lot.reject_fg': qaAction('Reject finished-goods and return lots (HOLD / EXPIRED → REJECTED), with e-signature'),
   'qa.access.countersign': qaAction('Countersign role changes touching QA-controlled keys'),
   'qa.product.countersign': qaAction('Countersign product registration no., artwork version and quality agreement changes'),
+  'qa.line_clearance.verify': qaAction('Verify or reject a line clearance before a batch stage (IPQA checker, e-signature)'),
   'qa.attachment.countersign': qaAction('E-sign the voiding of a file attached to a GMP record (AVL evidence, QC records, batch documents)'),
 
   // finished goods and dispatch

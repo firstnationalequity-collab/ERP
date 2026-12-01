@@ -13,7 +13,7 @@ import { ApprovalRulesPage } from './pages/core/ApprovalRulesPage';
 import { NumberSeriesPage } from './pages/core/NumberSeriesPage';
 import { FiscalPeriodsPage } from './pages/core/FiscalPeriodsPage';
 import { AuditPage } from './pages/core/AuditPage';
-import { CategoriesPage, ConversionsPage, LocationsPage, TaxCodesPage, UomsPage, WarehousesPage } from './pages/master/CatalogPages';
+import { CategoriesPage, ConversionsPage, LocationsPage, ProductionLinesPage, TaxCodesPage, UomsPage, WarehousesPage } from './pages/master/CatalogPages';
 import { ItemsPage } from './pages/master/ItemsPage';
 import { CustomersPage, VendorsPage } from './pages/master/PartiesPages';
 import { ApprovedSourcesPage } from './pages/master/ApprovedSourcesPage';
@@ -76,6 +76,7 @@ export function App() {
         <Route path="/master/uoms" element={<RequirePermission anyOf={['master.view']}><UomsPage /></RequirePermission>} />
         <Route path="/master/uom-conversions" element={<RequirePermission anyOf={['master.view']}><ConversionsPage /></RequirePermission>} />
         <Route path="/master/warehouses" element={<RequirePermission anyOf={['master.view']}><WarehousesPage /></RequirePermission>} />
+        <Route path="/master/production-lines" element={<RequirePermission anyOf={['master.view']}><ProductionLinesPage /></RequirePermission>} />
         <Route path="/master/locations" element={<RequirePermission anyOf={['master.view']}><LocationsPage /></RequirePermission>} />
         <Route path="/master/tax-codes" element={<RequirePermission anyOf={['master.view']}><TaxCodesPage /></RequirePermission>} />
         <Route path="/purch/requisitions" element={<RequirePermission anyOf={['purch.view']}><RequisitionsPage /></RequirePermission>} />

@@ -37,6 +37,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `master.formula.manage` | action | Draft master formulas | existing |
 | `master.formula.approve` | action | Approve master formula versions (QA) | existing |
 | `master.location.manage` | action | Warehouses and locations | existing |
+| `master.production_line.manage` | action | Production lines (rooms / lines a batch stage runs on) | new (M6 task 4, agent default 2026-12-01; Production Manager) |
 | `master.product.manage` | action | Products; registration no., artwork version and quality-agreement date changes need a QA Manager countersign | new (M2) |
 | `master.price.manage` | action | Price lists | new (M2) |
 | `master.price.approve` | action | Approve a price list (PRICE_LIST approval step; not one you created or submitted) | new (M5, 0045) |
@@ -84,6 +85,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `qa.lot.reject_fg` | action | Reject finished-goods and return lots (HOLD / EXPIRED → REJECTED), e-signature required; QA-controlled | new (owner 2026-11-18; EXPIRED owner 2026-11-30) |
 | `qa.access.countersign` | action | E-signature countersign for role changes touching QA-controlled keys | accepted (owner 2026-11-17) |
 | `qa.product.countersign` | action | Countersign product registration no., artwork version and quality-agreement changes | new (M2) |
+| `qa.line_clearance.verify` | action | Verify or reject a line clearance before a batch stage (IPQA checker, e-signature, a different user from the one who cleared); QA-controlled | new (M6 task 4, agent default 2026-12-01; QA Officer) |
 | `qa.attachment.countersign` | action | E-sign the voiding of a file attached to a GMP record (AVL evidence, QC records, batch documents); QA Manager | new (owner 2026-11-25, answer 1) |
 | `fg.view` | view | View delivery orders, gate passes, returns | new |
 | `fg.delivery.manage` | action | Delivery orders, picking, returns receipt | existing |
@@ -129,10 +131,10 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 12 | Planner | `prod.view`, `sales.view`, `inv.stock.view`, `master.view` | `prod.order.manage` |
 | 13 | Production Operator | `prod.view` | `prod.stage.sign` |
 | 14 | Production Supervisor | `prod.view`, `inv.stock.view` | `prod.stage.sign`, `prod.output.verify`, `prod.batch.close` |
-| 15 | Production Manager | `prod.view`, `qa.view`, `inv.stock.view`, `master.view` | `prod.batch.approve_close`, `prod.order.cancel_released`, `qa.deviation.manage`, `master.formula.manage` |
+| 15 | Production Manager | `prod.view`, `qa.view`, `inv.stock.view`, `master.view` | `prod.batch.approve_close`, `prod.order.cancel_released`, `qa.deviation.manage`, `master.formula.manage`, `master.production_line.manage` |
 | 16 | QC Analyst | `qc.view`, `inv.stock.view`, `master.view` | `qc.result.enter`, `qc.spec.manage` |
 | 17 | QC Manager | `qc.view`, `inv.stock.view`, `master.view` | `qc.result.review`, `qc.lot.change_status`, `qc.coa.issue`, `qc.spec.approve`, `qc.oos.close`, `qc.lot.correct_dates` |
-| 18 | QA Officer | `qa.view`, `qc.view`, `prod.view`, `master.view` | `qa.deviation.manage` |
+| 18 | QA Officer | `qa.view`, `qc.view`, `prod.view`, `master.view` | `qa.deviation.manage`, `qa.line_clearance.verify` |
 | 19 | QA Manager | `qa.view`, `qc.view`, `prod.view`, `inv.stock.view`, `master.view`, `core.audit.view` | `qa.deviation.manage`, `qa.deviation.close`, `qa.batch.release`, `qa.lot.hold`, `qa.lot.witness`, `qa.lot.reject_fg`, `qa.access.countersign`, `master.avl.approve`, `master.formula.approve`, `inv.adjustment.approve` (second approver for adjustments), `qa.product.countersign`, `master.item.approve`, `qa.attachment.countersign` |
 | 20 | System Admin | `core.audit.view` | `core.user.manage`, `core.role.manage`, `core.settings.manage` (admin keys only) |
 | — | SYSTEM (user, not a role) | — | none; cannot log in; actor for seeds and jobs |

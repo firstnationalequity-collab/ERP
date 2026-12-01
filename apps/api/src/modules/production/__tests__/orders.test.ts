@@ -1,5 +1,6 @@
 // Production orders and the material requirement (M6 task 1; 0052): HTTP happy paths and every refusal; DB backstops
 // with raw SQL. Done-when (build-plan M6): the API quantity is computed from an assay of 98.2 %.
+// Also task 3 (issues, 0055) and task 4 (stages, line clearance, resource hours, 0056).
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -91,11 +92,19 @@ async function receive(itemId: string, qty: string, opts: { assayPct?: string; w
   return lotNo;
 }
 
+/** Routing used by the batches of this file (0056): a batch is released only with stages. */
+const ROUTING: Body[] = [
+  { name: 'Granulation', lineClearanceRequired: true, ipcRequired: false },
+  { name: 'Compression', lineClearanceRequired: true, ipcRequired: true },
+  { name: 'Packing', lineClearanceRequired: false, ipcRequired: false },
+];
+
 /** A formula drafted by the Production Manager, approved by the QA Manager. */
-async function approvedFormula(productId: string, batchSize: string, lines: Body[]): Promise<string> {
+async function approvedFormula(productId: string, batchSize: string, lines: Body[], stages: Body[] = ROUTING): Promise<string> {
   const f = await post('pdm', '/master/formulas', { productId, batchSize, batchUomId: ids.tab });
   expectOk(f, 201);
   expectOk(await call('put', 'pdm', `/master/formulas/${f.body.id}/lines`, { lines }));
+  if (stages.length > 0) expectOk(await call('put', 'pdm', `/master/formulas/${f.body.id}/stages`, { stages }));
   const sub = await post('pdm', `/master/formulas/${f.body.id}/submit`);
   expectOk(sub);
   expectOk(await post('qam', `/core/approvals/${sub.body.approvalId}/approve`, { signature: { password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Formula checked' } }));
@@ -117,6 +126,9 @@ beforeAll(async () => {
     ['wm', ['WAREHOUSE_MANAGER']],
     ['store', ['STOREKEEPER']],
     ['storesign', ['STOREKEEPER', 'PRODUCTION_OPERATOR']],
+    ['sup', ['PRODUCTION_SUPERVISOR']],
+    ['ipqa', ['QA_OFFICER']],
+    ['opqa', ['PRODUCTION_OPERATOR', 'QA_OFFICER']],
   ];
   for (const [name, roles] of people) {
     userIds[name] = await createTestUser({ username: `po_${name}`, roleCodes: roles });
@@ -603,5 +615,217 @@ describe('issue by scan with a dispensing checker; returns from the floor', () =
     ).rejects.toThrow(/changes only through its issues and returns/);
     await expect(inTx(userIds.store!, () => client.query(`DELETE FROM prod.material_issues WHERE id = $1`, [ids.issue1]))).rejects.toThrow();
     await expect(inTx(userIds.store!, () => client.query(`UPDATE prod.material_issues SET qty = 1 WHERE id = $1`, [ids.issue1]))).rejects.toThrow(/never changed/);
+  });
+});
+
+// ---------------------------------------------------------------- stages, line clearance, resource hours (M6 task 4; 0056)
+
+describe('batch stages in routing order, line clearance by IPQA, resource hours per line', () => {
+  const sign = (meaning: string, reason = 'Done as instructed') => ({ password: TEST_PASSWORD, meaning, reason });
+  const stagesOf = async (orderId: string) => (await get('op', `/prod/orders/${orderId}/stages`)).body as { stages: Body[]; unverifiedIssues: number; resourceHours: Body[] };
+  const stageId = async (orderId: string, no: number) => (await stagesOf(orderId)).stages.find((s) => s.stageNo === no)!.id as string;
+  const clear = (who: string, orderId: string, stId: string, lineId: string, meaning = 'PERFORMED') =>
+    post(who, `/prod/orders/${orderId}/stages/${stId}/clearances`, { productionLineId: lineId, notes: 'Previous product removed, line cleaned', signature: sign(meaning) });
+  const check = (who: string, orderId: string, clId: string, action: 'verify' | 'reject', meaning: string, reason = 'Checked on the floor') =>
+    post(who, `/prod/orders/${orderId}/clearances/${clId}/${action}`, { signature: sign(meaning, reason) });
+  const signStage = (who: string, orderId: string, stId: string, body: Body = {}, meaning = 'PERFORMED') =>
+    post(who, `/prod/orders/${orderId}/stages/${stId}/sign`, { productionLineId: ids.line1, machineHours: '2.5', labourHours: '5', signature: sign(meaning), ...body });
+  const rawSign = (orderId: string, stId: string, lineId: string) =>
+    inTx(userIds.op!, async () => {
+      await history('prod.batch_stages', stId, 'PENDING', 'SIGNED', userIds.op);
+      await client.query(
+        `UPDATE prod.batch_stages SET status = 'SIGNED', production_line_id = $2, machine_hours = 1, labour_hours = 1, ipc_notes = 'raw', signed_by = $3, signed_at = now(),
+           sign_esign_id = (SELECT max(id) FROM core.e_signatures) WHERE id = $1`,
+        [stId, lineId, userIds.op],
+      );
+    });
+
+  beforeAll(async () => {
+    for (const [key, code] of [['line1', 'GRAN-1'], ['line2', 'COMP-2'], ['line3', 'OLD-3']] as const) {
+      const res = await post('pdm', '/master/production-lines', { code, name: `Line ${code}` });
+      expectOk(res, 201);
+      ids[key] = res.body.id;
+    }
+    expectOk(await post('pdm', `/master/production-lines/${ids.line3}/deactivate`, { reason: 'Room decommissioned' }), 204);
+    // A batch of 4 kg API + 6 kg filler with the file's routing: Granulation (clearance), Compression (clearance, IPC), Packing.
+    const fg = await item('FG-STG', 'FG', ids.tab!);
+    ids.apiStg = await item('API-STG', 'API', ids.kg!);
+    ids.excStg = await item('EXC-STG', 'EXCIPIENT', ids.kg!);
+    ids.productStg = await product(fg);
+    ids.formulaStg = await approvedFormula(ids.productStg, '1000', [
+      { itemId: ids.apiStg, qtyPerBatch: '4', uomId: ids.kg, isApi: true, assayBasis: 'AS_IS' },
+      { itemId: ids.excStg, qtyPerBatch: '6', uomId: ids.kg, isFiller: true },
+    ]);
+    ids.stgLotApi = await receive(ids.apiStg, '10', { assayPct: '100' });
+    ids.stgLotExc = await receive(ids.excStg, '10');
+    const o = await post('planner', '/prod/orders', newOrder({ productId: ids.productStg, batchSize: '1000' }));
+    expectOk(await post('planner', `/prod/orders/${o.body.id}/release`));
+    ids.stgOrder = o.body.id;
+  });
+
+  it('routing: the formula version carries its stages (DRAFT only), a new version copies them, and release copies them to the batch (PENDING)', async () => {
+    const f = (await get('pdm', `/master/formulas/${ids.formulaStg}`)).body;
+    expect(f.stages.map((s: Body) => [s.stageNo, s.name, s.lineClearanceRequired, s.ipcRequired])).toEqual([
+      [1, 'Granulation', true, false],
+      [2, 'Compression', true, true],
+      [3, 'Packing', false, false],
+    ]);
+    expectError(await call('put', 'pdm', `/master/formulas/${ids.formulaStg}/stages`, { stages: [] }), 409, 'RECORD_LOCKED');
+    expectError(await call('put', 'planner', `/master/formulas/${ids.formulaStg}/stages`, { stages: [] }), 403, 'FORBIDDEN');
+    const v2 = await post('pdm', '/master/formulas', { productId: ids.productStg });
+    expectOk(v2, 201);
+    expect(v2.body.stages.map((s: Body) => s.name)).toEqual(['Granulation', 'Compression', 'Packing']);
+    expectError(await call('put', 'pdm', `/master/formulas/${v2.body.id}/stages`, { stages: [{ name: 'Mixing' }, { name: 'mixing' }] }), 400, 'VALIDATION_FAILED');
+    const batch = await stagesOf(ids.stgOrder!);
+    expect(batch.stages.map((s) => [s.stageNo, s.name, s.status, s.clearances])).toEqual([
+      [1, 'Granulation', 'PENDING', []],
+      [2, 'Compression', 'PENDING', []],
+      [3, 'Packing', 'PENDING', []],
+    ]);
+    // DB: the batch's stages are fixed once released.
+    const fsId = f.stages[0].id;
+    await expect(
+      inTx(userIds.planner!, () =>
+        client.query(
+          `INSERT INTO prod.batch_stages (order_id, formula_stage_id, stage_no, name, line_clearance_required, ipc_required, status) VALUES ($1, $2, 9, 'Granulation', true, false, 'PENDING')`,
+          [ids.stgOrder, fsId],
+        ),
+      ),
+    ).rejects.toThrow(/RECORD_LOCKED/);
+  });
+
+  it('ROUTING_REQUIRED: a formula approved without stages blocks release, in the service and the database', async () => {
+    const fg = await item('FG-NOROUTE', 'FG', ids.tab!);
+    const p = await product(fg);
+    await approvedFormula(p, '1000', [{ itemId: ids.excStg, qtyPerBatch: '1', uomId: ids.kg }], []);
+    const o = await post('planner', '/prod/orders', newOrder({ productId: p, batchSize: '1000' }));
+    const rc = await get('planner', `/prod/orders/${o.body.id}/release-check`);
+    expect(rc.body.problems.map((x: Body) => x.code)).toEqual(['ROUTING_REQUIRED']);
+    expectError(await post('planner', `/prod/orders/${o.body.id}/release`), 422, 'ROUTING_REQUIRED');
+    // DB: a complete lot plan but no routing.
+    const m = o.body.materials[0];
+    const lot = (await client.query<{ id: string }>(`SELECT id FROM inv.lots WHERE lot_no = $1`, [ids.stgLotExc])).rows[0]!.id;
+    await expect(
+      inTx(userIds.planner!, async () => {
+        await client.query(`UPDATE prod.production_order_materials SET adjusted_qty = 1 WHERE id = $1`, [m.id]);
+        await client.query(`INSERT INTO prod.production_order_lots (order_id, material_id, lot_id, planned_qty) VALUES ($1, $2, $3, 1)`, [o.body.id, m.id, lot]);
+        await history('prod.production_orders', o.body.id, 'PLANNED', 'RELEASED', userIds.planner);
+        await client.query(`UPDATE prod.production_orders SET status = 'RELEASED', released_by = $2, released_at = now() WHERE id = $1`, [o.body.id, userIds.planner]);
+      }),
+    ).rejects.toThrow(/ROUTING_REQUIRED/);
+  });
+
+  it('line clearance: Production clears and signs; IPQA verifies or rejects (a different person); one open clearance per stage; in stage order', async () => {
+    const st1 = await stageId(ids.stgOrder!, 1);
+    const st2 = await stageId(ids.stgOrder!, 2);
+    const st3 = await stageId(ids.stgOrder!, 3);
+    expectError(await clear('op', ids.stgOrder!, st2, ids.line2!), 422, 'STAGE_OUT_OF_ORDER');
+    expectError(await clear('op', ids.stgOrder!, st3, ids.line1!), 400, 'VALIDATION_FAILED'); // Packing needs no clearance
+    expectError(await clear('op', ids.stgOrder!, st1, ids.line3!), 400, 'VALIDATION_FAILED'); // inactive line
+    expectError(await clear('planner', ids.stgOrder!, st1, ids.line1!), 403, 'FORBIDDEN');
+    expectError(await clear('ipqa', ids.stgOrder!, st1, ids.line1!), 403, 'FORBIDDEN'); // IPQA checks, does not clear
+    expectError(await clear('op', ids.stgOrder!, st1, ids.line1!, 'REVIEWED'), 400, 'VALIDATION_FAILED');
+    // The person who clears never checks the clearance.
+    const own = await clear('opqa', ids.stgOrder!, st1, ids.line2!);
+    expectOk(own, 201);
+    const ownId = (own.body.stages[0].clearances[0] as Body).id as string;
+    expectError(await check('opqa', ids.stgOrder!, ownId, 'verify', 'REVIEWED'), 403, 'SEGREGATION_OF_DUTIES');
+    expectError(await check('op', ids.stgOrder!, ownId, 'verify', 'REVIEWED'), 403, 'FORBIDDEN');
+    expectError(await check('ipqa', ids.stgOrder!, ownId, 'verify', 'APPROVED'), 400, 'VALIDATION_FAILED');
+    const rejected = await check('ipqa', ids.stgOrder!, ownId, 'reject', 'REJECTED', 'Labels of the previous batch found');
+    expectOk(rejected);
+    expect(rejected.body.stages[0].clearances[0]).toMatchObject({ status: 'REJECTED', checkedBy: userIds.ipqa, rejectReason: 'Labels of the previous batch found' });
+    // Cleared again after the rejection; only one open clearance per stage.
+    const again = await clear('op', ids.stgOrder!, st1, ids.line1!);
+    expectOk(again, 201);
+    expectError(await clear('sup', ids.stgOrder!, st1, ids.line1!), 409, 'ALREADY_EXISTS');
+    const clId = (again.body.stages[0].clearances[0] as Body).id as string;
+    const ok = await check('ipqa', ids.stgOrder!, clId, 'verify', 'REVIEWED');
+    expectOk(ok);
+    expect(ok.body.stages[0].clearances.map((c: Body) => [c.productionLineCode, c.status, c.clearedBy, c.checkedBy])).toEqual([
+      ['GRAN-1', 'VERIFIED', userIds.op, userIds.ipqa],
+      ['COMP-2', 'REJECTED', userIds.opqa, userIds.ipqa],
+    ]);
+    expectError(await check('ipqa', ids.stgOrder!, clId, 'reject', 'REJECTED'), 409, 'INVALID_TRANSITION');
+    // Each signature is stored with its meaning.
+    const sigs = await client.query(
+      `SELECT d.meaning AS doer, c.meaning AS checker FROM prod.line_clearances l
+         JOIN core.e_signatures d ON d.id = l.doer_esign_id JOIN core.e_signatures c ON c.id = l.check_esign_id WHERE l.id = $1`,
+      [clId],
+    );
+    expect(sigs.rows[0]).toEqual({ doer: 'PERFORMED', checker: 'REVIEWED' });
+  });
+
+  it('owner 2026-12-01: no stage is signed while an issue of the batch waits for its dispensing checker (DISPENSING_NOT_VERIFIED, service and DB)', async () => {
+    const st1 = await stageId(ids.stgOrder!, 1);
+    expectError(await signStage('op', ids.stgOrder!, st1), 409, 'INVALID_TRANSITION'); // RELEASED: nothing issued yet
+    const issued = await post('store', `/prod/orders/${ids.stgOrder}/issues`, { barcode: ids.stgLotApi, qty: '4', signature: sign('PERFORMED', 'Weighed') });
+    expectOk(issued, 201);
+    expect((await stagesOf(ids.stgOrder!)).unverifiedIssues).toBe(1);
+    expectError(await signStage('op', ids.stgOrder!, st1), 422, 'DISPENSING_NOT_VERIFIED');
+    await expect(rawSign(ids.stgOrder!, st1, ids.line1!)).rejects.toThrow(/DISPENSING_NOT_VERIFIED/);
+    expectOk(await post('sup', `/prod/orders/${ids.stgOrder}/issues/${issued.body.id}/verify`, { signature: sign('REVIEWED', 'Checked weight') }));
+    expect((await stagesOf(ids.stgOrder!)).unverifiedIssues).toBe(0);
+  });
+
+  it('stages are signed in order, on the verified line, with hours and the IPC notes the stage requires', async () => {
+    const st1 = await stageId(ids.stgOrder!, 1);
+    const st2 = await stageId(ids.stgOrder!, 2);
+    const st3 = await stageId(ids.stgOrder!, 3);
+    expectError(await signStage('op', ids.stgOrder!, st2, { ipcNotes: 'x' }), 422, 'STAGE_OUT_OF_ORDER');
+    await expect(rawSign(ids.stgOrder!, st2, ids.line2!)).rejects.toThrow(/STAGE_OUT_OF_ORDER/);
+    expectError(await signStage('op', ids.stgOrder!, st1, { productionLineId: ids.line2 }), 422, 'LINE_CLEARANCE_NOT_VERIFIED'); // cleared on GRAN-1
+    await expect(rawSign(ids.stgOrder!, st1, ids.line2!)).rejects.toThrow(/LINE_CLEARANCE_NOT_VERIFIED/);
+    expectError(await signStage('planner', ids.stgOrder!, st1), 403, 'FORBIDDEN');
+    expectError(await signStage('ipqa', ids.stgOrder!, st1), 403, 'FORBIDDEN');
+    expectError(await signStage('op', ids.stgOrder!, st1, {}, 'APPROVED'), 400, 'VALIDATION_FAILED');
+    expectError(await signStage('op', ids.stgOrder!, st1, { machineHours: '-1' }), 400, 'VALIDATION_FAILED');
+    const s1 = await signStage('op', ids.stgOrder!, st1);
+    expectOk(s1);
+    expect(s1.body.stages[0]).toMatchObject({ status: 'SIGNED', signedBy: userIds.op, productionLineCode: 'GRAN-1', machineHours: '2.5000', labourHours: '5.0000' });
+    expectError(await signStage('op', ids.stgOrder!, st1), 409, 'INVALID_TRANSITION');
+    // Stage 2: cleared on COMP-2 and verified; a line in use is not deactivated.
+    const cl = await clear('op', ids.stgOrder!, st2, ids.line2!);
+    expectOk(cl, 201);
+    const clId = (cl.body.stages[1].clearances[0] as Body).id as string;
+    await expect(inTx(userIds.op!, () => client.query(`UPDATE prod.line_clearances SET checked_by = created_by WHERE id = $1`, [clId]))).rejects.toThrow(
+      /SEGREGATION_OF_DUTIES|checked_by|line_clearances_check/,
+    );
+    expectOk(await check('ipqa', ids.stgOrder!, clId, 'verify', 'REVIEWED'));
+    expectError(await post('pdm', `/master/production-lines/${ids.line2}/deactivate`, { reason: 'Maintenance' }), 409, 'IN_USE');
+    expectError(await signStage('sup', ids.stgOrder!, st2, { productionLineId: ids.line2 }), 422, 'IPC_NOTES_REQUIRED');
+    const s2 = await signStage('sup', ids.stgOrder!, st2, { productionLineId: ids.line2, machineHours: '3', labourHours: '6', ipcNotes: 'Hardness 8 to 10 kp, weight 500 mg +/- 5 %, all in limits' });
+    expectOk(s2);
+    expect(s2.body.stages[1]).toMatchObject({ status: 'SIGNED', signedBy: userIds.sup, ipcNotes: expect.stringContaining('Hardness') });
+    // Stage 3 needs no clearance; it is signed on any active line.
+    expectOk(await signStage('op', ids.stgOrder!, st3, { machineHours: '1', labourHours: '2.25' }));
+    const done = await stagesOf(ids.stgOrder!);
+    expect(done.stages.every((s) => s.status === 'SIGNED')).toBe(true);
+    expect(done.resourceHours).toEqual([
+      { productionLineId: ids.line1, productionLineCode: 'GRAN-1', machineHours: '3.5000', labourHours: '7.2500' },
+      { productionLineId: ids.line2, productionLineCode: 'COMP-2', machineHours: '3.0000', labourHours: '6.0000' },
+    ]);
+    // Each signature: meaning PERFORMED, history by the signer.
+    const hist = await client.query(
+      `SELECT h.actor_id::text, s.meaning FROM core.status_history h JOIN core.e_signatures s ON s.id = h.esign_id
+        WHERE h.entity_table = 'prod.batch_stages' AND h.entity_id = $1 AND h.to_status = 'SIGNED'`,
+      [st2],
+    );
+    expect(hist.rows).toEqual([{ actor_id: userIds.sup, meaning: 'PERFORMED' }]);
+    // DB: a signed stage never changes.
+    await expect(inTx(userIds.op!, () => client.query(`UPDATE prod.batch_stages SET ipc_notes = 'changed' WHERE id = $1`, [st2]))).rejects.toThrow(/RECORD_LOCKED/);
+    // The line is free again once its stage is signed.
+    expectOk(await post('pdm', `/master/production-lines/${ids.line2}/deactivate`, { reason: 'Maintenance' }), 204);
+    expectOk(await post('pdm', `/master/production-lines/${ids.line2}/activate`, {}), 204);
+  });
+
+  it('production lines: the Production Manager keeps them; the floor lists the active ones under prod.view', async () => {
+    expectError(await post('planner', '/master/production-lines', { code: 'X-1', name: 'X' }), 403, 'FORBIDDEN');
+    expectError(await post('op', '/master/production-lines', { code: 'X-1', name: 'X' }), 403, 'FORBIDDEN');
+    expectError(await post('pdm', '/master/production-lines', { code: 'GRAN-1', name: 'Again' }), 409, 'ALREADY_EXISTS');
+    const floor = await get('op', '/prod/production-lines');
+    expectOk(floor);
+    expect((floor.body as Body[]).map((l) => l.code)).toEqual(expect.arrayContaining(['GRAN-1', 'COMP-2']));
+    expect((floor.body as Body[]).map((l) => l.code)).not.toContain('OLD-3');
   });
 });

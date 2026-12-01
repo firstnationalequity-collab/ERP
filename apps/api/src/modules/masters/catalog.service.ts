@@ -1,5 +1,6 @@
 // Simple masters: tax codes (fin.master.manage), UoM / categories / conversions (master.item.manage; items: items.service),
 // warehouses / locations (master.location.manage), price lists (master.price.manage; approval master.price.approve). Reads: master.view.
+// Production lines (master.production_line.manage; 0056).
 // Masters are never deleted; they are deactivated (DB: core.forbid_delete). Permission keys are checked in
 // the routes; references to other masters must exist and be active.
 import { Decimal } from 'decimal.js';
@@ -16,6 +17,9 @@ import type {
   CreateTaxCodeRequest,
   CreateUomRequest,
   CreateWarehouseRequest,
+  CreateProductionLineRequest,
+  ProductionLineDto,
+  UpdateProductionLineRequest,
   LocationDto,
   MasterListQuery,
   MrpWarning,
@@ -44,6 +48,7 @@ import {
   taxCodes,
   uomConversions,
   uoms,
+  productionLines,
   warehouses,
 } from '../../db/schema/masters';
 import { AppError } from '../../core/errors';
@@ -60,6 +65,7 @@ export const ACTIVE_FLAG_MASTERS = {
   'item-categories': { entity: 'master.item_categories', label: 'Item category' },
   'uom-conversions': { entity: 'master.uom_conversions', label: 'Unit conversion' },
   warehouses: { entity: 'master.warehouses', label: 'Warehouse' },
+  'production-lines': { entity: 'master.production_lines', label: 'Production line' },
   locations: { entity: 'master.locations', label: 'Location' },
   'customer-addresses': { entity: 'master.customer_addresses', label: 'Customer address' },
   products: { entity: 'master.products', label: 'Product' },
@@ -259,6 +265,31 @@ export async function updateWarehouse(auth: AuthContext, id: string, input: Upda
     await repo.updateWarehouse(tx, id, sent(input));
   });
   return getWarehouse(auth, id);
+}
+
+// ---------------------------------------------------------------- production lines (0056)
+
+export async function listProductionLines(auth: AuthContext, query: MasterListQuery): Promise<Page<ProductionLineDto>> {
+  const where = repo.listWhere(
+    productionLines.companyId,
+    { ...query, searchCols: [productionLines.code, productionLines.name], activeCol: productionLines.isActive },
+    auth.companyId,
+  );
+  const rows = await repo.listProductionLines(db, where, paging(query));
+  return page(rows.map(stamped), await repo.countWhere(db, productionLines, where), query);
+}
+export async function getProductionLine(auth: AuthContext, id: string): Promise<ProductionLineDto> {
+  return stamped(found(await repo.findProductionLine(db, auth.companyId, id), 'Production line'));
+}
+export async function createProductionLine(auth: AuthContext, input: CreateProductionLineRequest): Promise<ProductionLineDto> {
+  return stamped(await withTransaction(txContext(auth), (tx) => repo.insertProductionLine(tx, { code: input.code, name: input.name, notes: input.notes ?? null })));
+}
+export async function updateProductionLine(auth: AuthContext, id: string, input: UpdateProductionLineRequest): Promise<ProductionLineDto> {
+  await withTransaction(txContext(auth), async (tx) => {
+    found(await repo.findProductionLine(tx, auth.companyId, id), 'Production line');
+    await repo.updateProductionLine(tx, id, sent(input));
+  });
+  return getProductionLine(auth, id);
 }
 
 export async function listLocations(auth: AuthContext, query: MasterListQuery): Promise<Page<LocationDto>> {

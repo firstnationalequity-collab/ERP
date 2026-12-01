@@ -209,6 +209,30 @@ export const masterFormulaLines = master.table('master_formula_lines', {
   ...auditColumns(),
 });
 
+// 0056: routing of a formula version (edited while DRAFT).
+export const masterFormulaStages = master.table('master_formula_stages', {
+  id: identityId(),
+  companyId: companyId(),
+  formulaId: bigintString('formula_id').notNull(),
+  stageNo: integer('stage_no').notNull(),
+  name: text('name').notNull(),
+  instructions: text('instructions'),
+  lineClearanceRequired: boolean('line_clearance_required').notNull().default(true),
+  ipcRequired: boolean('ipc_required').notNull().default(false),
+  ...auditColumns(),
+});
+
+// 0056: production lines (rooms / lines a batch stage runs on).
+export const productionLines = master.table('production_lines', {
+  id: identityId(),
+  companyId: companyId(),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  notes: text('notes'),
+  isActive: boolean('is_active').notNull().default(true),
+  ...auditColumns(),
+});
+
 export const priceLists = master.table('price_lists', {
   id: identityId(),
   companyId: companyId(),

@@ -9,16 +9,16 @@ Current milestone: **M6 — Production** (in progress)
 | M3 Procurement | Done | 25-11-2026 | 27-11-2026 | Tasks 1–6 + owner answers (0022–0033); check-rules fixes; CI run 45948188562 green on `900b052`; tag `m3` |
 | M4 QC | Done | 27-11-2026 | 30-11-2026 | Tasks 1–6 (0034–0042), owner corrections in; expired lots → REJECTED (0042); Done-when tested; /check-rules clean after fixes; CI green on `fe6a2d4`; tag `m4` |
 | M5 Sales | Done | 30-11-2026 | 01-12-2026 | Task 1 lot date correction (0043); task 2 price lists by date (0044); 2b price list approval + MRP cap (0045); test clock (0046); task 3 quotations (0047); 3b formula cost + below-cost step (0048); task 4 sales orders + credit hold (0049); owner fixes: lot cost incl. landed cost, credit-hold release exposure (0050); task 5 quality-agreement block (0051); task 6: Done-when test, demo/M5.md, /check-rules clean after fixes; CI green on `b6788d8`; tag `m5` |
-| M6 Production | In progress | 01-12-2026 | | Fixed test date; tasks 1–3 orders, requirement, release, issue / return (0052–0055); owner toll supplier per line (0053) |
+| M6 Production | In progress | 01-12-2026 | | Fixed test date; tasks 1–4 orders, requirement, release, issue / return, stages + line clearance + resource hours (0052–0056); owner toll supplier per line (0053), DISPENSING_NOT_VERIFIED (0056) |
 | M7 QA & Dispatch | Not started | | | |
 | M8 Finance & FBR | Not started | | | |
 | M9 Dashboard & traceability | Not started | | | |
 | M10 Hardening & staging | Not started | | | |
 | M11 UAT & go-live | Not started | | | |
 
-## Handoff (01-12-2026, M6 in progress: tasks 1–3 done, task 4 next)
+## Handoff (01-12-2026, M6 in progress: tasks 1–4 done, task 5 next)
 
-**State:** We work on `main`, one commit per task, pushed. API tests need the Docker DB (`docker compose up -d`). `pnpm typecheck` clean; 893 tests green after M6 task 3 (832 API, 31 web, 30 shared). Task details: `docs/progress-log.md`.
+**State:** We work on `main`, one commit per task, pushed. API tests need the Docker DB (`docker compose up -d`). `pnpm typecheck` clean; 899 tests green after M6 task 4 (838 API, 31 web, 30 shared). Task details: `docs/progress-log.md`.
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
 
 **M6 plan** (build-plan M6; M5 history in `docs/progress-log.md`; defaults on verification-list Production / QA / Finance):
@@ -27,7 +27,7 @@ Current milestone: **M6 — Production** (in progress)
 - [x] 1b. Owner 01-12 (0053): toll formula lines `supplied_by` CUSTOMER / ALBERT (required, approved with the formula); CUSTOMER = customer's lots only (short → TOLL_MATERIAL_SHORT), ALBERT = company lots, listed for M8 charging. Formula editor "Supplied by".
 - [x] 2. Release check + reservation (0054): `GET /:id/release-check` (problems + lots not approved), `POST /:id/release` stores the lot plan (`prod.production_order_lots`) and reserves it; `/cancel` PLANNED (Planner) or RELEASED with nothing issued (Production Manager only, `prod.order.cancel_released`, owner 01-12). DB re-checks release. Done-when "release blocked if any material is not approved" tested.
 - [x] 3. Issue by scan + dispensing checker; returns (0055): `prod.material_issues`; `POST /prod/orders/:id/issues` (Storekeeper, scan lot no + qty + e-sign PERFORMED; LOT_NOT_IN_PLAN / FEFO_VIOLATION / ISSUE_EXCEEDS_PLAN; ISSUE + MATERIAL_ISSUE; first issue → IN_PROCESS by SYSTEM), `/issues/:issueId/verify` (other user, `prod.stage.sign`, REVIEWED), `/returns` (reason). Batch drawer "Dispensing" panel.
-- [ ] 4. Routing on the formula version; batch stages signed in order (e-sign), IPC notes, line clearance (IPQA checker, `qa.line_clearance.verify`), resource hours per production line.
+- [x] 4. Stages, line clearance, resource hours (0056): production lines master (`master.production_line.manage`, PM); routing on the formula version (`PUT /master/formulas/:id/stages`, copied to new versions); release needs it (ROUTING_REQUIRED) and copies `prod.batch_stages`. `/prod/orders/:id/stages/:stageId/clearances` (prod.stage.sign, PERFORMED) → `/clearances/:id/verify|reject` (IPQA `qa.line_clearance.verify`, other user); `/stages/:stageId/sign` in order (STAGE_OUT_OF_ORDER, LINE_CLEARANCE_NOT_VERIFIED, IPC_NOTES_REQUIRED) with line + machine / labour hours. Owner 01-12: DISPENSING_NOT_VERIFIED (service + DB `prod.assert_dispensing_verified()`). Batch drawer "Stages" panel; Masters → Production lines.
 - [ ] 5. Output / yield doer + checker (`prod.stage.sign` signs, `prod.output.verify` verifies → FG lot QUARANTINE + FG_OUTPUT); product yield range.
 - [ ] 6. Cost rates per line; batch close (BATCH_CLOSE approval, Production Manager e-sign): CONVERSION_ABSORB + `closeBatchCost`; LOT_EMPTY → production variance; → AWAITING_QA.
 - [ ] 7. FG lots and QC: tests on the 0042 guard (QC cannot approve / reject FG; not dispatchable while UNDER_TEST).
@@ -61,4 +61,5 @@ Current milestone: **M6 — Production** (in progress)
 - Roles: `pnpm db:seed` adds keys from `docs/roles.md` that roles are missing. If it stops with `RoleBundleDriftError`, ask the owner per key and never remove keys yourself.
 
 **Local dev DB:** migrated to 0039 (0040–0042 still to apply) and seeded (6400 + QC_SAMPLE rules; COA number series) (FINANCE_MANAGER has `fin.debit_note.reverse`). `demo.<role>` users (password = `DEV_DEMO_PASSWORD` in `.env`), FY 2026-27 periods OPEN, `demo.qa_manager` holds the QA countersign. Demo data loaded 27-11 (`pnpm db:seed:demo-data`: PO-2627-00001 APPROVED, PO-2627-00002 waiting for demo.finance_manager).
+- Production (0056): task 5 output must call `prod.assert_dispensing_verified(order_id)` in its DB guard and check unverified issues in the service (owner 01-12); resource hours = signed `prod.batch_stages` (line, machine_hours, labour_hours) for task 6 costing. Test fixture `approvedFormula()` in orders.test.ts adds a 3-stage routing.
 - Production (0055): `issued_qty` is written by the DB from `prod.material_issues` only; batch close (task 6) must require every ISSUE VERIFIED. (0052–0054): a RELEASED batch's lot plan is `prod.production_order_lots` (issued_qty for task 3); lines owned per `lineOwner()` (own / toll customer by `supplied_by`); reservations and movements name a batch as `refDocType 'PROD_ORDER'` (`PROD_ORDER_DOC`); master data only through `masters/production-refs.service.ts`; `planOrder()` gives the potency plan for any as-of date.

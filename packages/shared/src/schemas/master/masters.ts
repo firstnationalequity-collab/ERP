@@ -225,6 +225,19 @@ export interface WarehouseDto extends Stamped {
   isActive: boolean;
 }
 
+// ---------------------------------------------------------------- production lines (master.production_line.manage; 0056)
+
+export const CreateProductionLineRequest = z.object({ code: code20, name, notes: optText(500) }).strict();
+export type CreateProductionLineRequest = z.infer<typeof CreateProductionLineRequest>;
+export const UpdateProductionLineRequest = z.object({ name: name.optional(), notes: optText(500) }).strict();
+export type UpdateProductionLineRequest = z.infer<typeof UpdateProductionLineRequest>;
+export interface ProductionLineDto extends Stamped {
+  code: string;
+  name: string;
+  notes: string | null;
+  isActive: boolean;
+}
+
 export const CreateLocationRequest = z
   .object({ warehouseId: id, code: code(/^[A-Z0-9][A-Z0-9_./-]*$/, 30), name, storageZone: z.enum(StorageZone).default('AMBIENT'), isReturnsArea: z.boolean().default(false) })
   .strict();
@@ -496,6 +509,29 @@ export type UpdateFormulaRequest = z.infer<typeof UpdateFormulaRequest>;
 export const SetFormulaLinesRequest = z.object({ lines: z.array(FormulaLineInput).max(200) }).strict();
 export type SetFormulaLinesRequest = z.infer<typeof SetFormulaLinesRequest>;
 
+/** Routing of a formula version (0056): stages 1..n in the order given; signed in that order on every batch. */
+export const FormulaStageInput = z
+  .object({
+    name: z.string().trim().min(2, 'Stage name: at least 2 characters').max(100),
+    instructions: optText(2000),
+    /** A line clearance verified by IPQA before the stage (default yes). */
+    lineClearanceRequired: z.boolean().default(true),
+    /** IPC notes must be entered when the stage is signed. */
+    ipcRequired: z.boolean().default(false),
+  })
+  .strict();
+export type FormulaStageInput = z.infer<typeof FormulaStageInput>;
+export const SetFormulaStagesRequest = z.object({ stages: z.array(FormulaStageInput).max(50) }).strict();
+export type SetFormulaStagesRequest = z.infer<typeof SetFormulaStagesRequest>;
+export interface FormulaStageDto {
+  id: string;
+  stageNo: number;
+  name: string;
+  instructions: string | null;
+  lineClearanceRequired: boolean;
+  ipcRequired: boolean;
+}
+
 export interface FormulaLineDto {
   id: string;
   lineNo: number;
@@ -522,6 +558,7 @@ export interface FormulaDto extends Stamped {
   status: FormulaStatus;
   approvalId: string | null;
   lines?: FormulaLineDto[];
+  stages?: FormulaStageDto[];
 }
 
 // ---------------------------------------------------------------- price lists (master.price.manage)

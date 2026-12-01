@@ -46,6 +46,7 @@ export const MENU: MenuEntry[] = [
   { key: 'uoms', label: 'Units of measure', path: '/master/uoms', group: 'Masters', anyOf: ['master.view'] },
   { key: 'conversions', label: 'UoM conversions', path: '/master/uom-conversions', group: 'Masters', anyOf: ['master.view'] },
   { key: 'warehouses', label: 'Warehouses', path: '/master/warehouses', group: 'Masters', anyOf: ['master.view'] },
+  { key: 'production-lines', label: 'Production lines', path: '/master/production-lines', group: 'Masters', anyOf: ['master.view'] },
   { key: 'locations', label: 'Locations', path: '/master/locations', group: 'Masters', anyOf: ['master.view'] },
   { key: 'tax-codes', label: 'Tax codes', path: '/master/tax-codes', group: 'Masters', anyOf: ['master.view'] },
   { key: 'journals', label: 'Journals', path: '/fin/journals', group: 'Finance', anyOf: ['fin.view'] },

@@ -85,7 +85,7 @@ describe('first seed', () => {
 
   it('syncs every permission key with its class', async () => {
     const { rows } = await client.query<{ key: string; class: string; is_active: boolean }>(
-      `SELECT key, class, is_active FROM core.permissions ORDER BY key`,
+      `SELECT key, class, is_active FROM core.permissions ORDER BY key COLLATE "C"`, // byte order, like JS sort
     );
     expect(rows.map((r) => r.key)).toEqual([...PermissionKeys].sort());
     for (const row of rows) {

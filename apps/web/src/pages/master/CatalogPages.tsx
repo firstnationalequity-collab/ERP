@@ -6,6 +6,8 @@ import {
   CreateTaxCodeRequest,
   CreateUomRequest,
   CreateWarehouseRequest,
+  CreateProductionLineRequest,
+  UpdateProductionLineRequest,
   StorageZone,
   TaxKind,
   UpdateLocationRequest,
@@ -19,6 +21,7 @@ import {
   type TaxCodeDto,
   type UomDto,
   type WarehouseDto,
+  type ProductionLineDto,
 } from '@albert/shared';
 import { Tag } from 'antd';
 import { ACTIVE_FILTER } from '../../components/DataTable';
@@ -269,6 +272,41 @@ export function LocationsPage() {
             { name: 'name', label: 'Name', kind: 'text' },
             { name: 'storageZone', label: 'Storage condition', kind: 'select', options: enumOptions(StorageZone) },
             { name: 'isReturnsArea', label: 'Returns area (customer returns are received here)', kind: 'switch' },
+          ],
+        },
+      }}
+    />
+  );
+}
+
+/** Production lines / rooms a batch stage runs on (0056); Production Manager. Cost rates per line come with M6 task 6. */
+export function ProductionLinesPage() {
+  return (
+    <MasterPage<ProductionLineDto, typeof CreateProductionLineRequest, typeof UpdateProductionLineRequest>
+      config={{
+        title: 'Production lines',
+        intro: 'Rooms and lines a batch stage runs on. Lines are cleared before a stage and the stage records its machine and labour hours on its line.',
+        path: '/master/production-lines',
+        noun: 'production line',
+        manageKey: 'master.production_line.manage',
+        filters: [ACTIVE_FILTER],
+        columns: [{ key: 'code', title: 'Code' }, { key: 'name', title: 'Name' }, { key: 'notes', title: 'Notes' }, activeCol<ProductionLineDto>()],
+        isActive,
+        create: {
+          schema: CreateProductionLineRequest,
+          fields: [
+            { name: 'code', label: 'Code', kind: 'text' },
+            { name: 'name', label: 'Name', kind: 'text' },
+            { name: 'notes', label: 'Notes', kind: 'textarea' },
+          ],
+        },
+        edit: {
+          schema: UpdateProductionLineRequest,
+          readOnly: (r) => [{ label: 'Code', value: r.code }],
+          initial: (r) => ({ name: r.name, notes: r.notes ?? '' }),
+          fields: () => [
+            { name: 'name', label: 'Name', kind: 'text' },
+            { name: 'notes', label: 'Notes', kind: 'textarea', nullable: true },
           ],
         },
       }}

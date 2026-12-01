@@ -2,7 +2,7 @@
 //   DRAFT (editable, master.formula.manage) → PENDING_APPROVAL (submit + MASTER_FORMULA approval)
 //   → APPROVED (QA Manager via the approval; the previous APPROVED version becomes OBSOLETE first)
 //   PENDING_APPROVAL → DRAFT when the approval is rejected.
-// A new version copies the latest version's header and lines. Creator ≠ approver comes from the approvals
+// A new version copies the latest version's header, lines and routing (stages, 0056). Creator ≠ approver comes from the approvals
 // engine (the requester cannot approve). The DB locks non-DRAFT formulas and checks completeness on submit.
 import { eq } from 'drizzle-orm';
 import {
@@ -10,9 +10,11 @@ import {
   type CreateFormulaRequest,
   type FormulaDto,
   type FormulaLineDto,
+  type FormulaStageDto,
   type MasterListQuery,
   type Page,
   type SetFormulaLinesRequest,
+  type SetFormulaStagesRequest,
   type UpdateFormulaRequest,
 } from '@albert/shared';
 import { db, withTransaction, type Tx } from '../../db/client';
@@ -84,6 +86,10 @@ function lineDto(r: { l: repo.FormulaLineRow; itemCode: string; itemName: string
   };
 }
 
+function stageDto(s: repo.FormulaStageRow): FormulaStageDto {
+  return { id: s.id, stageNo: s.stageNo, name: s.name, instructions: s.instructions, lineClearanceRequired: s.lineClearanceRequired, ipcRequired: s.ipcRequired };
+}
+
 function toDto(row: repo.FormulaListRow, approvalId: string | null): FormulaDto {
   return { ...stamped(row.f), productItemCode: row.itemCode, productItemName: row.itemName, productCustomerId: row.productCustomerId, approvalId };
 }
@@ -115,7 +121,11 @@ export async function listFormulas(auth: AuthContext, query: MasterListQuery): P
 export async function getFormula(auth: AuthContext, id: string): Promise<FormulaDto> {
   const row = found(await repo.findFormula(db, auth.companyId, id), 'Master formula');
   const approvalsOf = await latestApprovalIds(db, auth.companyId, FORMULA_TABLE, [id]);
-  return { ...toDto(row, approvalsOf.get(id) ?? null), lines: (await repo.formulaLines(db, id)).map(lineDto) };
+  return {
+    ...toDto(row, approvalsOf.get(id) ?? null),
+    lines: (await repo.formulaLines(db, id)).map(lineDto),
+    stages: (await repo.formulaStages(db, id)).map(stageDto),
+  };
 }
 
 // ---------------------------------------------------------------- drafting
@@ -168,6 +178,18 @@ export async function createFormula(auth: AuthContext, input: CreateFormulaReque
           isFiller: l.isFiller,
           assayBasis: l.assayBasis,
           suppliedBy: l.suppliedBy,
+        })),
+      );
+      const stages = await repo.formulaStages(tx, latest.id);
+      await repo.insertFormulaStages(
+        tx,
+        stages.map((s) => ({
+          formulaId: formula.id,
+          stageNo: s.stageNo,
+          name: s.name,
+          instructions: s.instructions,
+          lineClearanceRequired: s.lineClearanceRequired,
+          ipcRequired: s.ipcRequired,
         })),
       );
     }
@@ -228,6 +250,29 @@ export async function setFormulaLines(auth: AuthContext, id: string, input: SetF
         isFiller: l.isFiller,
         assayBasis: l.assayBasis ?? null,
         suppliedBy: l.suppliedBy ?? null,
+      })),
+    );
+  });
+  return getFormula(auth, id);
+}
+
+/** Replace the routing (stages) of a DRAFT formula, numbered 1..n in the order given (0056). */
+export async function setFormulaStages(auth: AuthContext, id: string, input: SetFormulaStagesRequest): Promise<FormulaDto> {
+  await withTransaction(txContext(auth), async (tx) => {
+    await lockDraft(tx, auth, id);
+    const names = input.stages.map((s) => s.name.toUpperCase());
+    const dup = names.find((n, i) => names.indexOf(n) !== i);
+    if (dup) throw new AppError('VALIDATION_FAILED', `Stage "${dup}" is listed twice`, { field: 'stages' });
+    await repo.deleteFormulaStages(tx, id);
+    await repo.insertFormulaStages(
+      tx,
+      input.stages.map((s, i) => ({
+        formulaId: id,
+        stageNo: i + 1,
+        name: s.name,
+        instructions: s.instructions ?? null,
+        lineClearanceRequired: s.lineClearanceRequired,
+        ipcRequired: s.ipcRequired,
       })),
     );
   });

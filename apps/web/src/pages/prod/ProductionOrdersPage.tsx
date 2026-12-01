@@ -23,6 +23,7 @@ import { DataTable, statusFilter } from '../../components/DataTable';
 import { PageHeader } from '../../components/PageHeader';
 import { ReasonModal } from '../../components/ReasonModal';
 import { IssuesPanel } from './IssuesPanel';
+import { StagesPanel } from './StagesPanel';
 import { RefSelect } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
 import { formatDate, formatDecimal, toBusinessDate } from '../../lib/format';
@@ -255,6 +256,7 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
             ]}
           />
           {o.status !== 'PLANNED' && o.status !== 'CANCELLED' && <IssuesPanel order={o} onChanged={reload} />}
+          {o.status !== 'PLANNED' && o.status !== 'CANCELLED' && <StagesPanel order={o} />}
           <ReasonModal
             open={cancelling}
             title={`Cancel batch ${o.batchNo}`}

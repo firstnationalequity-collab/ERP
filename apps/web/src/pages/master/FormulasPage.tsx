@@ -1,6 +1,7 @@
 // Master formulas: the Production Manager drafts a version (lines: API with assay basis, one filler line when there
 // is an API, other excipients), submits it, and the QA Manager approves it in "My approvals". Approving a version
 // makes the previous APPROVED one OBSOLETE. A submitted or approved version is locked.
+// Each version also carries its routing (stages, 0056), signed in order on every batch.
 import { useState } from 'react';
 import { Alert, App, Button, Checkbox, Descriptions, Drawer, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
@@ -24,6 +25,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { RefLabel, RefSelect } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
 import { formatDateTime, formatDecimal } from '../../lib/format';
+import { FormulaStagesTable, StagesEditor } from './FormulaStages';
 
 const queryKey = ['master', 'formulas'];
 
@@ -89,6 +91,7 @@ function FormulaDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
   const detail = useQuery({ queryKey: [...queryKey, 'detail', id], queryFn: () => api<FormulaDto>(`/master/formulas/${id}`) });
   const [editHeader, setEditHeader] = useState(false);
   const [editLines, setEditLines] = useState(false);
+  const [editStages, setEditStages] = useState(false);
   const f = detail.data;
   const editable = f?.status === 'DRAFT' && can('master.formula.manage');
   const reload = async () => {
@@ -114,7 +117,7 @@ function FormulaDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
 
   return (
     <Drawer open onClose={onClose} width={860} title={f ? `${f.productItemCode} — version ${f.version}` : 'Formula'}
-      extra={editable && <Space><Button onClick={() => setEditHeader(true)}>Edit header</Button><Button onClick={() => setEditLines(true)}>Edit lines</Button><Button type="primary" onClick={submit}>Submit for approval</Button></Space>}>
+      extra={editable && <Space><Button onClick={() => setEditHeader(true)}>Edit header</Button><Button onClick={() => setEditLines(true)}>Edit lines</Button><Button onClick={() => setEditStages(true)}>Edit stages</Button><Button type="primary" onClick={submit}>Submit for approval</Button></Space>}>
       {f && (
         <>
           <Descriptions size="small" column={2} bordered>
@@ -127,6 +130,8 @@ function FormulaDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
           {f.status === 'PENDING_APPROVAL' && <Alert style={{ marginTop: 12 }} type="info" showIcon message="Waiting for the QA Manager’s approval (My approvals)." />}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Lines</Typography.Title>
           <FormulaLinesTable lines={f.lines ?? []} />
+          <Typography.Title level={5} style={{ marginTop: 16 }}>Stages (routing)</Typography.Title>
+          <FormulaStagesTable stages={f.stages ?? []} />
           {editHeader && (
             <DocForm
               open
@@ -148,6 +153,7 @@ function FormulaDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
             />
           )}
           {editLines && <LinesEditor formula={f} onClose={() => setEditLines(false)} onSaved={reload} />}
+          {editStages && <StagesEditor formula={f} onClose={() => setEditStages(false)} onSaved={reload} />}
         </>
       )}
     </Drawer>

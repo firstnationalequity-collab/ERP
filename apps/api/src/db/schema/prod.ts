@@ -1,6 +1,6 @@
-// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054, 0055.
+// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054, 0055, 0056.
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { AssayBasis, BatchStatus, MaterialIssueKind, MaterialIssueStatus, MaterialSupplier } from '@albert/shared';
+import type { AssayBasis, BatchStageStatus, BatchStatus, LineClearanceStatus, MaterialIssueKind, MaterialIssueStatus, MaterialSupplier } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const prod = pgSchema('prod');
@@ -67,5 +67,43 @@ export const materialIssues = prod.table('material_issues', {
   verifiedAt: tstz('verified_at'),
   verifyEsignId: bigintString('verify_esign_id'),
   status: text('status').$type<MaterialIssueStatus>().notNull(),
+  ...auditColumns(),
+});
+
+// 0056: stages copied from the formula's routing at release, signed in order with line, hours and IPC notes.
+export const batchStages = prod.table('batch_stages', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  formulaStageId: bigintString('formula_stage_id').notNull(),
+  stageNo: integer('stage_no').notNull(),
+  name: text('name').notNull(),
+  lineClearanceRequired: boolean('line_clearance_required').notNull(),
+  ipcRequired: boolean('ipc_required').notNull(),
+  status: text('status').$type<BatchStageStatus>().notNull(),
+  productionLineId: bigintString('production_line_id'),
+  machineHours: numeric('machine_hours', { precision: 18, scale: 4 }),
+  labourHours: numeric('labour_hours', { precision: 18, scale: 4 }),
+  ipcNotes: text('ipc_notes'),
+  signedBy: bigintString('signed_by'),
+  signedAt: tstz('signed_at'),
+  signEsignId: bigintString('sign_esign_id'),
+  ...auditColumns(),
+});
+
+// 0056: line clearance before a stage (Production clears, IPQA checks).
+export const lineClearances = prod.table('line_clearances', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  batchStageId: bigintString('batch_stage_id').notNull(),
+  productionLineId: bigintString('production_line_id').notNull(),
+  notes: text('notes'),
+  doerEsignId: bigintString('doer_esign_id').notNull(),
+  status: text('status').$type<LineClearanceStatus>().notNull(),
+  checkedBy: bigintString('checked_by'),
+  checkedAt: tstz('checked_at'),
+  checkEsignId: bigintString('check_esign_id'),
+  rejectReason: text('reject_reason'),
   ...auditColumns(),
 });

@@ -128,7 +128,7 @@ export interface ReleaseCheckMaterialDto extends MaterialRequirementDto {
 }
 
 export interface ReleaseProblemDto {
-  code: 'FORMULA_NOT_APPROVED' | 'MATERIAL_NOT_AVAILABLE' | 'TOLL_MATERIAL_SHORT' | 'TOLL_SUPPLIER_REQUIRED';
+  code: 'FORMULA_NOT_APPROVED' | 'ROUTING_REQUIRED' | 'MATERIAL_NOT_AVAILABLE' | 'TOLL_MATERIAL_SHORT' | 'TOLL_SUPPLIER_REQUIRED';
   message: string;
   lineNo: number | null;
 }

@@ -29,3 +29,4 @@ export * from './schemas/sales/quotations';
 export * from './schemas/sales/orders';
 export * from './schemas/prod/orders';
 export * from './schemas/prod/issues';
+export * from './schemas/prod/stages';

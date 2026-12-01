@@ -1,10 +1,11 @@
 // Master data the production module needs (product, its APPROVED master formula with the API / filler flags,
 // item and unit names), exported so production never reads master tables itself (CLAUDE.md "Modules talk to each
 // other only through exported service functions"). Read-only; runs inside the caller's query or transaction.
+// Also the routing of a formula version and the production lines (0056).
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { AssayBasis, ItemStatus, MaterialSupplier } from '@albert/shared';
 import type { Queryable } from '../../db/client';
-import { items, masterFormulaLines, masterFormulas, products, uoms } from '../../db/schema/masters';
+import { items, masterFormulaLines, masterFormulaStages, masterFormulas, productionLines, products, uoms } from '../../db/schema/masters';
 
 export interface ProductionProductRef {
   id: string;
@@ -113,4 +114,57 @@ export async function productionUomCodes(q: Queryable, companyId: string, uomIds
   if (uomIds.length === 0) return new Map();
   const rows = await q.select({ id: uoms.id, code: uoms.code }).from(uoms).where(and(eq(uoms.companyId, companyId), inArray(uoms.id, [...new Set(uomIds)])));
   return new Map(rows.map((r) => [r.id, r.code]));
+}
+
+// ---------------------------------------------------------------- routing and production lines (0056)
+
+export interface ProductionStageRef {
+  id: string;
+  stageNo: number;
+  name: string;
+  instructions: string | null;
+  lineClearanceRequired: boolean;
+  ipcRequired: boolean;
+}
+
+/** The routing (stages) of a formula version, in stage order. */
+export async function productionFormulaStages(q: Queryable, companyId: string, formulaId: string): Promise<ProductionStageRef[]> {
+  return q
+    .select({
+      id: masterFormulaStages.id,
+      stageNo: masterFormulaStages.stageNo,
+      name: masterFormulaStages.name,
+      instructions: masterFormulaStages.instructions,
+      lineClearanceRequired: masterFormulaStages.lineClearanceRequired,
+      ipcRequired: masterFormulaStages.ipcRequired,
+    })
+    .from(masterFormulaStages)
+    .where(and(eq(masterFormulaStages.companyId, companyId), eq(masterFormulaStages.formulaId, formulaId)))
+    .orderBy(asc(masterFormulaStages.stageNo));
+}
+
+export interface ProductionLineRef {
+  id: string;
+  code: string;
+  name: string;
+  isActive: boolean;
+}
+
+/** Production lines by id. */
+export async function productionLineRefs(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, ProductionLineRef>> {
+  if (ids.length === 0) return new Map();
+  const rows = await q
+    .select({ id: productionLines.id, code: productionLines.code, name: productionLines.name, isActive: productionLines.isActive })
+    .from(productionLines)
+    .where(and(eq(productionLines.companyId, companyId), inArray(productionLines.id, [...new Set(ids)])));
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
+/** Active production lines, by code (for the floor's line picker; Operators hold prod.view, not master.view). */
+export async function activeProductionLines(q: Queryable, companyId: string): Promise<ProductionLineRef[]> {
+  return q
+    .select({ id: productionLines.id, code: productionLines.code, name: productionLines.name, isActive: productionLines.isActive })
+    .from(productionLines)
+    .where(and(eq(productionLines.companyId, companyId), eq(productionLines.isActive, true)))
+    .orderBy(asc(productionLines.code));
 }

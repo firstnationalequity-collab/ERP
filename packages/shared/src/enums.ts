@@ -343,6 +343,13 @@ export type MaterialIssueKind = (typeof MaterialIssueKind)[number];
 export const MaterialIssueStatus = ['ISSUED', 'VERIFIED', 'RETURNED'] as const;
 export type MaterialIssueStatus = (typeof MaterialIssueStatus)[number];
 
+/** A batch stage copied from the formula's routing at release (0056): PENDING → SIGNED, in stage order. */
+export const BatchStageStatus = ['PENDING', 'SIGNED'] as const;
+export type BatchStageStatus = (typeof BatchStageStatus)[number];
+/** Line clearance (0056): Production clears (CLEARED); IPQA checks it: VERIFIED, or REJECTED with a reason. */
+export const LineClearanceStatus = ['CLEARED', 'VERIFIED', 'REJECTED'] as const;
+export type LineClearanceStatus = (typeof LineClearanceStatus)[number];
+
 export const MaterialSupplier = ['CUSTOMER', 'ALBERT'] as const;
 export type MaterialSupplier = (typeof MaterialSupplier)[number];
 

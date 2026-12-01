@@ -10,10 +10,12 @@ import {
   items,
   locations,
   masterFormulaLines,
+  masterFormulaStages,
   masterFormulas,
   priceListLines,
   priceLists,
   productMrps,
+  productionLines,
   products,
   taxCodes,
   uomConversions,
@@ -36,6 +38,8 @@ export type SourceRow = typeof approvedSources.$inferSelect;
 export type ProductRow = typeof products.$inferSelect;
 export type FormulaRow = typeof masterFormulas.$inferSelect;
 export type FormulaLineRow = typeof masterFormulaLines.$inferSelect;
+export type FormulaStageRow = typeof masterFormulaStages.$inferSelect;
+export type ProductionLineRow = typeof productionLines.$inferSelect;
 export type PriceListRow = typeof priceLists.$inferSelect;
 export type PriceListLineRow = typeof priceListLines.$inferSelect;
 export type ProductMrpRow = typeof productMrps.$inferSelect;
@@ -191,6 +195,23 @@ export async function insertWarehouse(tx: Tx, v: typeof warehouses.$inferInsert)
 }
 export async function updateWarehouse(tx: Tx, id: string, v: Partial<typeof warehouses.$inferInsert>): Promise<void> {
   if (Object.keys(v).length > 0) await tx.update(warehouses).set(v).where(eq(warehouses.id, id));
+}
+
+// ---------------------------------------------------------------- production lines (0056)
+
+export async function listProductionLines(q: Queryable, where: SQL | undefined, p: Paging) {
+  return q.select().from(productionLines).where(where).orderBy(asc(productionLines.code)).limit(p.limit).offset(p.offset);
+}
+export async function findProductionLine(q: Queryable, companyId: string, id: string): Promise<ProductionLineRow | undefined> {
+  const [row] = await q.select().from(productionLines).where(and(eq(productionLines.companyId, companyId), eq(productionLines.id, id)));
+  return row;
+}
+export async function insertProductionLine(tx: Tx, v: typeof productionLines.$inferInsert): Promise<ProductionLineRow> {
+  const [row] = await tx.insert(productionLines).values(v).returning();
+  return row!;
+}
+export async function updateProductionLine(tx: Tx, id: string, v: Partial<typeof productionLines.$inferInsert>): Promise<void> {
+  if (Object.keys(v).length > 0) await tx.update(productionLines).set(v).where(eq(productionLines.id, id));
 }
 
 export async function listLocations(q: Queryable, where: SQL | undefined, p: Paging) {
@@ -422,6 +443,15 @@ export async function deleteFormulaLines(tx: Tx, formulaId: string): Promise<voi
 }
 export async function insertFormulaLines(tx: Tx, rows: (typeof masterFormulaLines.$inferInsert)[]): Promise<void> {
   if (rows.length > 0) await tx.insert(masterFormulaLines).values(rows);
+}
+export async function formulaStages(q: Queryable, formulaId: string): Promise<FormulaStageRow[]> {
+  return q.select().from(masterFormulaStages).where(eq(masterFormulaStages.formulaId, formulaId)).orderBy(asc(masterFormulaStages.stageNo));
+}
+export async function deleteFormulaStages(tx: Tx, formulaId: string): Promise<void> {
+  await tx.delete(masterFormulaStages).where(eq(masterFormulaStages.formulaId, formulaId));
+}
+export async function insertFormulaStages(tx: Tx, rows: (typeof masterFormulaStages.$inferInsert)[]): Promise<void> {
+  if (rows.length > 0) await tx.insert(masterFormulaStages).values(rows);
 }
 
 // ---------------------------------------------------------------- price lists
