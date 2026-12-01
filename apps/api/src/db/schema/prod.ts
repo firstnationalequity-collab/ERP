@@ -1,0 +1,39 @@
+// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql.
+import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
+import type { AssayBasis, BatchStatus } from '@albert/shared';
+import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
+
+export const prod = pgSchema('prod');
+
+export const productionOrders = prod.table('production_orders', {
+  id: identityId(),
+  companyId: companyId(),
+  batchNo: text('batch_no').notNull(),
+  productId: bigintString('product_id').notNull(),
+  formulaId: bigintString('formula_id').notNull(),
+  batchSize: numeric('batch_size', { precision: 18, scale: 4 }).notNull(),
+  batchUomId: bigintString('batch_uom_id').notNull(),
+  plannedDate: date('planned_date', { mode: 'string' }).notNull(),
+  customerId: bigintString('customer_id'),
+  salesOrderLineId: bigintString('sales_order_line_id'),
+  notes: text('notes'),
+  releasedBy: bigintString('released_by'),
+  releasedAt: tstz('released_at'),
+  status: text('status').$type<BatchStatus>().notNull(),
+  ...auditColumns(),
+});
+
+export const productionOrderMaterials = prod.table('production_order_materials', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  lineNo: integer('line_no').notNull(),
+  formulaLineId: bigintString('formula_line_id').notNull(),
+  itemId: bigintString('item_id').notNull(),
+  uomId: bigintString('uom_id').notNull(),
+  theoreticalQty: numeric('theoretical_qty', { precision: 18, scale: 4 }).notNull(),
+  isApi: boolean('is_api').notNull(),
+  isFiller: boolean('is_filler').notNull(),
+  assayBasis: text('assay_basis').$type<AssayBasis>(),
+  ...auditColumns(),
+});

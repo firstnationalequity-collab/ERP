@@ -137,6 +137,16 @@ export const ErrorCodes = [
   'CREDIT_CHECK_REQUIRED',
   /** M5 task 5 (0051): a contract (toll) product needs its quality agreement signed on or before the document date (422). */
   'QUALITY_AGREEMENT_REQUIRED',
+  /** Production (M6 task 1; 0052): a batch needs the product's APPROVED master formula (422). */
+  'FORMULA_NOT_APPROVED',
+  /** The product (or its FG item) is not active (422). */
+  'PRODUCT_NOT_ACTIVE',
+  /** A formula quantity has no unit conversion to the material's base unit (422). */
+  'UNIT_NOT_CONVERTIBLE',
+  /** The API excess cannot be taken off the filler: no unit conversion from the API to the filler (422). */
+  'FILLER_UNIT_MISMATCH',
+  /** The API excess (potency adjustment) is as much as the filler or more (422). */
+  'FILLER_INSUFFICIENT',
   'OPEN_DEVIATION',
   'DUPLICATE_REQUEST',
   'INTERNAL_ERROR',

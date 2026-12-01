@@ -1,0 +1,96 @@
+// Queries for the prod schema (0052). No business rules here; services hold them.
+import { and, asc, count, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
+import type { Queryable, Tx } from '../../db/client';
+import { productionOrderMaterials, productionOrders } from '../../db/schema/prod';
+
+export type ProductionOrderRow = typeof productionOrders.$inferSelect;
+export type ProductionOrderMaterialRow = typeof productionOrderMaterials.$inferSelect;
+
+export interface Paging {
+  limit: number;
+  offset: number;
+}
+
+export interface OrderHeaderValues {
+  formulaId: string;
+  batchSize: string;
+  batchUomId: string;
+  plannedDate: string;
+  customerId: string | null;
+  salesOrderLineId: string | null;
+  notes: string | null;
+}
+
+export interface MaterialValues {
+  lineNo: number;
+  formulaLineId: string;
+  itemId: string;
+  uomId: string;
+  theoreticalQty: string;
+  isApi: boolean;
+  isFiller: boolean;
+  assayBasis: ProductionOrderMaterialRow['assayBasis'];
+}
+
+export async function insertOrder(tx: Tx, v: OrderHeaderValues & { batchNo: string; productId: string }): Promise<ProductionOrderRow> {
+  const [row] = await tx.insert(productionOrders).values({ ...v, status: 'PLANNED' }).returning();
+  if (!row) throw new Error('production order insert returned no row');
+  return row;
+}
+
+export async function updateOrderHeader(tx: Tx, id: string, v: OrderHeaderValues): Promise<void> {
+  await tx.update(productionOrders).set(v).where(eq(productionOrders.id, id));
+}
+
+export async function setReleased(tx: Tx, id: string, userId: string): Promise<void> {
+  await tx.update(productionOrders).set({ releasedBy: userId, releasedAt: sql`now()` }).where(eq(productionOrders.id, id));
+}
+
+export async function replaceMaterials(tx: Tx, orderId: string, lines: MaterialValues[]): Promise<void> {
+  await tx.delete(productionOrderMaterials).where(eq(productionOrderMaterials.orderId, orderId));
+  if (lines.length > 0) await tx.insert(productionOrderMaterials).values(lines.map((l) => ({ ...l, orderId })));
+}
+
+export async function findOrder(q: Queryable, companyId: string, id: string): Promise<ProductionOrderRow | undefined> {
+  const [row] = await q.select().from(productionOrders).where(and(eq(productionOrders.companyId, companyId), eq(productionOrders.id, id)));
+  return row;
+}
+
+export async function lockOrder(tx: Tx, companyId: string, id: string): Promise<ProductionOrderRow | undefined> {
+  const [row] = await tx
+    .select()
+    .from(productionOrders)
+    .where(and(eq(productionOrders.companyId, companyId), eq(productionOrders.id, id)))
+    .for('update');
+  return row;
+}
+
+export async function listOrders(
+  q: Queryable,
+  companyId: string,
+  f: { status?: string; search?: string; productId?: string },
+  paging: Paging,
+): Promise<{ rows: ProductionOrderRow[]; total: number }> {
+  const where: SQL[] = [eq(productionOrders.companyId, companyId)];
+  if (f.status) where.push(sql`${productionOrders.status} = ${f.status}`);
+  if (f.productId) where.push(eq(productionOrders.productId, f.productId));
+  if (f.search) where.push(ilike(productionOrders.batchNo, `%${f.search}%`));
+  const rows = await q
+    .select()
+    .from(productionOrders)
+    .where(and(...where))
+    .orderBy(desc(productionOrders.id))
+    .limit(paging.limit)
+    .offset(paging.offset);
+  const [c] = await q.select({ n: count() }).from(productionOrders).where(and(...where));
+  return { rows, total: Number(c?.n ?? 0) };
+}
+
+export async function materialsOf(q: Queryable, orderIds: string[]): Promise<ProductionOrderMaterialRow[]> {
+  if (orderIds.length === 0) return [];
+  return q
+    .select()
+    .from(productionOrderMaterials)
+    .where(inArray(productionOrderMaterials.orderId, orderIds))
+    .orderBy(asc(productionOrderMaterials.orderId), asc(productionOrderMaterials.lineNo));
+}

@@ -1,0 +1,114 @@
+// Master data the production module needs (product, its APPROVED master formula with the API / filler flags,
+// item and unit names), exported so production never reads master tables itself (CLAUDE.md "Modules talk to each
+// other only through exported service functions"). Read-only; runs inside the caller's query or transaction.
+import { and, asc, eq, inArray } from 'drizzle-orm';
+import type { AssayBasis, ItemStatus } from '@albert/shared';
+import type { Queryable } from '../../db/client';
+import { items, masterFormulaLines, masterFormulas, products, uoms } from '../../db/schema/masters';
+
+export interface ProductionProductRef {
+  id: string;
+  itemId: string;
+  code: string;
+  name: string;
+  itemStatus: ItemStatus;
+  isActive: boolean;
+  customerId: string | null;
+}
+
+export interface ProductionFormulaLineRef {
+  id: string;
+  lineNo: number;
+  itemId: string;
+  baseUomId: string;
+  qtyPerBatch: string;
+  uomId: string;
+  isApi: boolean;
+  isFiller: boolean;
+  assayBasis: AssayBasis | null;
+}
+
+export interface ProductionFormulaRef {
+  id: string;
+  version: number;
+  status: string;
+  batchSize: string;
+  batchUomId: string;
+  lines: ProductionFormulaLineRef[];
+}
+
+export async function productionProduct(q: Queryable, companyId: string, productId: string): Promise<ProductionProductRef | null> {
+  const [p] = await q
+    .select({
+      id: products.id,
+      itemId: products.itemId,
+      code: items.code,
+      name: items.name,
+      itemStatus: items.status,
+      isActive: products.isActive,
+      customerId: products.customerId,
+    })
+    .from(products)
+    .innerJoin(items, eq(items.id, products.itemId))
+    .where(and(eq(products.companyId, companyId), eq(products.id, productId)));
+  return p ?? null;
+}
+
+async function formulaLines(q: Queryable, formulaId: string): Promise<ProductionFormulaLineRef[]> {
+  return q
+    .select({
+      id: masterFormulaLines.id,
+      lineNo: masterFormulaLines.lineNo,
+      itemId: masterFormulaLines.itemId,
+      baseUomId: items.baseUomId,
+      qtyPerBatch: masterFormulaLines.qtyPerBatch,
+      uomId: masterFormulaLines.uomId,
+      isApi: masterFormulaLines.isApi,
+      isFiller: masterFormulaLines.isFiller,
+      assayBasis: masterFormulaLines.assayBasis,
+    })
+    .from(masterFormulaLines)
+    .innerJoin(items, eq(items.id, masterFormulaLines.itemId))
+    .where(eq(masterFormulaLines.formulaId, formulaId))
+    .orderBy(asc(masterFormulaLines.lineNo));
+}
+
+/** The product's APPROVED master formula with its lines, or null when it has none. */
+export async function approvedProductionFormula(q: Queryable, companyId: string, productId: string): Promise<ProductionFormulaRef | null> {
+  const [f] = await q
+    .select({ id: masterFormulas.id, version: masterFormulas.version, status: masterFormulas.status, batchSize: masterFormulas.batchSize, batchUomId: masterFormulas.batchUomId })
+    .from(masterFormulas)
+    .where(and(eq(masterFormulas.companyId, companyId), eq(masterFormulas.productId, productId), eq(masterFormulas.status, 'APPROVED')));
+  return f ? { ...f, lines: await formulaLines(q, f.id) } : null;
+}
+
+/** A formula by id (any status), with its lines. */
+export async function productionFormula(q: Queryable, companyId: string, formulaId: string): Promise<ProductionFormulaRef | null> {
+  const [f] = await q
+    .select({ id: masterFormulas.id, version: masterFormulas.version, status: masterFormulas.status, batchSize: masterFormulas.batchSize, batchUomId: masterFormulas.batchUomId })
+    .from(masterFormulas)
+    .where(and(eq(masterFormulas.companyId, companyId), eq(masterFormulas.id, formulaId)));
+  return f ? { ...f, lines: await formulaLines(q, f.id) } : null;
+}
+
+/** Code, name and base unit code of items, by id. */
+export async function productionItemNames(
+  q: Queryable,
+  companyId: string,
+  itemIds: string[],
+): Promise<Map<string, { code: string; name: string; uomCode: string }>> {
+  if (itemIds.length === 0) return new Map();
+  const rows = await q
+    .select({ id: items.id, code: items.code, name: items.name, uomCode: uoms.code })
+    .from(items)
+    .innerJoin(uoms, eq(uoms.id, items.baseUomId))
+    .where(and(eq(items.companyId, companyId), inArray(items.id, [...new Set(itemIds)])));
+  return new Map(rows.map((r) => [r.id, { code: r.code, name: r.name, uomCode: r.uomCode }]));
+}
+
+/** Unit codes by id. */
+export async function productionUomCodes(q: Queryable, companyId: string, uomIds: string[]): Promise<Map<string, string>> {
+  if (uomIds.length === 0) return new Map();
+  const rows = await q.select({ id: uoms.id, code: uoms.code }).from(uoms).where(and(eq(uoms.companyId, companyId), inArray(uoms.id, [...new Set(uomIds)])));
+  return new Map(rows.map((r) => [r.id, r.code]));
+}
