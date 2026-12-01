@@ -336,6 +336,13 @@ export type PriceListStatus = (typeof PriceListStatus)[number];
 
 /** API formula line: potency on the as-is assay or on the dried basis (assay × (100 − water) ÷ 100). */
 /** Who supplies a toll product's formula line (owner 2026-12-01; 0053): the toll customer's own lots, or Albert's lots (charged to the customer, M8). */
+/** Material issued to a batch or returned from the floor (0055). */
+export const MaterialIssueKind = ['ISSUE', 'RETURN'] as const;
+export type MaterialIssueKind = (typeof MaterialIssueKind)[number];
+/** ISSUED → VERIFIED (dispensing checker, core/transition); a return is RETURNED. */
+export const MaterialIssueStatus = ['ISSUED', 'VERIFIED', 'RETURNED'] as const;
+export type MaterialIssueStatus = (typeof MaterialIssueStatus)[number];
+
 export const MaterialSupplier = ['CUSTOMER', 'ALBERT'] as const;
 export type MaterialSupplier = (typeof MaterialSupplier)[number];
 

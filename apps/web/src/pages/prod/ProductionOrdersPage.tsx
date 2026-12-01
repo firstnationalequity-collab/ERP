@@ -22,6 +22,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { DataTable, statusFilter } from '../../components/DataTable';
 import { PageHeader } from '../../components/PageHeader';
 import { ReasonModal } from '../../components/ReasonModal';
+import { IssuesPanel } from './IssuesPanel';
 import { RefSelect } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
 import { formatDate, formatDecimal, toBusinessDate } from '../../lib/format';
@@ -161,13 +162,16 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
   return (
     <Drawer open width={1000} onClose={onClose} title={o ? `Batch ${o.batchNo}` : 'Batch'}
       extra={
-        o && manage && (
+        o && (
           <Space>
-            {o.status === 'PLANNED' && <Button onClick={() => onEdit(o)}>Change</Button>}
-            {o.status === 'PLANNED' && (
+            {o.status === 'PLANNED' && manage && <Button onClick={() => onEdit(o)}>Change</Button>}
+            {o.status === 'PLANNED' && manage && (
               <Button type="primary" loading={releasing} disabled={check.data?.canRelease !== true} onClick={() => void release()}>Release</Button>
             )}
-            {(o.status === 'PLANNED' || o.status === 'RELEASED') && <Button danger onClick={() => setCancelling(true)}>Cancel batch</Button>}
+            {/* Owner 2026-12-01: a RELEASED batch (nothing issued) is cancelled by the Production Manager only. */}
+            {((o.status === 'PLANNED' && manage) || (o.status === 'RELEASED' && can('prod.order.cancel_released'))) && (
+              <Button danger onClick={() => setCancelling(true)}>Cancel batch</Button>
+            )}
           </Space>
         )
       }>
@@ -250,6 +254,7 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
               },
             ]}
           />
+          {o.status !== 'PLANNED' && o.status !== 'CANCELLED' && <IssuesPanel order={o} onChanged={reload} />}
           <ReasonModal
             open={cancelling}
             title={`Cancel batch ${o.batchNo}`}

@@ -91,6 +91,7 @@ export const Permissions = {
   // production
   'prod.view': view('View production orders, stages, outputs'),
   'prod.order.manage': action('Create, release, cancel production orders'),
+  'prod.order.cancel_released': action('Cancel a RELEASED batch with nothing issued, with a reason; frees its reservations (Production Manager; owner 2026-12-01)'),
   'prod.stage.sign': action('Execute and sign batch stages, record yield and resource hours'),
   'prod.output.verify': qaAction('Verify a signed output/yield entry with e-signature (checker; creates the FG lot)'),
   'prod.batch.close': action('Submit batch close (Supervisor)'),

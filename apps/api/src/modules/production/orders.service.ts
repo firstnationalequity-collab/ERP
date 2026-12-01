@@ -11,7 +11,8 @@
 //   Release (task 2, 0054; PLANNED → RELEASED, prod.order.manage): formula still APPROVED, every line covered by
 //   APPROVED stock (a CUSTOMER line short = TOLL_MATERIAL_SHORT, else MATERIAL_NOT_AVAILABLE, with the stock held in
 //   lots not approved); the lot plan is stored and reserved (inv reservations, ref PROD_ORDER) in one transaction; the
-//   DB re-checks it. Cancel: PLANNED, or RELEASED while nothing is issued (reservations released; agent default).
+//   DB re-checks it. Cancel: PLANNED (Planner), or RELEASED while nothing is issued (Production Manager only,
+//   prod.order.cancel_released, reason; reservations released; owner 2026-12-01).
 import { Decimal } from 'decimal.js';
 import {
   BatchStatus,
@@ -61,7 +62,10 @@ export const ProductionOrderMoves = defineTransitions<BatchStatus>({
     { from: null, to: 'PLANNED', permission: 'prod.order.manage' },
     { from: 'PLANNED', to: 'RELEASED', permission: 'prod.order.manage' },
     { from: 'PLANNED', to: 'CANCELLED', permission: 'prod.order.manage', reasonRequired: true },
-    { from: 'RELEASED', to: 'CANCELLED', permission: 'prod.order.manage', reasonRequired: true },
+    // Owner 2026-12-01: a RELEASED batch with nothing issued is cancelled by the Production Manager only, with a reason.
+    { from: 'RELEASED', to: 'CANCELLED', permission: 'prod.order.cancel_released', reasonRequired: true },
+    // First material issue posted (task 3): the issue service moves the batch as the system.
+    { from: 'RELEASED', to: 'IN_PROCESS', permission: 'SYSTEM' },
   ],
 });
 
@@ -175,16 +179,18 @@ export async function cancelProductionOrder(auth: AuthContext, id: string, reaso
   await withTransaction(txContext(auth, reason), async (tx) => {
     const order = await repo.lockOrder(tx, auth.companyId, id);
     if (!order) throw new AppError('NOT_FOUND', 'Production order not found');
-    if (order.status === 'RELEASED') {
+    const released = order.status === 'RELEASED';
+    if (released && (await repo.lotPlanOf(tx, order.id)).some((l) => new Decimal(l.issuedQty).gt(0))) {
+      throw new AppError('INVALID_TRANSITION', `Batch ${order.batchNo} has material issued; it is not cancelled`);
+    }
+    // The map names each move's key: PLANNED → CANCELLED the Planner's, RELEASED → CANCELLED the Production Manager's.
+    await transition(tx, ProductionOrderMoves, { entityId: order.id, to: 'CANCELLED', actor: auth, reason });
+    if (released) {
       const doc = { refDocType: PROD_ORDER_DOC, refDocId: order.id };
-      if ((await repo.lotPlanOf(tx, order.id)).some((l) => new Decimal(l.issuedQty).gt(0))) {
-        throw new AppError('INVALID_TRANSITION', `Batch ${order.batchNo} has material issued; it is not cancelled`);
-      }
       for (const r of await reservationsOfDocument(tx, auth.companyId, doc)) {
         if (new Decimal(r.qty).gt(0)) await releaseReservation(tx, auth, { ...doc, lotId: r.lotId });
       }
     }
-    await transition(tx, ProductionOrderMoves, { entityId: order.id, to: 'CANCELLED', actor: auth, reason });
   });
   return getProductionOrder(auth, id);
 }

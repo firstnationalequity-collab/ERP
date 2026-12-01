@@ -3,11 +3,20 @@
 // PATCH changes a PLANNED batch only.
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { CreateProductionOrderRequest, ProductionOrderCancelRequest, ProductionOrderListQuery, UpdateProductionOrderRequest } from '@albert/shared';
+import {
+  CreateProductionOrderRequest,
+  IssueMaterialRequest,
+  ProductionOrderCancelRequest,
+  ProductionOrderListQuery,
+  ReturnMaterialRequest,
+  UpdateProductionOrderRequest,
+  VerifyIssueRequest,
+} from '@albert/shared';
 import { requirePermission } from '../../core/rbac/require-permission';
-import { asyncHandler, authOf } from '../../core/auth/middleware';
+import { asyncHandler, authOf, requestMeta } from '../../core/auth/middleware';
 import { idempotent } from '../../core/idempotency/idempotency';
 import * as orders from './orders.service';
+import * as issues from './issues.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -31,6 +40,21 @@ r.patch('/orders/:id', PLAN, asyncHandler(async (req, res) => {
 }));
 // Release reserves the lot plan (FEFO, potency-adjusted); refused with the release check's first problem.
 r.post('/orders/:id/release', PLAN, once, asyncHandler(async (req, res) => { res.json(await orders.releaseProductionOrder(authOf(req), idOf(req))); }));
-r.post('/orders/:id/cancel', PLAN, once, asyncHandler(async (req, res) => {
+// Cancel: the map holds each move's key (PLANNED: prod.order.manage; RELEASED: prod.order.cancel_released, owner 2026-12-01).
+r.post('/orders/:id/cancel', VIEW, once, asyncHandler(async (req, res) => {
   res.json(await orders.cancelProductionOrder(authOf(req), idOf(req), ProductionOrderCancelRequest.parse(req.body).reason));
+}));
+
+// ---------------------------------------------------------------- material issue by scan + dispensing checker; returns (task 3)
+// Issue / return: the Storekeeper (inv.movement.post). Verify: a different user holding prod.stage.sign (checker).
+r.get('/orders/:id/issues', VIEW, asyncHandler(async (req, res) => { res.json(await issues.listIssues(authOf(req), idOf(req))); }));
+r.post('/orders/:id/issues', requirePermission('inv.movement.post'), once, asyncHandler(async (req, res) => {
+  res.status(201).json(await issues.issueMaterial(authOf(req), idOf(req), IssueMaterialRequest.parse(req.body), requestMeta(req)));
+}));
+r.post('/orders/:id/issues/:issueId/verify', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
+  const issueId = z.string().regex(/^\d+$/, 'Invalid id').parse(req.params.issueId);
+  res.json(await issues.verifyIssue(authOf(req), idOf(req), issueId, VerifyIssueRequest.parse(req.body), requestMeta(req)));
+}));
+r.post('/orders/:id/returns', requirePermission('inv.movement.post'), once, asyncHandler(async (req, res) => {
+  res.status(201).json(await issues.returnMaterial(authOf(req), idOf(req), ReturnMaterialRequest.parse(req.body)));
 }));

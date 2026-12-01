@@ -1,7 +1,7 @@
 // Queries for the prod schema (0052). No business rules here; services hold them.
 import { and, asc, count, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Queryable, Tx } from '../../db/client';
-import { productionOrderLots, productionOrderMaterials, productionOrders } from '../../db/schema/prod';
+import { materialIssues, productionOrderLots, productionOrderMaterials, productionOrders } from '../../db/schema/prod';
 
 export type ProductionOrderRow = typeof productionOrders.$inferSelect;
 export type ProductionOrderMaterialRow = typeof productionOrderMaterials.$inferSelect;
@@ -113,4 +113,35 @@ export async function insertLotPlan(
 
 export async function lotPlanOf(q: Queryable, orderId: string): Promise<ProductionOrderLotRow[]> {
   return q.select().from(productionOrderLots).where(eq(productionOrderLots.orderId, orderId)).orderBy(asc(productionOrderLots.id));
+}
+
+// ---------------------------------------------------------------- material issues and returns (0055)
+
+export type MaterialIssueRow = typeof materialIssues.$inferSelect;
+
+export async function insertIssue(
+  tx: Tx,
+  v: Pick<MaterialIssueRow, 'orderId' | 'orderLotId' | 'kind' | 'qty' | 'locationId' | 'movementId' | 'doerEsignId' | 'reason' | 'status'>,
+): Promise<MaterialIssueRow> {
+  const [row] = await tx.insert(materialIssues).values(v).returning();
+  if (!row) throw new Error('material issue insert returned no row');
+  return row;
+}
+
+export async function lockIssue(tx: Tx, companyId: string, id: string): Promise<MaterialIssueRow | undefined> {
+  const [row] = await tx.select().from(materialIssues).where(and(eq(materialIssues.companyId, companyId), eq(materialIssues.id, id))).for('update');
+  return row;
+}
+
+export async function setIssueVerified(tx: Tx, id: string, userId: string, esignId: string): Promise<void> {
+  await tx.update(materialIssues).set({ verifiedBy: userId, verifiedAt: sql`now()`, verifyEsignId: esignId }).where(eq(materialIssues.id, id));
+}
+
+export async function issuesOf(q: Queryable, orderId: string): Promise<MaterialIssueRow[]> {
+  return q.select().from(materialIssues).where(eq(materialIssues.orderId, orderId)).orderBy(asc(materialIssues.id));
+}
+
+/** The lot plan rows of a batch, locked (issue / return in progress). */
+export async function lockLotPlan(tx: Tx, orderId: string): Promise<ProductionOrderLotRow[]> {
+  return tx.select().from(productionOrderLots).where(eq(productionOrderLots.orderId, orderId)).orderBy(asc(productionOrderLots.id)).for('update');
 }

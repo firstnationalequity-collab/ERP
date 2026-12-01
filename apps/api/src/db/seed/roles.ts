@@ -102,7 +102,7 @@ const roles: RoleSeed[] = [
   {
     code: 'PRODUCTION_MANAGER',
     name: 'Production Manager',
-    keys: ['prod.view', 'qa.view', 'inv.stock.view', 'master.view', 'prod.batch.approve_close', 'qa.deviation.manage', 'master.formula.manage'],
+    keys: ['prod.view', 'qa.view', 'inv.stock.view', 'master.view', 'prod.batch.approve_close', 'prod.order.cancel_released', 'qa.deviation.manage', 'master.formula.manage'],
   },
   {
     code: 'QC_ANALYST',

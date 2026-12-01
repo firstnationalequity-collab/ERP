@@ -1,6 +1,6 @@
-// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054.
+// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054, 0055.
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { AssayBasis, BatchStatus, MaterialSupplier } from '@albert/shared';
+import type { AssayBasis, BatchStatus, MaterialIssueKind, MaterialIssueStatus, MaterialSupplier } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const prod = pgSchema('prod');
@@ -49,5 +49,23 @@ export const productionOrderLots = prod.table('production_order_lots', {
   plannedQty: numeric('planned_qty', { precision: 18, scale: 4 }).notNull(),
   potencyPct: numeric('potency_pct', { precision: 9, scale: 4 }),
   issuedQty: numeric('issued_qty', { precision: 18, scale: 4 }).notNull().default('0'),
+  ...auditColumns(),
+});
+
+export const materialIssues = prod.table('material_issues', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  orderLotId: bigintString('order_lot_id').notNull(),
+  kind: text('kind').$type<MaterialIssueKind>().notNull(),
+  qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
+  locationId: bigintString('location_id').notNull(),
+  movementId: bigintString('movement_id').notNull(),
+  doerEsignId: bigintString('doer_esign_id'),
+  reason: text('reason'),
+  verifiedBy: bigintString('verified_by'),
+  verifiedAt: tstz('verified_at'),
+  verifyEsignId: bigintString('verify_esign_id'),
+  status: text('status').$type<MaterialIssueStatus>().notNull(),
   ...auditColumns(),
 });

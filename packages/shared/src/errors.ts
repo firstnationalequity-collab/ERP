@@ -145,6 +145,12 @@ export const ErrorCodes = [
   'TOLL_MATERIAL_SHORT',
   /** Release check (M6 task 2): a material is short of APPROVED stock, or only held in lots that are not approved (422). */
   'MATERIAL_NOT_AVAILABLE',
+  /** Issue by scan (M6 task 3; 0055): the scanned lot is not in the batch's lot plan (422). */
+  'LOT_NOT_IN_PLAN',
+  /** An earlier-expiring lot of the same material line still has planned quantity to issue (422). */
+  'FEFO_VIOLATION',
+  /** More than the lot plan still holds for the batch (issue), or than was issued (return) (422). */
+  'ISSUE_EXCEEDS_PLAN',
   /** The product (or its FG item) is not active (422). */
   'PRODUCT_NOT_ACTIVE',
   /** A formula quantity has no unit conversion to the material's base unit (422). */

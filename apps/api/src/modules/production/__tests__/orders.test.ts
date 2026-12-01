@@ -116,6 +116,7 @@ beforeAll(async () => {
     ['qam', ['QA_MANAGER']],
     ['wm', ['WAREHOUSE_MANAGER']],
     ['store', ['STOREKEEPER']],
+    ['storesign', ['STOREKEEPER', 'PRODUCTION_OPERATOR']],
   ];
   for (const [name, roles] of people) {
     userIds[name] = await createTestUser({ username: `po_${name}`, roleCodes: roles });
@@ -441,9 +442,13 @@ describe('release check and reservation (PLANNED → RELEASED)', () => {
     expectError(await get('planner', `/prod/orders/${ids.released}/release-check`), 409, 'INVALID_TRANSITION');
   });
 
-  it('cancel: a PLANNED batch, or a RELEASED one with nothing issued (its reservations are released); a reason is required', async () => {
-    expectError(await post('planner', `/prod/orders/${ids.released}/cancel`, {}), 400, 'VALIDATION_FAILED');
-    const res = await post('planner', `/prod/orders/${ids.released}/cancel`, { reason: 'Line breakdown' });
+  it('cancel: a PLANNED batch (Planner), or a RELEASED one with nothing issued (Production Manager only, owner 2026-12-01; reservations released)', async () => {
+    expectError(await post('pdm', `/prod/orders/${ids.released}/cancel`, {}), 400, 'VALIDATION_FAILED');
+    // The Planner may not cancel a RELEASED batch; the Operator may cancel nothing.
+    expectError(await post('planner', `/prod/orders/${ids.released}/cancel`, { reason: 'Line breakdown' }), 403, 'FORBIDDEN');
+    expectError(await post('op', `/prod/orders/${ids.quarOrder}/cancel`, { reason: 'Not mine' }), 403, 'FORBIDDEN');
+    expect(await reservations(ids.released!)).not.toEqual([]);
+    const res = await post('pdm', `/prod/orders/${ids.released}/cancel`, { reason: 'Line breakdown' });
     expectOk(res);
     expect(res.body.status).toBe('CANCELLED');
     expect((await reservations(ids.released!)).every((r) => r[1] === '0.0000')).toBe(true);
@@ -476,5 +481,127 @@ describe('release check and reservation (PLANNED → RELEASED)', () => {
     const customerStarch = (await client.query<{ id: string }>(`SELECT id FROM inv.lots WHERE item_id = $1 AND owner_customer_id = $2 LIMIT 1`, [ids.starch, ids.TOLLCO])).rows[0]!.id;
     await expect(plan(o.body.id, materials[1]!.id, customerStarch, null)).rejects.toThrow(/customer stock/);
     await expect(plan(o.body.id, materials[0]!.id, await lotIdOf(ids.lotStarch!), '99')).rejects.toThrow(/not of the material line's item/);
+  });
+});
+
+// ---------------------------------------------------------------- issue by scan, dispensing checker, returns (M6 task 3; 0055)
+
+describe('issue by scan with a dispensing checker; returns from the floor', () => {
+  const sign = (meaning: string, reason = 'Weighed on balance B-02') => ({ password: TEST_PASSWORD, meaning, reason });
+  const issue = (who: string, orderId: string, barcode: string, qty: string, meaning = 'PERFORMED') =>
+    post(who, `/prod/orders/${orderId}/issues`, { barcode, qty, signature: sign(meaning) });
+  const planOf = async (orderId: string) =>
+    (
+      await client.query<{ lot_no: string; planned: string; issued: string }>(
+        `SELECT l.lot_no, p.planned_qty::text AS planned, p.issued_qty::text AS issued FROM prod.production_order_lots p JOIN inv.lots l ON l.id = p.lot_id
+          WHERE p.order_id = $1 ORDER BY p.id`,
+        [orderId],
+      )
+    ).rows.map((r) => [r.lot_no, r.planned, r.issued]);
+  const journal = async (orderId: string) =>
+    (
+      await client.query<{ event: string; role: string; debit: string; credit: string }>(
+        `SELECT e.event, a.code AS role, l.debit::text, l.credit::text FROM fin.journal_lines l
+           JOIN fin.journal_entries e ON e.id = l.entry_id JOIN fin.accounts a ON a.id = l.account_id
+          WHERE l.production_order_id = $1 ORDER BY l.id`,
+        [orderId],
+      )
+    ).rows;
+
+  beforeAll(async () => {
+    // A batch of 4 kg API (100 %) + 6 kg filler; API in two lots: 3 kg expiring first, then 10 kg.
+    const fg = await item('FG-ISS', 'FG', ids.tab!);
+    ids.apiIss = await item('API-ISS', 'API', ids.kg!);
+    ids.excIss = await item('EXC-ISS', 'EXCIPIENT', ids.kg!);
+    const p = await product(fg);
+    await approvedFormula(p, '1000', [
+      { itemId: ids.apiIss, qtyPerBatch: '4', uomId: ids.kg, isApi: true, assayBasis: 'AS_IS' },
+      { itemId: ids.excIss, qtyPerBatch: '6', uomId: ids.kg, isFiller: true },
+    ]);
+    ids.issLot1 = await receive(ids.apiIss, '3', { assayPct: '100', expiry: 300 });
+    ids.issLot2 = await receive(ids.apiIss, '10', { assayPct: '100', expiry: 600 });
+    ids.issExc = await receive(ids.excIss, '20');
+    const o = await post('planner', '/prod/orders', newOrder({ productId: p, batchSize: '1000' }));
+    expectOk(await post('planner', `/prod/orders/${o.body.id}/release`));
+    ids.issOrder = o.body.id;
+    expect(await planOf(o.body.id)).toEqual([
+      [ids.issLot1, '3.0000', '0.0000'],
+      [ids.issLot2, '1.0000', '0.0000'],
+      [ids.issExc, '6.0000', '0.0000'],
+    ]);
+  });
+
+  it('refuses a lot not in the plan, a later lot before an earlier one (FEFO), more than planned, the wrong meaning, and other roles', async () => {
+    expectError(await issue('store', ids.issOrder!, ids.lotStarch!, '1'), 422, 'LOT_NOT_IN_PLAN');
+    const fefo = await issue('store', ids.issOrder!, ids.issLot2!, '1');
+    expectError(fefo, 422, 'FEFO_VIOLATION');
+    expect(fefo.body.error.details.issueFirst).toBe(ids.issLot1);
+    expectError(await issue('store', ids.issOrder!, ids.issLot1!, '3.5'), 422, 'ISSUE_EXCEEDS_PLAN');
+    expectError(await issue('store', ids.issOrder!, ids.issLot1!, '1', 'APPROVED'), 400, 'VALIDATION_FAILED');
+    expectError(await issue('op', ids.issOrder!, ids.issLot1!, '1'), 403, 'FORBIDDEN');
+    expectError(await issue('planner', ids.issOrder!, ids.issLot1!, '1'), 403, 'FORBIDDEN');
+    expect((await get('planner', `/prod/orders/${ids.issOrder}`)).body.status).toBe('RELEASED');
+  });
+
+  it('issues by scan: ISSUE consumes the reservation, posts Dr WIP (the batch) / Cr inventory, and the first issue starts the batch', async () => {
+    const res = await issue('store', ids.issOrder!, ids.issLot1!.toLowerCase(), '3');
+    expectOk(res, 201);
+    expect(res.body).toMatchObject({ kind: 'ISSUE', status: 'ISSUED', lotNo: ids.issLot1, qty: '3.0000', doneBy: userIds.store, verifiedBy: null });
+    ids.issue1 = res.body.id;
+    expect((await get('planner', `/prod/orders/${ids.issOrder}`)).body.status).toBe('IN_PROCESS');
+    const hist = await client.query(`SELECT to_status, actor_id::text FROM core.status_history WHERE entity_table = 'prod.production_orders' AND entity_id = $1 ORDER BY id`, [ids.issOrder]);
+    expect(hist.rows.at(-1)).toEqual({ to_status: 'IN_PROCESS', actor_id: '1' }); // the system starts the batch
+    expect((await planOf(ids.issOrder!))[0]).toEqual([ids.issLot1, '3.0000', '3.0000']);
+    const reserved = await client.query(`SELECT r.qty::text FROM inv.stock_reservations r JOIN inv.lots l ON l.id = r.lot_id WHERE l.lot_no = $1 AND r.ref_doc_id = $2`, [ids.issLot1, ids.issOrder]);
+    expect(reserved.rows[0].qty).toBe('0.0000');
+    // 3 kg × 10.00 = 30.00 to the batch's WIP.
+    const lines = await journal(ids.issOrder!);
+    expect(lines.map((l) => [l.event, l.debit, l.credit])).toEqual([
+      ['MATERIAL_ISSUE', '30.00', '0.00'],
+    ]);
+    // The doer's e-signature (PERFORMED) is on the issue.
+    const sig = await client.query(`SELECT s.meaning FROM prod.material_issues i JOIN core.e_signatures s ON s.id = i.doer_esign_id WHERE i.id = $1`, [ids.issue1]);
+    expect(sig.rows[0].meaning).toBe('PERFORMED');
+    // Now the next lot of the line may be issued (FEFO satisfied).
+    expectOk(await issue('storesign', ids.issOrder!, ids.issLot2!, '1'), 201);
+  });
+
+  it('checker: a different user verifies with an e-signature; the doer never verifies their own dispensing', async () => {
+    const own = (await get('op', `/prod/orders/${ids.issOrder}/issues`)).body.find((i: Body) => i.doneBy === userIds.storesign);
+    expectError(await post('storesign', `/prod/orders/${ids.issOrder}/issues/${own.id}/verify`, { signature: sign('REVIEWED', 'Checked weight') }), 403, 'SEGREGATION_OF_DUTIES');
+    expectError(await post('store', `/prod/orders/${ids.issOrder}/issues/${ids.issue1}/verify`, { signature: sign('REVIEWED') }), 403, 'FORBIDDEN');
+    expectError(await post('op', `/prod/orders/${ids.issOrder}/issues/${ids.issue1}/verify`, { signature: sign('APPROVED') }), 400, 'VALIDATION_FAILED');
+    const ok = await post('op', `/prod/orders/${ids.issOrder}/issues/${ids.issue1}/verify`, { signature: sign('REVIEWED', 'Checked weight 3.000 kg') });
+    expectOk(ok);
+    expect(ok.body).toMatchObject({ status: 'VERIFIED', verifiedBy: userIds.op, verifiedAt: expect.any(String) });
+    expectError(await post('op', `/prod/orders/${ids.issOrder}/issues/${ids.issue1}/verify`, { signature: sign('REVIEWED') }), 409, 'INVALID_TRANSITION');
+    await expect(
+      inTx(userIds.storesign!, () => client.query(`UPDATE prod.material_issues SET verified_by = created_by, verified_at = now(), verify_esign_id = doer_esign_id WHERE id = $1`, [own.id])),
+    ).rejects.toThrow(/SEGREGATION_OF_DUTIES|verified_by/);
+  });
+
+  it('returns unused material of an issued lot (Dr inventory / Cr WIP), up to what was issued, with a reason', async () => {
+    const back = { barcode: ids.issLot1, qty: '0.5', locationId: ids.loc, reason: 'Excess after weighing' };
+    expectError(await post('store', `/prod/orders/${ids.issOrder}/returns`, { ...back, qty: '3.5' }), 422, 'ISSUE_EXCEEDS_PLAN');
+    expectError(await post('store', `/prod/orders/${ids.issOrder}/returns`, { ...back, barcode: ids.issExc }), 422, 'ISSUE_EXCEEDS_PLAN');
+    expectError(await post('store', `/prod/orders/${ids.issOrder}/returns`, { ...back, barcode: ids.lotStarch }), 422, 'LOT_NOT_IN_PLAN');
+    expectError(await post('store', `/prod/orders/${ids.issOrder}/returns`, { ...back, reason: undefined }), 400, 'VALIDATION_FAILED');
+    const res = await post('store', `/prod/orders/${ids.issOrder}/returns`, back);
+    expectOk(res, 201);
+    expect(res.body).toMatchObject({ kind: 'RETURN', status: 'RETURNED', qty: '0.5000', reason: 'Excess after weighing' });
+    expect((await planOf(ids.issOrder!))[0]).toEqual([ids.issLot1, '3.0000', '2.5000']);
+    expect((await journal(ids.issOrder!)).at(-1)).toMatchObject({ event: 'MATERIAL_RETURN', debit: '0.00', credit: '5.00' });
+    // Material is returned only from an IN_PROCESS batch.
+    const planned = await post('planner', '/prod/orders', newOrder({ batchSize: '1000' }));
+    expectError(await post('store', `/prod/orders/${planned.body.id}/returns`, back), 409, 'INVALID_TRANSITION');
+  });
+
+  it('an IN_PROCESS batch is not cancelled; DB: issued quantities change only through issues and returns, never above the plan', async () => {
+    expectError(await post('pdm', `/prod/orders/${ids.issOrder}/cancel`, { reason: 'Stop' }), 409, 'INVALID_TRANSITION');
+    await expect(
+      inTx(userIds.store!, () => client.query(`UPDATE prod.production_order_lots SET issued_qty = 0 WHERE order_id = $1`, [ids.issOrder])),
+    ).rejects.toThrow(/changes only through its issues and returns/);
+    await expect(inTx(userIds.store!, () => client.query(`DELETE FROM prod.material_issues WHERE id = $1`, [ids.issue1]))).rejects.toThrow();
+    await expect(inTx(userIds.store!, () => client.query(`UPDATE prod.material_issues SET qty = 1 WHERE id = $1`, [ids.issue1]))).rejects.toThrow(/never changed/);
   });
 });
