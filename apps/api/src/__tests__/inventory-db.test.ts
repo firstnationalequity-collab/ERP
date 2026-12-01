@@ -9,6 +9,7 @@ import { runSeed } from '../db/seed/run';
 import { createTestUser } from '../test/factories';
 import { rejectLotForTest, moveLotForTest } from '../test/lot-fixtures';
 import { ownFiscalPeriods } from '../test/clock';
+import { batchReleaseFixture } from '../test/batch-release-fixtures';
 
 // This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
 ownFiscalPeriods();
@@ -254,8 +255,7 @@ describe('lots', () => {
   it('only a finished-goods lot is RELEASED', async () => {
     const rm = await newLot({ approved: true });
     await expect(rawSetLot(rm, 'RELEASED')).rejects.toThrow(/only a finished-goods lot/);
-    const fg = await newLot({ item: ids.fg });
-    await setLot(fg, 'UNDER_TEST', 'RELEASED');
+    await batchReleaseFixture({ locationId: ids.loc1!, quantity: '10', value: '100.00' });
   });
 });
 
@@ -289,10 +289,11 @@ describe('stock ledger and balances', () => {
     await move('OUTPUT', fg, '1000');
     await setLot(fg, 'UNDER_TEST');
     await expect(move('DISPATCH', fg, '-100')).rejects.toThrow(/LOT_NOT_RELEASED/);
-    await setLot(fg, 'RELEASED');
     await closeBatch(fg);
-    await move('DISPATCH', fg, '-100');
-    expect(await balance(fg)).toBe('900.0000');
+    await expect(move('DISPATCH', fg, '-100')).rejects.toThrow(/LOT_NOT_RELEASED/);
+    const { lotId: released } = await batchReleaseFixture({ locationId: ids.loc1!, quantity: '1000', value: '10000.00' });
+    await move('DISPATCH', released, '-100');
+    expect(await balance(released)).toBe('900.0000');
   });
 
   it('never lets stock go negative (rule 3): INSUFFICIENT_STOCK, and the CHECK as backstop', async () => {
@@ -609,14 +610,14 @@ describe('movement valuation (0015)', () => {
     const fg = await newLot({ item: ids.fg, unitCost: '333.333333' }); // 1000.00 ÷ 3, 6 decimals (owner 2026-11-25)
     await expect(move('OUTPUT', fg, '3', { unitCost: '333.333333', value: '1000.01' })).rejects.toThrow(/output value/);
     await move('OUTPUT', fg, '3', { unitCost: '333.333333', value: '1000.00' });
-    await setLot(fg, 'UNDER_TEST', 'RELEASED');
     await closeBatch(fg);
-    await move('DISPATCH', fg, '-1', { unitCost: '333.333333', value: '-333.33' });
-    await move('DISPATCH', fg, '-1', { unitCost: '333.333333', value: '-333.33' });
+    const { lotId: released } = await batchReleaseFixture({ locationId: ids.loc1!, quantity: '3', value: '1000.00' });
+    await move('DISPATCH', released, '-1', { unitCost: '333.333333', value: '-333.33' });
+    await move('DISPATCH', released, '-1', { unitCost: '333.333333', value: '-333.33' });
     // The last one takes the residual (333.34), not the nominal 333.33.
-    await expect(move('DISPATCH', fg, '-1', { unitCost: '333.333333', value: '-333.33' })).rejects.toThrow(/valued -333.34/);
-    await move('DISPATCH', fg, '-1', { unitCost: '333.333333', value: '-333.34' });
-    expect(await ledgerTotals(fg)).toEqual({ qty: '0.0000', value: '0.00' });
+    await expect(move('DISPATCH', released, '-1', { unitCost: '333.333333', value: '-333.33' })).rejects.toThrow(/valued -333.34/);
+    await move('DISPATCH', released, '-1', { unitCost: '333.333333', value: '-333.34' });
+    expect(await ledgerTotals(released)).toEqual({ qty: '0.0000', value: '0.00' });
   });
 
   it('moves value with a transfer and refuses, at commit, a transfer that does not net to zero', async () => {

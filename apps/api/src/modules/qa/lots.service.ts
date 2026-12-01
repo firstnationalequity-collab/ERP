@@ -18,18 +18,26 @@ import { qcItems, type QcItemRef } from '../masters/qc-refs.service';
 import * as repo from './lots.repo';
 
 export const QA_REJECT_KEY = 'qa.lot.reject_fg' as const;
+export const QA_RELEASE_KEY = 'qa.batch.release' as const;
 
-/** QA's lot moves built so far (0042). M7 adds HOLD → REJECTED / RELEASED, UNDER_TEST → RELEASED, hold and lift. */
+/** QA lot dispositions and the signed lift of an FG hold following a passing retest. */
 export const QaLotMoves = defineTransitions<LotStatus>({
   entityTable: LOT_TABLE,
   statuses: LotStatus,
-  moves: [{ from: 'EXPIRED', to: 'REJECTED', permission: QA_REJECT_KEY, esign: ['REJECTED'], reasonRequired: true }],
+  moves: [
+    { from: 'EXPIRED', to: 'REJECTED', permission: QA_REJECT_KEY, esign: ['REJECTED'], reasonRequired: true },
+    { from: 'UNDER_TEST', to: 'REJECTED', permission: QA_REJECT_KEY, esign: ['REJECTED'], reasonRequired: true },
+    { from: 'HOLD', to: 'REJECTED', permission: QA_REJECT_KEY, esign: ['REJECTED'], reasonRequired: true },
+    { from: 'UNDER_TEST', to: 'RELEASED', permission: QA_RELEASE_KEY, esign: ['RELEASED'] },
+    { from: 'HOLD', to: 'RELEASED', permission: QA_RELEASE_KEY, esign: ['RELEASED'], reasonRequired: true },
+    { from: 'HOLD', to: 'UNDER_TEST', permission: QA_RELEASE_KEY, esign: ['RELEASED'], reasonRequired: true },
+  ],
 });
 
 const kindOf = (lot: Lot, item: QcItemRef | undefined): 'FG' | 'RETURN' | 'MATERIAL' =>
   lot.source === 'SALES_RETURN' ? 'RETURN' : item?.type === 'FG' ? 'FG' : 'MATERIAL';
 
-async function toDtos(q: Queryable, companyId: string, lots: Lot[]): Promise<QaLotDto[]> {
+export async function qaLotDtos(q: Queryable, companyId: string, lots: Lot[]): Promise<QaLotDto[]> {
   const items = await qcItems(q, companyId, lots.map((l) => l.itemId));
   const rejections = await repo.rejectionsOfLots(q, companyId, lots.map((l) => l.id));
   const names = await userNames(q, [...new Set(rejections.map((r) => r.decidedBy))]);
@@ -75,7 +83,7 @@ export async function listExpiredLots(auth: AuthContext, query: QaLotListQuery):
     return [l.lotNo, it?.code ?? '', it?.name ?? ''].some((s) => s.toLowerCase().includes(search));
   });
   const page = mine.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
-  return { items: await toDtos(db, auth.companyId, page), total: mine.length, page: query.page, pageSize: query.pageSize };
+  return { items: await qaLotDtos(db, auth.companyId, page), total: mine.length, page: query.page, pageSize: query.pageSize };
 }
 
 export async function getQaLot(auth: AuthContext, lotId: string): Promise<QaLotDto> {
@@ -84,7 +92,7 @@ export async function getQaLot(auth: AuthContext, lotId: string): Promise<QaLotD
   if (kindOf(lot, item) === 'MATERIAL') {
     throw new AppError('MATERIAL_LOT_QC_DECIDES', `Lot ${lot.lotNo} is a material lot: see QC → Lot disposition`, { lotId: lot.id, lotNo: lot.lotNo });
   }
-  const [dto] = await toDtos(db, auth.companyId, [lot]);
+  const [dto] = await qaLotDtos(db, auth.companyId, [lot]);
   return dto!;
 }
 

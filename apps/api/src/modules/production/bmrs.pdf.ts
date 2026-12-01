@@ -7,6 +7,7 @@ import { AppError } from '../../core/errors';
 import { signatureManifestations } from '../../core/esign/esign.service';
 import { companyHeader } from '../../core/settings/company.settings';
 import { lotsByIds } from '../../engines/inventory';
+import { deviationsForBatch } from '../qa/deviations.service';
 import { productionFormula, productionItemNames, productionLineRefs, productionProduct, productionUomCodes } from '../masters/production-refs.service';
 import { lotPotency } from './potency';
 import * as repo from './production.repo';
@@ -45,6 +46,7 @@ export async function renderBatchRecord(
   const stages = await repo.stagesOf(tx, order.id);
   const clearances = await repo.clearancesOf(tx, order.id);
   const close = await repo.findClose(tx, order.id);
+  const deviations = await deviationsForBatch(tx, companyId, order.id);
   const lots = await lotsByIds(tx, companyId, [...plan.map((l) => l.lotId), ...(output.lotId ? [output.lotId] : [])]);
   const items = await productionItemNames(tx, companyId, [...materials.map((m) => m.itemId), output.itemId]);
   const uoms = await productionUomCodes(tx, companyId, [order.batchUomId]);
@@ -177,7 +179,10 @@ export async function renderBatchRecord(
         `Conversion cost  PKR ${close.conversionCost}     Final batch cost  PKR ${close.batchCost}`,
       ] : ['Batch close not yet recorded']),
       section('Deviations'),
-      'None recorded',
+      deviations.length
+        ? table(['Deviation', 'Category', 'Status', 'Conclusion'], [90, 112, 75, '*'],
+            deviations.map((d) => [d.docNo, d.category, d.status, d.conclusion ?? missing]))
+        : 'None recorded',
     ],
   };
   return pdfmake.createPdf(doc).getBuffer();

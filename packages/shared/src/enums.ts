@@ -235,7 +235,7 @@ export const QcResultType = ['NUMERIC', 'TEXT'] as const;
 export const QcRejectCategory = ['DAMAGED_CONTAINER', 'LABELLING', 'SEAL_BROKEN', 'CONTAMINATION', 'COA_MISMATCH', 'VENDOR_ISSUE', 'EXPIRED', 'OTHER'] as const;
 export type QcRejectCategory = (typeof QcRejectCategory)[number];
 /** Why QA rejects a finished-goods or return lot (0042: EXPIRED only; M7 adds the HOLD rejection). SQL: qa.lot_rejections CHECK. */
-export const QaRejectCategory = ['EXPIRED'] as const;
+export const QaRejectCategory = ['EXPIRED', 'OTHER'] as const;
 export type QaRejectCategory = (typeof QaRejectCategory)[number];
 export type QcResultType = (typeof QcResultType)[number];
 
@@ -355,6 +355,12 @@ export type ProductionOutputStatus = (typeof ProductionOutputStatus)[number];
 
 export const BatchRecordStatus = ['CURRENT', 'SUPERSEDED'] as const;
 export type BatchRecordStatus = (typeof BatchRecordStatus)[number];
+
+export const DeviationStatus = ['OPEN', 'UNDER_REVIEW', 'CLOSED'] as const;
+export type DeviationStatus = (typeof DeviationStatus)[number];
+
+export const DeviationCategory = ['YIELD_OUT_OF_RANGE', 'PROCESS', 'EQUIPMENT', 'MATERIAL', 'DOCUMENTATION', 'OTHER'] as const;
+export type DeviationCategory = (typeof DeviationCategory)[number];
 
 export const MaterialSupplier = ['CUSTOMER', 'ALBERT'] as const;
 export type MaterialSupplier = (typeof MaterialSupplier)[number];
