@@ -361,8 +361,8 @@ export async function updateProduct(tx: Tx, id: string, v: Partial<typeof produc
 
 // ---------------------------------------------------------------- formulas
 
-const formulaSelect = { f: masterFormulas, itemCode: items.code, itemName: items.name };
-export type FormulaListRow = { f: FormulaRow; itemCode: string; itemName: string };
+const formulaSelect = { f: masterFormulas, itemCode: items.code, itemName: items.name, productCustomerId: products.customerId };
+export type FormulaListRow = { f: FormulaRow; itemCode: string; itemName: string; productCustomerId: string | null };
 
 export async function listFormulas(q: Queryable, where: SQL | undefined, p: Paging): Promise<FormulaListRow[]> {
   return q

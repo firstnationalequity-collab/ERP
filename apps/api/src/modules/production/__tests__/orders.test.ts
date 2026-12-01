@@ -160,7 +160,11 @@ beforeAll(async () => {
     { itemId: ids.apiDry, qtyPerBatch: '5', uomId: ids.kg, isApi: true, assayBasis: 'DRIED' },
     { itemId: ids.starch, qtyPerBatch: '20', uomId: ids.kg, isFiller: true },
   ]);
-  await approvedFormula(ids.productToll!, '100000', [{ itemId: ids.starch, qtyPerBatch: '30', uomId: ids.kg }]);
+  // Toll product (owner 2026-12-01): starch supplied by the customer, blisters by Albert.
+  await approvedFormula(ids.productToll!, '100000', [
+    { itemId: ids.starch, qtyPerBatch: '30', uomId: ids.kg, suppliedBy: 'CUSTOMER' },
+    { itemId: ids.blister, qtyPerBatch: '1000', uomId: ids.pcs, suppliedBy: 'ALBERT' },
+  ]);
 
   // Stock: paracetamol assay 98.2 % (CoA), starch, blisters; a later-expiring paracetamol lot at 99.0 %.
   ids.lotApi = await receive(ids.api!, '25', { assayPct: '98.2', expiry: 400 });
@@ -227,17 +231,21 @@ describe('production order (Planner, prod.order.manage)', () => {
     ]);
   });
 
-  it('a toll batch takes its customer from the product and uses that customer\'s stock first, never another customer\'s', async () => {
+  it('toll batch (owner 2026-12-01): a CUSTOMER line uses only that customer\'s lots, an ALBERT line only Albert\'s; never mixed', async () => {
     const theirs = await receive(ids.starch!, '10', { ownerCustomerId: ids.TOLLCO, expiry: 900 });
     await receive(ids.starch!, '500', { ownerCustomerId: ids.OTHERCO, expiry: 100 });
+    await receive(ids.blister!, '5000', { ownerCustomerId: ids.TOLLCO, expiry: 100 });
     const o = await post('planner', '/prod/orders', newOrder({ productId: ids.productToll }));
     expectOk(o, 201);
     expect(o.body).toMatchObject({ customerId: ids.TOLLCO, customerName: 'TOLLCO' });
+    expect(o.body.materials.map((m: Body) => m.suppliedBy)).toEqual(['CUSTOMER', 'ALBERT']);
+    ids.tollOrder = o.body.id;
     const req = await get('planner', `/prod/orders/${o.body.id}/requirement`);
-    expect(((req.body.materials as Body[])[0]!.lots as Body[]).map((l) => [l.lotNo, l.qty])).toEqual([
-      [theirs, '10.0000'],
-      [ids.lotStarch, '20.0000'],
-    ]);
+    const [starch, blister] = req.body.materials as Body[];
+    // Starch: only TOLLCO's 10 kg (not Albert's 200 kg, not OTHERCO's), 20 kg short.
+    expect([(starch!.lots as Body[]).map((l) => [l.lotNo, l.qty]), starch!.shortQty]).toEqual([[[theirs, '10.0000']], '20.0000']);
+    // Blisters: Albert's lot only, although TOLLCO's blister lot expires first.
+    expect((blister!.lots as Body[]).map((l) => l.lotNo)).toEqual([ids.lotBlister]);
   });
 
   it('changes a PLANNED batch (size, date, notes) and re-computes its materials', async () => {
@@ -305,5 +313,168 @@ describe('refusals', () => {
       }),
     ).rejects.toThrow(/not this product's/);
     await expect(inTx(userIds.planner!, () => client.query(`DELETE FROM prod.production_orders WHERE id = $1`, [o.body.id]))).rejects.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------- toll suppliers on the formula (owner 2026-12-01; 0053)
+
+describe('toll formulas: every line says who supplies it (owner 2026-12-01)', () => {
+  it('TOLL_SUPPLIER_REQUIRED on a toll product line without a supplier; an own product line may not name one', async () => {
+    const f = await post('pdm', '/master/formulas', { productId: ids.productToll, batchSize: '100000', batchUomId: ids.tab });
+    expectOk(f, 201);
+    ids.tollDraft = f.body.id;
+    expect(f.body.productCustomerId).toBe(ids.TOLLCO);
+    expectError(await call('put', 'pdm', `/master/formulas/${f.body.id}/lines`, { lines: [{ itemId: ids.starch, qtyPerBatch: '30', uomId: ids.kg }] }), 422, 'TOLL_SUPPLIER_REQUIRED');
+    const own = await post('pdm', '/master/formulas', { productId: ids.productDried, batchSize: '100000', batchUomId: ids.tab });
+    expectError(
+      await call('put', 'pdm', `/master/formulas/${own.body.id}/lines`, { lines: [{ itemId: ids.starch, qtyPerBatch: '30', uomId: ids.kg, suppliedBy: 'ALBERT' }] }),
+      400,
+      'VALIDATION_FAILED',
+    );
+  });
+
+  it('DB: a toll formula with a line that names no supplier does not leave DRAFT', async () => {
+    expectOk(await call('put', 'pdm', `/master/formulas/${ids.tollDraft}/lines`, { lines: [{ itemId: ids.starch, qtyPerBatch: '30', uomId: ids.kg, suppliedBy: 'CUSTOMER' }] }));
+    await inTx(userIds.pdm!, () => client.query(`UPDATE master.master_formula_lines SET supplied_by = NULL WHERE formula_id = $1`, [ids.tollDraft]));
+    expectError(await post('pdm', `/master/formulas/${ids.tollDraft}/submit`), 422, 'TOLL_SUPPLIER_REQUIRED');
+  });
+});
+
+// ---------------------------------------------------------------- release (M6 task 2; 0054)
+
+describe('release check and reservation (PLANNED → RELEASED)', () => {
+  const reservations = async (orderId: string) =>
+    (
+      await client.query<{ lot_no: string; qty: string }>(
+        `SELECT l.lot_no, r.qty::text FROM inv.stock_reservations r JOIN inv.lots l ON l.id = r.lot_id
+          WHERE r.ref_doc_type = 'PROD_ORDER' AND r.ref_doc_id = $1 ORDER BY r.id`,
+        [orderId],
+      )
+    ).rows.map((r) => [r.lot_no, r.qty]);
+
+  it('Done when: release is blocked while a material is held only in a lot that is not approved', async () => {
+    const fg = await item('FG-QUAR', 'FG', ids.tab!);
+    ids.apiQc = await item('API-QC', 'API', ids.kg!, true); // QC required: its lots start in QUARANTINE
+    ids.productQuar = await product(fg);
+    await approvedFormula(ids.productQuar, '1000', [
+      { itemId: ids.apiQc, qtyPerBatch: '2', uomId: ids.kg, isApi: true, assayBasis: 'AS_IS' },
+      { itemId: ids.starch, qtyPerBatch: '8', uomId: ids.kg, isFiller: true },
+    ]);
+    const quarantined = await receive(ids.apiQc, '50', { assayPct: '99.0' });
+    const o = await post('planner', '/prod/orders', newOrder({ productId: ids.productQuar }));
+    ids.quarOrder = o.body.id;
+    const check = await get('op', `/prod/orders/${o.body.id}/release-check`);
+    expectOk(check);
+    expect(check.body.canRelease).toBe(false);
+    expect(check.body.problems).toEqual([
+      { code: 'MATERIAL_NOT_AVAILABLE', lineNo: 1, message: expect.stringContaining(`${quarantined} QUARANTINE 50.0000`) },
+    ]);
+    expect(check.body.materials[0].unusableLots).toEqual([{ lotNo: quarantined, status: 'QUARANTINE', qty: '50.0000' }]);
+    const res = await post('planner', `/prod/orders/${o.body.id}/release`);
+    expectError(res, 422, 'MATERIAL_NOT_AVAILABLE');
+    expect(res.body.error.details.problems).toHaveLength(1);
+    expect((await get('planner', `/prod/orders/${o.body.id}`)).body.status).toBe('PLANNED');
+    expect(await reservations(o.body.id)).toEqual([]);
+  });
+
+  it('releases: stores the potency-adjusted lot plan and reserves it, in one transaction; RELEASED with who and when', async () => {
+    const o = await post('planner', '/prod/orders', newOrder());
+    const check = await get('planner', `/prod/orders/${o.body.id}/release-check`);
+    expect([check.body.canRelease, check.body.problems]).toEqual([true, []]);
+    const res = await post('planner', `/prod/orders/${o.body.id}/release`);
+    expectOk(res);
+    expect(res.body).toMatchObject({ status: 'RELEASED', releasedBy: userIds.planner, releasedAt: expect.any(String) });
+    expect(res.body.materials.map((m: Body) => m.adjustedQty)).toEqual(['10.1833', '49.8167', '10000.0000']);
+    expect(await reservations(o.body.id)).toEqual([
+      [ids.lotApi, '10.1833'],
+      [ids.lotStarch, '49.8167'],
+      [ids.lotBlister, '10000.0000'],
+    ]);
+    const req = await get('op', `/prod/orders/${o.body.id}/requirement`);
+    expect(req.body.basis).toBe('RESERVED');
+    expect((req.body.materials as Body[])[0]).toMatchObject({ adjustedQty: '10.1833', lots: [{ lotNo: ids.lotApi, qty: '10.1833', potencyPct: '98.2000' }] });
+    const hist = await client.query(`SELECT to_status FROM core.status_history WHERE entity_table = 'prod.production_orders' AND entity_id = $1 ORDER BY id`, [o.body.id]);
+    expect(hist.rows.map((h) => h.to_status)).toEqual(['PLANNED', 'RELEASED']);
+    ids.released = o.body.id;
+  });
+
+  it('a reserved lot is no longer free: the next batch plans the rest of it, then the next lot (FEFO)', async () => {
+    const o = await post('planner', '/prod/orders', newOrder({ batchSize: '200000' }));
+    const req = await get('planner', `/prod/orders/${o.body.id}/requirement`);
+    // 25 − 10.1833 = 14.8167 kg left of the 98.2 % lot (14.5500 kg active); the 99.0 % lot gives the other 5.4500 kg active.
+    expect(((req.body.materials as Body[])[0]!.lots as Body[]).map((l) => [l.lotNo, l.qty])).toEqual([
+      [ids.lotApi, '14.8167'],
+      [ids.lotApi2, '5.5051'],
+    ]);
+  });
+
+  it("toll: a CUSTOMER line short of the customer's stock blocks release with TOLL_MATERIAL_SHORT, although Albert has stock", async () => {
+    const check = await get('planner', `/prod/orders/${ids.tollOrder}/release-check`);
+    expect(check.body.problems.map((p: Body) => [p.code, p.lineNo])).toEqual([['TOLL_MATERIAL_SHORT', 1]]);
+    expectError(await post('planner', `/prod/orders/${ids.tollOrder}/release`), 422, 'TOLL_MATERIAL_SHORT');
+    // The customer delivers the rest: the batch is released; the ALBERT line reserved Albert's blisters.
+    const more = await receive(ids.starch!, '25', { ownerCustomerId: ids.TOLLCO });
+    expectOk(await post('planner', `/prod/orders/${ids.tollOrder}/release`));
+    const rows = await reservations(ids.tollOrder!);
+    // FEFO within the customer's lots: the new delivery expires first (700 days), then their earlier lot (900 days).
+    expect(rows.map((r) => r[0])).toEqual([more, expect.any(String), ids.lotBlister]);
+  });
+
+  it('FORMULA_NOT_APPROVED when a newer formula version was approved after the batch was planned', async () => {
+    const fg = await item('FG-OBS', 'FG', ids.tab!);
+    const p = await product(fg);
+    await approvedFormula(p, '1000', [{ itemId: ids.starch, qtyPerBatch: '1', uomId: ids.kg }]);
+    const o = await post('planner', '/prod/orders', newOrder({ productId: p }));
+    await approvedFormula(p, '1000', [{ itemId: ids.starch, qtyPerBatch: '2', uomId: ids.kg }]); // v1 → OBSOLETE
+    expectError(await post('planner', `/prod/orders/${o.body.id}/release`), 422, 'FORMULA_NOT_APPROVED');
+    // Changing the PLANNED batch moves it to the APPROVED version; then it is released.
+    expectOk(await patch('planner', `/prod/orders/${o.body.id}`, { plannedDate: day(4) }));
+    expectOk(await post('planner', `/prod/orders/${o.body.id}/release`));
+  });
+
+  it('refusals: Operator cannot release (403); a released batch is not released or changed again (409)', async () => {
+    const o = await post('planner', '/prod/orders', newOrder({ batchSize: '1000' }));
+    expectError(await post('op', `/prod/orders/${o.body.id}/release`), 403, 'FORBIDDEN');
+    expectError(await post('pdm', `/prod/orders/${o.body.id}/release`), 403, 'FORBIDDEN');
+    expectError(await post('planner', `/prod/orders/${ids.released}/release`), 409, 'INVALID_TRANSITION');
+    expectError(await patch('planner', `/prod/orders/${ids.released}`, { plannedDate: day(9) }), 409, 'INVALID_TRANSITION');
+    expectError(await get('planner', `/prod/orders/${ids.released}/release-check`), 409, 'INVALID_TRANSITION');
+  });
+
+  it('cancel: a PLANNED batch, or a RELEASED one with nothing issued (its reservations are released); a reason is required', async () => {
+    expectError(await post('planner', `/prod/orders/${ids.released}/cancel`, {}), 400, 'VALIDATION_FAILED');
+    const res = await post('planner', `/prod/orders/${ids.released}/cancel`, { reason: 'Line breakdown' });
+    expectOk(res);
+    expect(res.body.status).toBe('CANCELLED');
+    expect((await reservations(ids.released!)).every((r) => r[1] === '0.0000')).toBe(true);
+    expectOk(await post('planner', `/prod/orders/${ids.quarOrder}/cancel`, { reason: 'Material not approved in time' }));
+    expectError(await post('planner', `/prod/orders/${ids.quarOrder}/cancel`, { reason: 'Again' }), 409, 'INVALID_TRANSITION');
+  });
+
+  it('DB: no release without a complete lot plan; the plan takes only APPROVED lots of the right owner', async () => {
+    const o = await post('planner', '/prod/orders', newOrder({ batchSize: '1000' }));
+    await expect(
+      inTx(userIds.planner!, async () => {
+        await history('prod.production_orders', o.body.id, 'PLANNED', 'RELEASED', userIds.planner);
+        await client.query(`UPDATE prod.production_orders SET status = 'RELEASED', released_by = $2, released_at = now() WHERE id = $1`, [o.body.id, userIds.planner]);
+      }),
+    ).rejects.toThrow(/MATERIAL_NOT_AVAILABLE/);
+    const materials = (await get('planner', `/prod/orders/${o.body.id}`)).body.materials as Body[];
+    const lotIdOf = async (lotNo: string) => (await client.query<{ id: string }>(`SELECT id FROM inv.lots WHERE lot_no = $1`, [lotNo])).rows[0]!.id;
+    const plan = (orderId: string, materialId: unknown, lot: string, potency: string | null) =>
+      inTx(userIds.planner!, () =>
+        client.query(`INSERT INTO prod.production_order_lots (order_id, material_id, lot_id, planned_qty, potency_pct) VALUES ($1, $2, $3, 1, $4)`, [
+          orderId,
+          materialId,
+          lot,
+          potency,
+        ]),
+      );
+    const quarantined = (await client.query<{ id: string }>(`SELECT id FROM inv.lots WHERE item_id = $1`, [ids.apiQc])).rows[0]!.id;
+    const quarBatch = await post('planner', '/prod/orders', newOrder({ productId: ids.productQuar }));
+    await expect(plan(quarBatch.body.id, quarBatch.body.materials[0].id, quarantined, '99')).rejects.toThrow(/LOT_NOT_APPROVED/);
+    const customerStarch = (await client.query<{ id: string }>(`SELECT id FROM inv.lots WHERE item_id = $1 AND owner_customer_id = $2 LIMIT 1`, [ids.starch, ids.TOLLCO])).rows[0]!.id;
+    await expect(plan(o.body.id, materials[1]!.id, customerStarch, null)).rejects.toThrow(/customer stock/);
+    await expect(plan(o.body.id, materials[0]!.id, await lotIdOf(ids.lotStarch!), '99')).rejects.toThrow(/not of the material line's item/);
   });
 });

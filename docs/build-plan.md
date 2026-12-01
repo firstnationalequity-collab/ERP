@@ -73,13 +73,15 @@ Done when: a quarantined lot becomes issuable only after QC approval; a rejected
 Done when: an over-limit order waits on ON_CREDIT_HOLD until the Finance Manager approves. (Tested 30-11-2026: `modules/sales/__tests__/m5-done-when.test.ts`.)
 
 ## M6 — Production (est. 3 days)
-- [ ] Production order (batch number series), release check (approved formula, approved stock, reservation).
+- [x] Production order (batch number series), release check (approved formula, approved stock, reservation). (0052, 0054, 01-12-2026; toll lines supplied by CUSTOMER / ALBERT, owner 01-12-2026, 0053)
 - [x] Material requirement with potency adjustment + filler compensation (architecture §6). (0052, 01-12-2026)
 - [ ] Issue by scan (APPROVED lots only, FEFO), returns from floor.
 - [ ] Stages in order with sign-off; IPC notes; yield; resource hours. Output/yield has a doer and a checker (owner 2026-11-18, Option A; architecture §4): the doer records output/yield and signs (`prod.stage.sign`, e-signature) — record status SIGNED, nothing created; a different user holding `prod.output.verify` (Production Supervisor; two Supervisors may be doer and checker) verifies with e-signature — same user → 403 `SEGREGATION_OF_DUTIES` — and that transaction creates the FG lot in QUARANTINE at the provisional value of the materials issued so far (Q8) and posts FG_OUTPUT. Key, role grant, engine keys and the "Operator never holds `prod.output.verify`" test built in M2. Tests: doer = checker refused; Operator cannot verify; signing alone creates no lot.
 - [ ] Checker steps (owner Q18, 2026-11-19), starting list: weighing/dispensing of every material, line clearance, yield. Confirm with the Production Manager and QA at M6 start (line clearance may be IPQA, not a supervisor).
 - [ ] Conversion cost when the whole FG lot left before batch close (`closeBatchCost` refuses with `LOT_EMPTY`): post it to a production-variance expense account (owner Q11, 2026-11-19; placeholder, Finance to confirm).
 - [ ] Batch close (Production Manager e-signature): conversion absorbed into WIP (CONVERSION_ABSORB journal under `prod.batch.approve_close`, owner Q13), and in the same transaction `closeBatchCost` adds conversion + true-up to the FG lot as a value-only adjustment (Dr FG inventory / Cr WIP) and marks the batch closed; the FG lot cannot be dispatched before that (engines built in M2).
+
+- [ ] Batch Manufacturing Record (owner 2026-12-01): a BMR PDF generated from recorded data (order, formula version, potency calculation, lots issued with doer/checker, line clearances, stage signatures with IPC notes, resource hours, output/yield, deviations placeholder), stored with SHA-256 like the CoA, re-generated as a new version if the data changes before QA release. QA reviews it in M7.
 
 - [ ] FG lots and QC (owner 2026-11-27, architecture §4): QC samples and tests the FG lot (QUARANTINE → UNDER_TEST, results, review) but never approves or rejects it (`FG_LOT_QA_DECIDES`, built in M4). The FG lot stays UNDER_TEST until QA releases it (M7). Extend the DB lot guard to FG lots: UNDER_TEST → RELEASED only with QA release, never UNDER_TEST → APPROVED. Tests: QC Manager approving / rejecting an FG lot refused; FG lot not dispatchable while UNDER_TEST.
 

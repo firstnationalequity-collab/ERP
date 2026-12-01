@@ -335,3 +335,26 @@ export async function latestReceipts(q: Queryable, companyId: string, itemIds: s
      ORDER BY l.item_id, m.movement_date DESC, m.id DESC`);
   return rows.rows;
 }
+
+/** Stock of an item per lot status (lots with stock only): own stock (owner null) or one toll customer's. */
+export async function stockByStatus(
+  q: Queryable,
+  companyId: string,
+  itemId: string,
+  ownerCustomerId: string | null,
+): Promise<{ status: LotStatus; lotNo: string; qty: string }[]> {
+  return q
+    .select({ status: lots.status, lotNo: lots.lotNo, qty: sql<string>`sum(${stockBalances.qty})::numeric(18,4)::text` })
+    .from(lots)
+    .innerJoin(stockBalances, eq(stockBalances.lotId, lots.id))
+    .where(
+      and(
+        eq(lots.companyId, companyId),
+        eq(lots.itemId, itemId),
+        ownerCustomerId === null ? eq(lots.ownerType, 'OWN') : eq(lots.ownerCustomerId, ownerCustomerId),
+        sql`${stockBalances.qty} > 0`,
+      ),
+    )
+    .groupBy(lots.status, lots.lotNo)
+    .orderBy(asc(lots.lotNo));
+}

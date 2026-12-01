@@ -3,7 +3,7 @@
 // filler compensated), never typed. Status changes are action endpoints (release, cancel: task 2).
 // Quantities travel as decimal strings, never JS numbers (rule 10).
 import { z } from 'zod';
-import type { AssayBasis, BatchStatus } from '../../enums';
+import type { AssayBasis, BatchStatus, LotStatus, MaterialSupplier } from '../../enums';
 import { decimalString } from '../master/masters';
 
 const id = z.string().regex(/^\d+$/, 'Invalid id');
@@ -26,6 +26,9 @@ export type CreateProductionOrderRequest = z.infer<typeof CreateProductionOrderR
 export const UpdateProductionOrderRequest = CreateProductionOrderRequest.omit({ productId: true });
 export type UpdateProductionOrderRequest = z.infer<typeof UpdateProductionOrderRequest>;
 
+export const ProductionOrderCancelRequest = z.object({ reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500) }).strict();
+export type ProductionOrderCancelRequest = z.infer<typeof ProductionOrderCancelRequest>;
+
 export const ProductionOrderListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(200).default(25),
@@ -45,9 +48,13 @@ export interface ProductionOrderMaterialDto {
   itemName: string;
   uomCode: string;
   theoreticalQty: string;
+  /** Set at release: the quantity to dispense (sum of the line's lot plan). */
+  adjustedQty: string | null;
   isApi: boolean;
   isFiller: boolean;
   assayBasis: AssayBasis | null;
+  /** Toll products: CUSTOMER (the customer's lots) or ALBERT (Albert's lots, charged to the customer in M8). */
+  suppliedBy: MaterialSupplier | null;
 }
 
 export interface ProductionOrderDto {
@@ -70,6 +77,7 @@ export interface ProductionOrderDto {
   createdByName: string | null;
   createdAt: string;
   releasedBy: string | null;
+  releasedByName: string | null;
   releasedAt: string | null;
   materials: ProductionOrderMaterialDto[];
 }
@@ -92,6 +100,7 @@ export interface MaterialRequirementDto {
   isApi: boolean;
   isFiller: boolean;
   assayBasis: AssayBasis | null;
+  suppliedBy: MaterialSupplier | null;
   theoreticalQty: string;
   adjustedQty: string;
   lots: RequirementLotDto[];
@@ -102,7 +111,33 @@ export interface MaterialRequirementDto {
 export interface ProductionRequirementDto {
   orderId: string;
   batchNo: string;
-  /** PLAN: a preview over today's free APPROVED stock (FEFO); nothing is held until the batch is released. */
-  basis: 'PLAN';
+  /** PLAN: a preview over today's free APPROVED stock (FEFO); nothing is held. RESERVED: the lot plan made at release. */
+  basis: 'PLAN' | 'RESERVED';
   materials: MaterialRequirementDto[];
+}
+
+/** Stock the batch could use but may not: lots that are not APPROVED (quarantine, under test, hold, ...). */
+export interface UnusableLotDto {
+  lotNo: string;
+  status: LotStatus;
+  qty: string;
+}
+
+export interface ReleaseCheckMaterialDto extends MaterialRequirementDto {
+  unusableLots: UnusableLotDto[];
+}
+
+export interface ReleaseProblemDto {
+  code: 'FORMULA_NOT_APPROVED' | 'MATERIAL_NOT_AVAILABLE' | 'TOLL_MATERIAL_SHORT' | 'TOLL_SUPPLIER_REQUIRED';
+  message: string;
+  lineNo: number | null;
+}
+
+/** GET /prod/orders/:id/release-check: what stops the release today (empty problems = it can be released). */
+export interface ReleaseCheckDto {
+  orderId: string;
+  batchNo: string;
+  canRelease: boolean;
+  problems: ReleaseProblemDto[];
+  materials: ReleaseCheckMaterialDto[];
 }

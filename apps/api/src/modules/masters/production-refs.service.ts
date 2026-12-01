@@ -2,7 +2,7 @@
 // item and unit names), exported so production never reads master tables itself (CLAUDE.md "Modules talk to each
 // other only through exported service functions"). Read-only; runs inside the caller's query or transaction.
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import type { AssayBasis, ItemStatus } from '@albert/shared';
+import type { AssayBasis, ItemStatus, MaterialSupplier } from '@albert/shared';
 import type { Queryable } from '../../db/client';
 import { items, masterFormulaLines, masterFormulas, products, uoms } from '../../db/schema/masters';
 
@@ -26,6 +26,7 @@ export interface ProductionFormulaLineRef {
   isApi: boolean;
   isFiller: boolean;
   assayBasis: AssayBasis | null;
+  suppliedBy: MaterialSupplier | null;
 }
 
 export interface ProductionFormulaRef {
@@ -66,6 +67,7 @@ async function formulaLines(q: Queryable, formulaId: string): Promise<Production
       isApi: masterFormulaLines.isApi,
       isFiller: masterFormulaLines.isFiller,
       assayBasis: masterFormulaLines.assayBasis,
+      suppliedBy: masterFormulaLines.suppliedBy,
     })
     .from(masterFormulaLines)
     .innerJoin(items, eq(items.id, masterFormulaLines.itemId))

@@ -1,6 +1,6 @@
-// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql.
+// Drizzle description of the `prod` schema. Source of truth: src/db/migrations/0052_production_orders.sql, 0053, 0054.
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { AssayBasis, BatchStatus } from '@albert/shared';
+import type { AssayBasis, BatchStatus, MaterialSupplier } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const prod = pgSchema('prod');
@@ -35,5 +35,19 @@ export const productionOrderMaterials = prod.table('production_order_materials',
   isApi: boolean('is_api').notNull(),
   isFiller: boolean('is_filler').notNull(),
   assayBasis: text('assay_basis').$type<AssayBasis>(),
+  suppliedBy: text('supplied_by').$type<MaterialSupplier>(),
+  adjustedQty: numeric('adjusted_qty', { precision: 18, scale: 4 }),
+  ...auditColumns(),
+});
+
+export const productionOrderLots = prod.table('production_order_lots', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  materialId: bigintString('material_id').notNull(),
+  lotId: bigintString('lot_id').notNull(),
+  plannedQty: numeric('planned_qty', { precision: 18, scale: 4 }).notNull(),
+  potencyPct: numeric('potency_pct', { precision: 9, scale: 4 }),
+  issuedQty: numeric('issued_qty', { precision: 18, scale: 4 }).notNull().default('0'),
   ...auditColumns(),
 });

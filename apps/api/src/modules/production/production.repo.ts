@@ -1,7 +1,7 @@
 // Queries for the prod schema (0052). No business rules here; services hold them.
 import { and, asc, count, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Queryable, Tx } from '../../db/client';
-import { productionOrderMaterials, productionOrders } from '../../db/schema/prod';
+import { productionOrderLots, productionOrderMaterials, productionOrders } from '../../db/schema/prod';
 
 export type ProductionOrderRow = typeof productionOrders.$inferSelect;
 export type ProductionOrderMaterialRow = typeof productionOrderMaterials.$inferSelect;
@@ -30,6 +30,7 @@ export interface MaterialValues {
   isApi: boolean;
   isFiller: boolean;
   assayBasis: ProductionOrderMaterialRow['assayBasis'];
+  suppliedBy: ProductionOrderMaterialRow['suppliedBy'];
 }
 
 export async function insertOrder(tx: Tx, v: OrderHeaderValues & { batchNo: string; productId: string }): Promise<ProductionOrderRow> {
@@ -93,4 +94,23 @@ export async function materialsOf(q: Queryable, orderIds: string[]): Promise<Pro
     .from(productionOrderMaterials)
     .where(inArray(productionOrderMaterials.orderId, orderIds))
     .orderBy(asc(productionOrderMaterials.orderId), asc(productionOrderMaterials.lineNo));
+}
+
+// ---------------------------------------------------------------- lot plan (0054)
+
+export type ProductionOrderLotRow = typeof productionOrderLots.$inferSelect;
+
+export async function setAdjustedQty(tx: Tx, materialId: string, qty: string): Promise<void> {
+  await tx.update(productionOrderMaterials).set({ adjustedQty: qty }).where(eq(productionOrderMaterials.id, materialId));
+}
+
+export async function insertLotPlan(
+  tx: Tx,
+  rows: { orderId: string; materialId: string; lotId: string; plannedQty: string; potencyPct: string | null }[],
+): Promise<void> {
+  if (rows.length > 0) await tx.insert(productionOrderLots).values(rows);
+}
+
+export async function lotPlanOf(q: Queryable, orderId: string): Promise<ProductionOrderLotRow[]> {
+  return q.select().from(productionOrderLots).where(eq(productionOrderLots.orderId, orderId)).orderBy(asc(productionOrderLots.id));
 }

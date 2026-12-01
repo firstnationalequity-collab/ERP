@@ -7,6 +7,7 @@ import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AssayBasis,
+  type MaterialSupplier,
   CreateFormulaRequest,
   FormulaStatus,
   SetFormulaLinesRequest,
@@ -172,6 +173,7 @@ export function FormulaLinesTable({ lines }: { lines: FormulaLineDto[] }) {
             <>
               {l.isApi && <Tag color="blue">API · {l.assayBasis?.replace('_', ' ')}</Tag>}
               {l.isFiller && <Tag color="gold">FILLER</Tag>}
+              {l.suppliedBy && <Tag color={l.suppliedBy === 'CUSTOMER' ? 'purple' : 'green'}>{l.suppliedBy === 'CUSTOMER' ? 'Customer supplies' : 'Albert supplies'}</Tag>}
             </>
           ),
         },
@@ -180,19 +182,21 @@ export function FormulaLinesTable({ lines }: { lines: FormulaLineDto[] }) {
   );
 }
 
-type EditLine = { key: number; itemId?: string; qtyPerBatch: string; uomId?: string; isApi: boolean; isFiller: boolean; assayBasis?: AssayBasis | null };
+type EditLine = { key: number; itemId?: string; qtyPerBatch: string; uomId?: string; isApi: boolean; isFiller: boolean; assayBasis?: AssayBasis | null; suppliedBy?: MaterialSupplier | null };
 
 function LinesEditor({ formula, onClose, onSaved }: { formula: FormulaDto; onClose(): void; onSaved(): Promise<void> }) {
   const { message } = App.useApp();
   const [lines, setLines] = useState<EditLine[]>(() =>
-    (formula.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, qtyPerBatch: l.qtyPerBatch, uomId: l.uomId, isApi: l.isApi, isFiller: l.isFiller, assayBasis: l.assayBasis })),
+    (formula.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, qtyPerBatch: l.qtyPerBatch, uomId: l.uomId, isApi: l.isApi, isFiller: l.isFiller, assayBasis: l.assayBasis, suppliedBy: l.suppliedBy })),
   );
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const update = (key: number, patch: Partial<EditLine>) => setLines((cur) => cur.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  // Owner 2026-12-01: every line of a toll product's formula says who supplies it.
+  const toll = formula.productCustomerId !== null;
 
   const save = async () => {
-    const body = { lines: lines.map(({ key: _k, ...l }) => ({ ...l, assayBasis: l.isApi ? (l.assayBasis ?? null) : null })) };
+    const body = { lines: lines.map(({ key: _k, ...l }) => ({ ...l, assayBasis: l.isApi ? (l.assayBasis ?? null) : null, suppliedBy: toll ? (l.suppliedBy ?? null) : null })) };
     const parsed = SetFormulaLinesRequest.safeParse(body);
     if (!parsed.success) {
       setErrors(parsed.error.issues.map((i) => `Line ${typeof i.path[1] === 'number' ? i.path[1] + 1 : ''}: ${i.message}`));
@@ -216,6 +220,7 @@ function LinesEditor({ formula, onClose, onSaved }: { formula: FormulaDto; onClo
     <Modal open title={`Lines of ${formula.productItemCode} v${formula.version}`} width={1000} okText="Save lines" onOk={() => void save()} confirmLoading={busy} onCancel={onClose} maskClosable={false}>
       <Typography.Paragraph type="secondary">
         An API line needs its assay basis (as is / dried). A formula with an API needs exactly one filler line, which absorbs the potency adjustment.
+        {toll && ' This is a toll product: say for every line who supplies it — the customer (only their lots are used) or Albert (charged to the customer).'}
       </Typography.Paragraph>
       {errors.length > 0 && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={errors.map((e, i) => <div key={i}>{e}</div>)} />}
       <Table<EditLine>
@@ -238,6 +243,23 @@ function LinesEditor({ formula, onClose, onSaved }: { formula: FormulaDto; onClo
             ),
           },
           { title: 'Filler', width: 60, render: (_, l) => <Checkbox aria-label="Filler" checked={l.isFiller} disabled={l.isApi} onChange={(e) => update(l.key, { isFiller: e.target.checked })} /> },
+          ...(toll
+            ? [
+                {
+                  title: 'Supplied by',
+                  width: 130,
+                  render: (_: unknown, l: EditLine) => (
+                    <Select<MaterialSupplier>
+                      aria-label="Supplied by"
+                      value={l.suppliedBy ?? undefined}
+                      onChange={(v) => update(l.key, { suppliedBy: v })}
+                      options={[{ value: 'CUSTOMER', label: 'Customer' }, { value: 'ALBERT', label: 'Albert' }]}
+                      style={{ width: '100%' }}
+                    />
+                  ),
+                },
+              ]
+            : []),
           { title: '', width: 40, render: (_, l) => <Button type="text" danger aria-label="Remove line" icon={<DeleteOutlined />} onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))} /> },
         ]}
       />

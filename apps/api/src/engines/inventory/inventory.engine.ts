@@ -888,6 +888,16 @@ export async function reservationsOfDocument(q: Queryable, companyId: string, do
   return repo.reservationsOfDocument(q, companyId, doc.refDocType, doc.refDocId);
 }
 
+/** Lots of an item that hold stock but are not usable for a batch (not APPROVED), for a release check. */
+export async function unusableStock(
+  q: Queryable,
+  companyId: string,
+  itemId: string,
+  ownerCustomerId: string | null,
+): Promise<{ status: LotStatus; lotNo: string; qty: string }[]> {
+  return (await repo.stockByStatus(q, companyId, itemId, ownerCustomerId)).filter((r) => r.status !== 'APPROVED');
+}
+
 // ---------------------------------------------------------------- FEFO
 
 export interface FefoQuery {

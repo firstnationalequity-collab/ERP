@@ -9,27 +9,29 @@ Current milestone: **M6 — Production** (in progress)
 | M3 Procurement | Done | 25-11-2026 | 27-11-2026 | Tasks 1–6 + owner answers (0022–0033); check-rules fixes; CI run 45948188562 green on `900b052`; tag `m3` |
 | M4 QC | Done | 27-11-2026 | 30-11-2026 | Tasks 1–6 (0034–0042), owner corrections in; expired lots → REJECTED (0042); Done-when tested; /check-rules clean after fixes; CI green on `fe6a2d4`; tag `m4` |
 | M5 Sales | Done | 30-11-2026 | 01-12-2026 | Task 1 lot date correction (0043); task 2 price lists by date (0044); 2b price list approval + MRP cap (0045); test clock (0046); task 3 quotations (0047); 3b formula cost + below-cost step (0048); task 4 sales orders + credit hold (0049); owner fixes: lot cost incl. landed cost, credit-hold release exposure (0050); task 5 quality-agreement block (0051); task 6: Done-when test, demo/M5.md, /check-rules clean after fixes; CI green on `b6788d8`; tag `m5` |
-| M6 Production | In progress | 01-12-2026 | | Fixed test date; task 1 production orders + requirement (0052) |
+| M6 Production | In progress | 01-12-2026 | | Fixed test date; tasks 1–2 orders, requirement, release (0052–0054); owner toll supplier per line (0053) |
 | M7 QA & Dispatch | Not started | | | |
 | M8 Finance & FBR | Not started | | | |
 | M9 Dashboard & traceability | Not started | | | |
 | M10 Hardening & staging | Not started | | | |
 | M11 UAT & go-live | Not started | | | |
 
-## Handoff (01-12-2026, M6 in progress: task 1 done, task 2 next)
+## Handoff (01-12-2026, M6 in progress: tasks 1–2 done, task 3 next)
 
-**State:** We work on `main`, one commit per task, pushed. API tests need the Docker DB (`docker compose up -d`). `pnpm typecheck` clean; 874 tests green after M6 task 1 (813 API, 31 web, 30 shared). Task details: `docs/progress-log.md`.
+**State:** We work on `main`, one commit per task, pushed. API tests need the Docker DB (`docker compose up -d`). `pnpm typecheck` clean; 886 tests green after M6 task 2 (825 API, 31 web, 30 shared). Task details: `docs/progress-log.md`.
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
 
 **M6 plan** (build-plan M6; M5 history in `docs/progress-log.md`; defaults on verification-list Production / QA / Finance):
 - [x] 0. Fixed test date 30-11-2026 for every DB test file, FY 2026-27 seeded (`test/clock.ts`); CI green on `f59fc61`.
 - [x] 1. Production orders + material requirement (0052): `prod.production_orders` / `production_order_materials`, batch_no from BATCH, APPROVED formula, theoretical qty in base units; `GET /prod/orders/:id/requirement` = potency plan (`modules/production/potency.ts`; Done-when assay 98.2 % → 10.1833 kg). Production → Production orders page. Tests `modules/production/__tests__/{potency,orders}.test.ts`.
-- [ ] 2. Release check + reservation (`GET /:id/release-check`: short / not-approved materials; `POST /:id/release` reserves the planned lots FEFO, stores lot plan (adjusted qty per lot); `/cancel` while PLANNED). Done-when: release blocked if any material is not approved.
+- [x] 1b. Owner 01-12 (0053): toll formula lines `supplied_by` CUSTOMER / ALBERT (required, approved with the formula); CUSTOMER = customer's lots only (short → TOLL_MATERIAL_SHORT), ALBERT = company lots, listed for M8 charging. Formula editor "Supplied by".
+- [x] 2. Release check + reservation (0054): `GET /:id/release-check` (problems + lots not approved), `POST /:id/release` stores the lot plan (`prod.production_order_lots`) and reserves it; `/cancel` PLANNED or RELEASED with nothing issued. DB re-checks release. Done-when "release blocked if any material is not approved" tested.
 - [ ] 3. Issue by scan (reserved, APPROVED, FEFO; ISSUE + MATERIAL_ISSUE; first issue → IN_PROCESS) + dispensing checker; returns from floor (ISSUE_RETURN + MATERIAL_RETURN).
 - [ ] 4. Routing on the formula version; batch stages signed in order (e-sign), IPC notes, line clearance (IPQA checker, `qa.line_clearance.verify`), resource hours per production line.
 - [ ] 5. Output / yield doer + checker (`prod.stage.sign` signs, `prod.output.verify` verifies → FG lot QUARANTINE + FG_OUTPUT); product yield range.
 - [ ] 6. Cost rates per line; batch close (BATCH_CLOSE approval, Production Manager e-sign): CONVERSION_ABSORB + `closeBatchCost`; LOT_EMPTY → production variance; → AWAITING_QA.
 - [ ] 7. FG lots and QC: tests on the 0042 guard (QC cannot approve / reject FG; not dispatchable while UNDER_TEST).
+- [ ] 7b. BMR PDF (owner 01-12): from recorded data, SHA-256 like the CoA, new version if data changes before QA release; QA reviews in M7.
 - [ ] 8. Done-when test, demo/M6.md, /check-rules.
 
 **Carried to M7** (build-plan M7): QA release conditions in the DB (every test reviewed and passed, no open OOS, batch closed for production lots); 0042 lists those moves by key only. Widen `qa.lot_rejections` to HOLD → REJECTED.
@@ -59,4 +61,4 @@ Current milestone: **M6 — Production** (in progress)
 - Roles: `pnpm db:seed` adds keys from `docs/roles.md` that roles are missing. If it stops with `RoleBundleDriftError`, ask the owner per key and never remove keys yourself.
 
 **Local dev DB:** migrated to 0039 (0040–0042 still to apply) and seeded (6400 + QC_SAMPLE rules; COA number series) (FINANCE_MANAGER has `fin.debit_note.reverse`). `demo.<role>` users (password = `DEV_DEMO_PASSWORD` in `.env`), FY 2026-27 periods OPEN, `demo.qa_manager` holds the QA countersign. Demo data loaded 27-11 (`pnpm db:seed:demo-data`: PO-2627-00001 APPROVED, PO-2627-00002 waiting for demo.finance_manager).
-- Production (0052): reservations and movements name a batch as `refDocType 'PROD_ORDER'` (`PROD_ORDER_DOC`); master data only through `masters/production-refs.service.ts`; `planOrder()` gives the potency plan for any as-of date.
+- Production (0052–0054): a RELEASED batch's lot plan is `prod.production_order_lots` (issued_qty for task 3); lines owned per `lineOwner()` (own / toll customer by `supplied_by`); reservations and movements name a batch as `refDocType 'PROD_ORDER'` (`PROD_ORDER_DOC`); master data only through `masters/production-refs.service.ts`; `planOrder()` gives the potency plan for any as-of date.

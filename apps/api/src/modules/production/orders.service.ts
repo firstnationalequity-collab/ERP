@@ -3,16 +3,24 @@
 //   number comes from series BATCH (AP26-0001). Each formula line becomes a material line with the theoretical
 //   quantity in the item's base unit: qty per batch × unit factor × batch size ÷ formula batch size, 4 decimals.
 //   While PLANNED the batch may be changed (size, date, link, notes); it then follows the product's APPROVED formula
-//   of that moment. Release, cancel and reservation: task 2.
-//   Requirement (GET /:id/requirement): the potency-adjusted plan over today's free APPROVED stock, FEFO (potency.ts).
-//   Own products use own stock only; a toll product uses its customer's stock first, then own stock (agent default,
-//   verification list). Customers' stock is never used for another customer's or an own batch.
+//   of that moment.
+//   Requirement (GET /:id/requirement): PLANNED = the potency-adjusted plan over today's free APPROVED stock, FEFO
+//   (potency.ts); after release = the stored lot plan.
+//   Lots a line may use (owner 2026-12-01, 0053): own product = Albert's lots; toll product = per formula line,
+//   CUSTOMER → only that customer's lots, ALBERT → only Albert's lots (charged to the customer in M8). Never mixed.
+//   Release (task 2, 0054; PLANNED → RELEASED, prod.order.manage): formula still APPROVED, every line covered by
+//   APPROVED stock (a CUSTOMER line short = TOLL_MATERIAL_SHORT, else MATERIAL_NOT_AVAILABLE, with the stock held in
+//   lots not approved); the lot plan is stored and reserved (inv reservations, ref PROD_ORDER) in one transaction; the
+//   DB re-checks it. Cancel: PLANNED, or RELEASED while nothing is issued (reservations released; agent default).
 import { Decimal } from 'decimal.js';
 import {
   BatchStatus,
   type CreateProductionOrderRequest,
   type MaterialRequirementDto,
   type Page,
+  type ReleaseCheckDto,
+  type ReleaseCheckMaterialDto,
+  type ReleaseProblemDto,
   type ProductionOrderDto,
   type ProductionOrderListQuery,
   type ProductionRequirementDto,
@@ -22,10 +30,10 @@ import { db, withTransaction, type Queryable } from '../../db/client';
 import { AppError } from '../../core/errors';
 import { companyToday } from '../../core/dates';
 import { txContext, type AuthContext } from '../../core/auth/auth.service';
-import { defineTransitions, recordInitialStatus } from '../../core/transition/transition';
+import { defineTransitions, recordInitialStatus, transition } from '../../core/transition/transition';
 import { nextDocNo } from '../../core/settings/numbering.service';
 import { userNames } from '../../core/access/access.service';
-import { fefoCandidates, lotsByIds, type FefoCandidate } from '../../engines/inventory';
+import { fefoCandidates, lotsByIds, releaseReservation, reservationsOfDocument, reserve, unusableStock, type FefoCandidate } from '../../engines/inventory';
 import { unitFactor } from '../masters/costing-refs.service';
 import {
   approvedProductionFormula,
@@ -49,7 +57,12 @@ export const PROD_ORDER_DOC = 'PROD_ORDER';
 export const ProductionOrderMoves = defineTransitions<BatchStatus>({
   entityTable: PRODUCTION_ORDER_TABLE,
   statuses: BatchStatus,
-  moves: [{ from: null, to: 'PLANNED', permission: 'prod.order.manage' }],
+  moves: [
+    { from: null, to: 'PLANNED', permission: 'prod.order.manage' },
+    { from: 'PLANNED', to: 'RELEASED', permission: 'prod.order.manage' },
+    { from: 'PLANNED', to: 'CANCELLED', permission: 'prod.order.manage', reasonRequired: true },
+    { from: 'RELEASED', to: 'CANCELLED', permission: 'prod.order.manage', reasonRequired: true },
+  ],
 });
 
 const q4 = (d: Decimal) => d.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4);
@@ -79,8 +92,21 @@ export async function getRequirement(auth: AuthContext, id: string): Promise<Pro
   const row = await repo.findOrder(db, auth.companyId, id);
   if (!row) throw new AppError('NOT_FOUND', 'Production order not found');
   const materials = await repo.materialsOf(db, [row.id]);
-  const plan = await planOrder(db, auth.companyId, row, materials, companyToday());
-  return { orderId: row.id, batchNo: row.batchNo, basis: 'PLAN', materials: plan };
+  if (row.status === 'PLANNED') {
+    return { orderId: row.id, batchNo: row.batchNo, basis: 'PLAN', materials: await planOrder(db, auth.companyId, row, materials, companyToday()) };
+  }
+  return { orderId: row.id, batchNo: row.batchNo, basis: 'RESERVED', materials: await storedPlan(db, auth.companyId, row, materials) };
+}
+
+/** What stops the release of a PLANNED batch today (nothing = it can be released). */
+export async function getReleaseCheck(auth: AuthContext, id: string): Promise<ReleaseCheckDto> {
+  const row = await repo.findOrder(db, auth.companyId, id);
+  if (!row) throw new AppError('NOT_FOUND', 'Production order not found');
+  if (row.status !== 'PLANNED') {
+    throw new AppError('INVALID_TRANSITION', `Batch ${row.batchNo} is ${row.status}; only a PLANNED batch is checked for release`, { status: row.status });
+  }
+  const check = await releaseCheck(db, auth.companyId, row, companyToday());
+  return { orderId: row.id, batchNo: row.batchNo, canRelease: check.problems.length === 0, ...check };
 }
 
 // ---------------------------------------------------------------- writes
@@ -115,7 +141,140 @@ export async function updateProductionOrder(auth: AuthContext, id: string, input
   return getProductionOrder(auth, id);
 }
 
+/**
+ * PLANNED → RELEASED: the lot plan of every line (APPROVED lots, FEFO, potency per lot) is stored and reserved for the
+ * batch, in one transaction. Refused with the first problem of the release check (all of them in details).
+ */
+export async function releaseProductionOrder(auth: AuthContext, id: string): Promise<ProductionOrderDto> {
+  await withTransaction(txContext(auth), async (tx) => {
+    const order = await repo.lockOrder(tx, auth.companyId, id);
+    if (!order) throw new AppError('NOT_FOUND', 'Production order not found');
+    if (order.status !== 'PLANNED') {
+      throw new AppError('INVALID_TRANSITION', `Batch ${order.batchNo} is ${order.status}; only a PLANNED batch is released`, { status: order.status });
+    }
+    const check = await releaseCheck(tx, auth.companyId, order, companyToday());
+    const first = PROBLEM_ORDER.map((code) => check.problems.find((p) => p.code === code)).find((p) => p !== undefined);
+    if (first) throw new AppError(first.code, first.message, { problems: check.problems });
+    const doc = { refDocType: PROD_ORDER_DOC, refDocId: order.id };
+    for (const m of check.materials) {
+      await repo.setAdjustedQty(tx, m.materialId, m.adjustedQty);
+      await repo.insertLotPlan(
+        tx,
+        m.lots.map((l) => ({ orderId: order.id, materialId: m.materialId, lotId: l.lotId, plannedQty: l.qty, potencyPct: l.potencyPct })),
+      );
+      for (const l of m.lots) await reserve(tx, auth, { ...doc, lotId: l.lotId, qty: l.qty });
+    }
+    await repo.setReleased(tx, order.id, auth.userId);
+    await transition(tx, ProductionOrderMoves, { entityId: order.id, to: 'RELEASED', actor: auth });
+  });
+  return getProductionOrder(auth, id);
+}
+
+/** PLANNED, or RELEASED with nothing issued, → CANCELLED (reason); a released batch's reservations are released. */
+export async function cancelProductionOrder(auth: AuthContext, id: string, reason: string): Promise<ProductionOrderDto> {
+  await withTransaction(txContext(auth, reason), async (tx) => {
+    const order = await repo.lockOrder(tx, auth.companyId, id);
+    if (!order) throw new AppError('NOT_FOUND', 'Production order not found');
+    if (order.status === 'RELEASED') {
+      const doc = { refDocType: PROD_ORDER_DOC, refDocId: order.id };
+      if ((await repo.lotPlanOf(tx, order.id)).some((l) => new Decimal(l.issuedQty).gt(0))) {
+        throw new AppError('INVALID_TRANSITION', `Batch ${order.batchNo} has material issued; it is not cancelled`);
+      }
+      for (const r of await reservationsOfDocument(tx, auth.companyId, doc)) {
+        if (new Decimal(r.qty).gt(0)) await releaseReservation(tx, auth, { ...doc, lotId: r.lotId });
+      }
+    }
+    await transition(tx, ProductionOrderMoves, { entityId: order.id, to: 'CANCELLED', actor: auth, reason });
+  });
+  return getProductionOrder(auth, id);
+}
+
 // ---------------------------------------------------------------- internals
+
+/** Release problems, most basic first: the first one found is the refusal's code. */
+const PROBLEM_ORDER: ReleaseProblemDto['code'][] = ['FORMULA_NOT_APPROVED', 'TOLL_SUPPLIER_REQUIRED', 'TOLL_MATERIAL_SHORT', 'MATERIAL_NOT_AVAILABLE'];
+
+/** The plan of a PLANNED batch for today and every reason it cannot be released. */
+async function releaseCheck(
+  q: Queryable,
+  companyId: string,
+  order: repo.ProductionOrderRow,
+  asOf: string,
+): Promise<{ problems: ReleaseProblemDto[]; materials: ReleaseCheckMaterialDto[] }> {
+  const problems: ReleaseProblemDto[] = [];
+  const formula = await productionFormula(q, companyId, order.formulaId);
+  if (formula?.status !== 'APPROVED') {
+    problems.push({ code: 'FORMULA_NOT_APPROVED', message: `The batch's master formula is ${formula?.status ?? 'missing'}, not APPROVED`, lineNo: null });
+  }
+  const rows = await repo.materialsOf(q, [order.id]);
+  const plan = await planOrder(q, companyId, order, rows, asOf);
+  const materials: ReleaseCheckMaterialDto[] = [];
+  for (const [i, m] of plan.entries()) {
+    const row = rows[i]!;
+    const owner = lineOwner(order, row);
+    const unusable = owner === undefined ? [] : await unusableStock(q, companyId, row.itemId, owner);
+    materials.push({ ...m, unusableLots: unusable });
+    if (owner === undefined) {
+      problems.push({ code: 'TOLL_SUPPLIER_REQUIRED', message: `Line ${m.lineNo} (${m.itemCode}): the formula does not say who supplies it`, lineNo: m.lineNo });
+      continue;
+    }
+    if (new Decimal(m.shortQty).gt(0)) {
+      const whose = row.suppliedBy === 'CUSTOMER' ? "the customer's APPROVED stock" : 'APPROVED stock';
+      const held = unusable.length === 0 ? '' : `; in lots not approved: ${unusable.map((u) => `${u.lotNo} ${u.status} ${u.qty}`).join(', ')}`;
+      const assay = m.lotsWithoutAssay.length === 0 ? '' : `; approved lots without an assay: ${m.lotsWithoutAssay.join(', ')}`;
+      problems.push({
+        code: row.suppliedBy === 'CUSTOMER' ? 'TOLL_MATERIAL_SHORT' : 'MATERIAL_NOT_AVAILABLE',
+        message: `Line ${m.lineNo} (${m.itemCode}): short ${m.shortQty} ${m.uomCode} of ${whose}${held}${assay}`,
+        lineNo: m.lineNo,
+      });
+    }
+  }
+  return { problems, materials };
+}
+
+/**
+ * Whose lots a line uses: null = Albert's (own products, and toll lines supplied by ALBERT); a customer id = that
+ * toll customer's (CUSTOMER lines); undefined = a toll line that does not say (formula approved before 0053).
+ */
+function lineOwner(order: repo.ProductionOrderRow, m: repo.ProductionOrderMaterialRow): string | null | undefined {
+  if (order.customerId === null) return null;
+  if (m.suppliedBy === 'CUSTOMER') return order.customerId;
+  if (m.suppliedBy === 'ALBERT') return null;
+  return undefined;
+}
+
+/** The stored lot plan of a released batch. */
+async function storedPlan(
+  q: Queryable,
+  companyId: string,
+  order: repo.ProductionOrderRow,
+  materials: repo.ProductionOrderMaterialRow[],
+): Promise<MaterialRequirementDto[]> {
+  const plan = await repo.lotPlanOf(q, order.id);
+  const lots = await lotsByIds(q, companyId, plan.map((p) => p.lotId));
+  const names = await productionItemNames(q, companyId, materials.map((m) => m.itemId));
+  return materials.map((m) => {
+    const n = names.get(m.itemId);
+    return {
+      materialId: m.id,
+      lineNo: m.lineNo,
+      itemCode: n?.code ?? '',
+      itemName: n?.name ?? '',
+      uomCode: n?.uomCode ?? '',
+      isApi: m.isApi,
+      isFiller: m.isFiller,
+      assayBasis: m.assayBasis,
+      suppliedBy: m.suppliedBy,
+      theoreticalQty: m.theoreticalQty,
+      adjustedQty: m.adjustedQty ?? '0.0000',
+      lots: plan
+        .filter((p) => p.materialId === m.id)
+        .map((p) => ({ lotId: p.lotId, lotNo: lots.get(p.lotId)?.lotNo ?? '', qty: p.plannedQty, potencyPct: p.potencyPct, expiryDate: lots.get(p.lotId)?.expiryDate ?? null })),
+      shortQty: '0.0000',
+      lotsWithoutAssay: [],
+    };
+  });
+}
 
 async function activeProduct(q: Queryable, companyId: string, productId: string): Promise<ProductionProductRef> {
   const product = await productionProduct(q, companyId, productId);
@@ -172,18 +331,17 @@ async function materialLines(q: Queryable, companyId: string, formula: Productio
       isApi: l.isApi,
       isFiller: l.isFiller,
       assayBasis: l.assayBasis,
+      suppliedBy: l.suppliedBy,
     });
   }
   return out;
 }
 
-/** The lots a batch may use for an item, FEFO: a toll batch its customer's lots first, then own lots. */
-async function usableLots(q: Queryable, companyId: string, order: repo.ProductionOrderRow, itemId: string, asOf: string): Promise<FefoCandidate[]> {
-  const forDocument = { refDocType: PROD_ORDER_DOC, refDocId: order.id };
-  const own = await fefoCandidates(q, companyId, { itemId, purpose: 'ISSUE', asOf, ownerCustomerId: null, forDocument });
-  if (order.customerId === null) return own;
-  const customers = await fefoCandidates(q, companyId, { itemId, purpose: 'ISSUE', asOf, ownerCustomerId: order.customerId, forDocument });
-  return [...customers, ...own];
+/** The APPROVED lots a material line may use, FEFO (lineOwner: own lots or the toll customer's, never both). */
+async function usableLots(q: Queryable, companyId: string, order: repo.ProductionOrderRow, m: repo.ProductionOrderMaterialRow, asOf: string): Promise<FefoCandidate[]> {
+  const owner = lineOwner(order, m);
+  if (owner === undefined) return [];
+  return fefoCandidates(q, companyId, { itemId: m.itemId, purpose: 'ISSUE', asOf, ownerCustomerId: owner, forDocument: { refDocType: PROD_ORDER_DOC, refDocId: order.id } });
 }
 
 /** The potency-adjusted plan of a batch's materials over the lots it may use today (planRequirement). */
@@ -194,14 +352,15 @@ export async function planOrder(
   materials: repo.ProductionOrderMaterialRow[],
   asOf: string,
 ): Promise<MaterialRequirementDto[]> {
+  // By material line: two lines of one item may use different owners' lots.
   const candidates = new Map<string, FefoCandidate[]>();
-  for (const itemId of new Set(materials.map((m) => m.itemId))) candidates.set(itemId, await usableLots(q, companyId, order, itemId, asOf));
+  for (const m of materials) candidates.set(m.id, await usableLots(q, companyId, order, m, asOf));
   const lotIds = [...candidates.values()].flat().map((c) => c.lotId);
   const lots = await lotsByIds(q, companyId, lotIds);
-  const lotsByItem = new Map<string, RequirementLot[]>();
-  for (const [itemId, list] of candidates) {
-    lotsByItem.set(
-      itemId,
+  const lotsByMaterial = new Map<string, RequirementLot[]>();
+  for (const [materialId, list] of candidates) {
+    lotsByMaterial.set(
+      materialId,
       list.map((c) => ({ lotId: c.lotId, lotNo: c.lotNo, available: c.available, assayPct: lots.get(c.lotId)?.assayPct ?? null, waterPct: lots.get(c.lotId)?.waterPct ?? null })),
     );
   }
@@ -219,7 +378,7 @@ export async function planOrder(
     isFiller: m.isFiller,
     assayBasis: m.assayBasis,
   }));
-  const plan = planRequirement(input, lotsByItem, (apiItemId) => factors.get(apiItemId) ?? null);
+  const plan = planRequirement(input, lotsByMaterial, (apiItemId) => factors.get(apiItemId) ?? null);
   const names = await productionItemNames(q, companyId, materials.map((m) => m.itemId));
   const expiry = new Map([...candidates.values()].flat().map((c) => [c.lotId, c.expiryDate]));
   return plan.map((r, i) => {
@@ -234,6 +393,7 @@ export async function planOrder(
       isApi: m.isApi,
       isFiller: m.isFiller,
       assayBasis: m.assayBasis,
+      suppliedBy: m.suppliedBy,
       theoreticalQty: r.theoreticalQty,
       adjustedQty: r.adjustedQty,
       lots: r.lots.map((l) => ({ ...l, expiryDate: expiry.get(l.lotId) ?? null })),
@@ -274,6 +434,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.ProductionOrde
       createdByName: users.get(r.createdBy) ?? null,
       createdAt: r.createdAt.toISOString(),
       releasedBy: r.releasedBy,
+      releasedByName: r.releasedBy ? (users.get(r.releasedBy) ?? null) : null,
       releasedAt: r.releasedAt ? r.releasedAt.toISOString() : null,
       materials: materials
         .filter((m) => m.orderId === r.id)
@@ -287,9 +448,11 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.ProductionOrde
             itemName: n?.name ?? '',
             uomCode: n?.uomCode ?? '',
             theoreticalQty: m.theoreticalQty,
+            adjustedQty: m.adjustedQty,
             isApi: m.isApi,
             isFiller: m.isFiller,
             assayBasis: m.assayBasis,
+            suppliedBy: m.suppliedBy,
           };
         }),
     });

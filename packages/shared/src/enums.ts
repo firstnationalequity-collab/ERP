@@ -335,6 +335,10 @@ export const PriceListStatus = ['DRAFT', 'PENDING_APPROVAL', 'ACTIVE'] as const;
 export type PriceListStatus = (typeof PriceListStatus)[number];
 
 /** API formula line: potency on the as-is assay or on the dried basis (assay × (100 − water) ÷ 100). */
+/** Who supplies a toll product's formula line (owner 2026-12-01; 0053): the toll customer's own lots, or Albert's lots (charged to the customer, M8). */
+export const MaterialSupplier = ['CUSTOMER', 'ALBERT'] as const;
+export type MaterialSupplier = (typeof MaterialSupplier)[number];
+
 export const AssayBasis = ['AS_IS', 'DRIED'] as const;
 export type AssayBasis = (typeof AssayBasis)[number];
 

@@ -2,6 +2,9 @@
 // formula and gets its batch number (AP26-0001). The drawer shows the materials and the material requirement: API
 // quantities adjusted to each lot's assay (dried basis: assay × (100 − water) ÷ 100), the filler reduced by the API
 // excess. Nothing is typed by the operator; nothing is held until the batch is released.
+// Task 2 (0054): the release check lists what stops the release (formula not approved, material short or held in lots
+// not approved; a toll line the customer supplies short of their stock); Release stores and reserves the lot plan.
+// Toll products (owner 2026-12-01): each line is supplied by the customer (their lots only) or by Albert.
 import { useState } from 'react';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Space, Table, Tag, Typography } from 'antd';
@@ -12,11 +15,13 @@ import {
   type MaterialRequirementDto,
   type ProductionOrderDto,
   type ProductionRequirementDto,
+  type ReleaseCheckDto,
 } from '@albert/shared';
-import { api, errorText } from '../../api/client';
+import { api, errorText, newIdempotencyKey } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { DataTable, statusFilter } from '../../components/DataTable';
 import { PageHeader } from '../../components/PageHeader';
+import { ReasonModal } from '../../components/ReasonModal';
 import { RefSelect } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
 import { formatDate, formatDecimal, toBusinessDate } from '../../lib/format';
@@ -61,7 +66,7 @@ export function ProductionOrdersPage() {
           }}
         />
       )}
-      {openId && <OrderDrawer id={openId} onClose={() => setOpenId(null)} onEdit={(o) => setEditing(o)} />}
+      {openId && <OrderDrawer id={openId} onClose={() => setOpenId(null)} onEdit={(o) => setEditing(o)} onChanged={refresh} />}
     </>
   );
 }
@@ -115,18 +120,57 @@ function OrderEditor({ order, onClose, onSaved }: { order: ProductionOrderDto | 
   );
 }
 
-function OrderDrawer({ id, onClose, onEdit }: { id: string; onClose(): void; onEdit(o: ProductionOrderDto): void }) {
+function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): void; onEdit(o: ProductionOrderDto): void; onChanged(): Promise<void> }) {
   const { can } = useAuth();
+  const { message } = App.useApp();
+  const qc = useQueryClient();
+  const [cancelling, setCancelling] = useState(false);
+  const [releasing, setReleasing] = useState(false);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
   const order = useQuery({ queryKey: [...qKey, id], queryFn: () => api<ProductionOrderDto>(`/prod/orders/${id}`) });
+  const status = order.data?.status;
   const requirement = useQuery({
-    queryKey: [...qKey, id, 'requirement'],
+    queryKey: [...qKey, id, 'requirement', status],
     queryFn: () => api<ProductionRequirementDto>(`/prod/orders/${id}/requirement`),
-    enabled: order.data?.status === 'PLANNED',
+    enabled: status !== undefined && status !== 'CANCELLED',
   });
+  const check = useQuery({
+    queryKey: [...qKey, id, 'release-check'],
+    queryFn: () => api<ReleaseCheckDto>(`/prod/orders/${id}/release-check`),
+    enabled: status === 'PLANNED',
+  });
+  const reload = async () => {
+    await qc.invalidateQueries({ queryKey: [...qKey, id] });
+    await onChanged();
+  };
+  const release = async () => {
+    setReleasing(true);
+    setReleaseError(null);
+    try {
+      const r = await api<ProductionOrderDto>(`/prod/orders/${id}/release`, { method: 'POST', idempotencyKey: newIdempotencyKey() });
+      void message.success(`Batch ${r.batchNo} released; its lots are reserved`);
+      await reload();
+    } catch (err) {
+      setReleaseError(errorText(err));
+    } finally {
+      setReleasing(false);
+    }
+  };
   const o = order.data;
+  const manage = can('prod.order.manage');
   return (
     <Drawer open width={1000} onClose={onClose} title={o ? `Batch ${o.batchNo}` : 'Batch'}
-      extra={o?.status === 'PLANNED' && can('prod.order.manage') && <Button onClick={() => onEdit(o)}>Change</Button>}>
+      extra={
+        o && manage && (
+          <Space>
+            {o.status === 'PLANNED' && <Button onClick={() => onEdit(o)}>Change</Button>}
+            {o.status === 'PLANNED' && (
+              <Button type="primary" loading={releasing} disabled={check.data?.canRelease !== true} onClick={() => void release()}>Release</Button>
+            )}
+            {(o.status === 'PLANNED' || o.status === 'RELEASED') && <Button danger onClick={() => setCancelling(true)}>Cancel batch</Button>}
+          </Space>
+        )
+      }>
       {order.error && <Alert type="error" message={errorText(order.error)} />}
       {o && (
         <Space direction="vertical" style={{ width: '100%' }} size="large">
@@ -140,9 +184,24 @@ function OrderDrawer({ id, onClose, onEdit }: { id: string; onClose(): void; onE
             <Descriptions.Item label="Planned by">{o.createdByName ?? o.createdBy}</Descriptions.Item>
             <Descriptions.Item label="Notes">{o.notes ?? '—'}</Descriptions.Item>
           </Descriptions>
+          {o.status === 'PLANNED' && check.data && (
+            check.data.canRelease ? (
+              <Alert type="success" showIcon message="Release check passed: every material is covered by approved stock." />
+            ) : (
+              <Alert
+                type="warning"
+                showIcon
+                message="Cannot be released yet"
+                description={check.data.problems.map((p) => <div key={`${p.code}-${p.lineNo ?? ''}`}>{p.message}</div>)}
+              />
+            )
+          )}
+          {releaseError && <Alert type="error" showIcon message={releaseError} />}
           <Typography.Title level={5}>Material requirement</Typography.Title>
-          {o.status === 'PLANNED' && (
+          {o.status === 'PLANNED' ? (
             <Alert type="info" showIcon message="A plan over today’s free approved stock (earliest expiry first). Nothing is held until the batch is released." />
+          ) : (
+            o.status !== 'CANCELLED' && <Alert type="info" showIcon message={`The lot plan reserved at release${o.releasedByName ? ` by ${o.releasedByName}` : ''}.`} />
           )}
           {requirement.error && <Alert type="error" message={errorText(requirement.error)} />}
           <Table<MaterialRequirementDto>
@@ -159,7 +218,8 @@ function OrderDrawer({ id, onClose, onEdit }: { id: string; onClose(): void; onE
                   <Space size={4}>
                     {`${m.itemCode} — ${m.itemName}`}
                     {m.isApi && <Tag color="blue">API · {m.assayBasis === 'DRIED' ? 'dried basis' : 'as is'}</Tag>}
-                    {m.isFiller && <Tag color="purple">Filler</Tag>}
+                    {m.isFiller && <Tag color="gold">Filler</Tag>}
+                    {m.suppliedBy && <Tag color={m.suppliedBy === 'CUSTOMER' ? 'purple' : 'green'}>{m.suppliedBy === 'CUSTOMER' ? 'Customer supplies' : 'Albert supplies'}</Tag>}
                   </Space>
                 ),
               },
@@ -189,6 +249,20 @@ function OrderDrawer({ id, onClose, onEdit }: { id: string; onClose(): void; onE
                 ),
               },
             ]}
+          />
+          <ReasonModal
+            open={cancelling}
+            title={`Cancel batch ${o.batchNo}`}
+            text={o.status === 'RELEASED' ? 'Why is the batch cancelled? Its reserved lots are freed.' : 'Why is the batch cancelled?'}
+            reasonRequired
+            okText="Cancel batch"
+            danger
+            onCancel={() => setCancelling(false)}
+            onSubmit={async (reason) => {
+              await api(`/prod/orders/${id}/cancel`, { method: 'POST', body: { reason }, idempotencyKey: newIdempotencyKey() });
+              setCancelling(false);
+              await reload();
+            }}
           />
         </Space>
       )}

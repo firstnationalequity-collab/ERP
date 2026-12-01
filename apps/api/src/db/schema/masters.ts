@@ -5,6 +5,7 @@ import type {
   AddressType,
   ApprovedSourceStatus,
   AssayBasis,
+  MaterialSupplier,
   FormulaStatus,
   ItemStatus,
   ItemType,
@@ -204,6 +205,7 @@ export const masterFormulaLines = master.table('master_formula_lines', {
   isApi: boolean('is_api').notNull().default(false),
   isFiller: boolean('is_filler').notNull().default(false),
   assayBasis: text('assay_basis').$type<AssayBasis>(),
+  suppliedBy: text('supplied_by').$type<MaterialSupplier>(),
   ...auditColumns(),
 });
 

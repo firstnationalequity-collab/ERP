@@ -80,11 +80,12 @@ function lineDto(r: { l: repo.FormulaLineRow; itemCode: string; itemName: string
     isApi: r.l.isApi,
     isFiller: r.l.isFiller,
     assayBasis: r.l.assayBasis,
+    suppliedBy: r.l.suppliedBy,
   };
 }
 
 function toDto(row: repo.FormulaListRow, approvalId: string | null): FormulaDto {
-  return { ...stamped(row.f), productItemCode: row.itemCode, productItemName: row.itemName, approvalId };
+  return { ...stamped(row.f), productItemCode: row.itemCode, productItemName: row.itemName, productCustomerId: row.productCustomerId, approvalId };
 }
 
 export async function listFormulas(auth: AuthContext, query: MasterListQuery): Promise<Page<FormulaDto>> {
@@ -166,6 +167,7 @@ export async function createFormula(auth: AuthContext, input: CreateFormulaReque
           isApi: l.isApi,
           isFiller: l.isFiller,
           assayBasis: l.assayBasis,
+          suppliedBy: l.suppliedBy,
         })),
       );
     }
@@ -205,6 +207,13 @@ export async function setFormulaLines(auth: AuthContext, id: string, input: SetF
         throw new AppError('VALIDATION_FAILED', `Line ${i + 1}: only an API item can be an API line`, { line: i + 1 });
       }
       await assertReference(tx, 'master.uoms', auth.companyId, line.uomId, `Line ${i + 1} unit`);
+      // Owner 2026-12-01 (0053): a toll product's line says who supplies it; an own product's lines do not.
+      if (product.p.customerId !== null && !line.suppliedBy) {
+        throw new AppError('TOLL_SUPPLIER_REQUIRED', `Line ${i + 1}: say who supplies it (the customer or Albert)`, { line: i + 1 });
+      }
+      if (product.p.customerId === null && line.suppliedBy) {
+        throw new AppError('VALIDATION_FAILED', `Line ${i + 1}: only a toll product's lines name a supplier`, { line: i + 1 });
+      }
     }
     await repo.deleteFormulaLines(tx, id);
     await repo.insertFormulaLines(
@@ -218,6 +227,7 @@ export async function setFormulaLines(auth: AuthContext, id: string, input: SetF
         isApi: l.isApi,
         isFiller: l.isFiller,
         assayBasis: l.assayBasis ?? null,
+        suppliedBy: l.suppliedBy ?? null,
       })),
     );
   });

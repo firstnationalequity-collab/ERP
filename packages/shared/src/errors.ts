@@ -139,6 +139,12 @@ export const ErrorCodes = [
   'QUALITY_AGREEMENT_REQUIRED',
   /** Production (M6 task 1; 0052): a batch needs the product's APPROVED master formula (422). */
   'FORMULA_NOT_APPROVED',
+  /** Owner 2026-12-01 (0053): every line of a toll product's formula says who supplies it (CUSTOMER / ALBERT) (422). */
+  'TOLL_SUPPLIER_REQUIRED',
+  /** A CUSTOMER-supplied line of a toll batch is short of the customer's approved stock: release is blocked (422). */
+  'TOLL_MATERIAL_SHORT',
+  /** Release check (M6 task 2): a material is short of APPROVED stock, or only held in lots that are not approved (422). */
+  'MATERIAL_NOT_AVAILABLE',
   /** The product (or its FG item) is not active (422). */
   'PRODUCT_NOT_ACTIVE',
   /** A formula quantity has no unit conversion to the material's base unit (422). */

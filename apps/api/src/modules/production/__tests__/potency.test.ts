@@ -27,8 +27,8 @@ describe('potency-adjusted API quantity', () => {
     const [a, f] = planRequirement(
       [api('10.0000'), filler('50.0000')],
       new Map([
-        ['API', [lot('L1', '100', '98.2')]],
-        ['FIL', [lot('F1', '100')]],
+        ['api', [lot('L1', '100', '98.2')]],
+        ['fil', [lot('F1', '100')]],
       ]),
       same,
     );
@@ -41,25 +41,25 @@ describe('potency-adjusted API quantity', () => {
     expect(lotPotency('DRIED', '99.5', '2.0')!.toFixed(4)).toBe('97.5100');
     expect(lotPotency('DRIED', '99.5', null)).toBeNull();
     expect(lotPotency('AS_IS', null, null)).toBeNull();
-    const [a] = planRequirement([api('5', 'DRIED')], new Map([['API', [lot('L1', '100', '99.5', '2.0')]]]), same);
+    const [a] = planRequirement([api('5', 'DRIED')], new Map([['api', [lot('L1', '100', '99.5', '2.0')]]]), same);
     // 5 × 100 ÷ 97.51 = 5.12768… → 5.1277
     expect(a).toMatchObject({ adjustedQty: '5.1277', lots: [{ potencyPct: '97.5100' }] });
   });
 
   it('spreads an API over FEFO lots of different assay, each lot giving the active still needed', () => {
-    const [a] = planRequirement([api('10')], new Map([['API', [lot('OLD', '4', '95'), lot('NEW', '100', '100')]]]), same);
+    const [a] = planRequirement([api('10')], new Map([['api', [lot('OLD', '4', '95'), lot('NEW', '100', '100')]]]), same);
     // OLD: all 4 kg (3.8 kg active); NEW: 6.2 kg at 100 %.
     expect(a).toMatchObject({ adjustedQty: '10.2000', shortQty: '0.0000', lots: [{ lotNo: 'OLD', qty: '4.0000' }, { lotNo: 'NEW', qty: '6.2000' }] });
   });
 
   it('skips and reports API lots without an assay; reports what is still short', () => {
-    const [a] = planRequirement([api('10')], new Map([['API', [lot('NOASSAY', '50'), lot('L2', '5', '100')]]]), same);
+    const [a] = planRequirement([api('10')], new Map([['api', [lot('NOASSAY', '50'), lot('L2', '5', '100')]]]), same);
     expect(a).toMatchObject({ adjustedQty: '5.0000', shortQty: '5.0000', lotsWithoutAssay: ['NOASSAY'], lots: [{ lotNo: 'L2' }] });
   });
 
   it('converts the excess into the filler unit; refuses when no conversion or when the excess uses up the filler', () => {
     const mats = [api('10'), filler('50000')];
-    const lots = new Map([['API', [lot('L1', '100', '98.2')]], ['FIL', [lot('F1', '100000')]]]);
+    const lots = new Map([['api', [lot('L1', '100', '98.2')]], ['fil', [lot('F1', '100000')]]]);
     // API in kg, filler in g: 0.1833 kg = 183.3 g.
     expect(planRequirement(mats, lots, () => new Decimal(1000))[1]).toMatchObject({ adjustedQty: '49816.7000' });
     expect(() => planRequirement(mats, lots, () => null)).toThrow(expect.objectContaining({ code: 'FILLER_UNIT_MISMATCH' }));
@@ -67,7 +67,7 @@ describe('potency-adjusted API quantity', () => {
   });
 
   it('other lines take their theoretical quantity FEFO and report a shortage', () => {
-    const [o] = planRequirement([other('30')], new Map([['OTH', [lot('O1', '10'), lot('O2', '5')]]]), same);
+    const [o] = planRequirement([other('30')], new Map([['oth', [lot('O1', '10'), lot('O2', '5')]]]), same);
     expect(o).toMatchObject({ adjustedQty: '30.0000', shortQty: '15.0000', lots: [{ lotNo: 'O1', qty: '10.0000' }, { lotNo: 'O2', qty: '5.0000' }] });
   });
 });

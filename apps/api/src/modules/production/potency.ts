@@ -111,20 +111,20 @@ function apiFefo(m: RequirementMaterial, lots: readonly RequirementLot[]): { req
 }
 
 /**
- * The requirement of every material line. `lotsByItem`: the lots this batch may use per item, FEFO order.
+ * The requirement of every material line. `lotsByMaterial`: the lots each line may use (by material id), FEFO order.
  * `fillerFactor(apiItemId)`: how many filler base units one API base unit is (null: not convertible).
  * An API line that is short takes off the filler only the excess of what was planned so far.
  */
 export function planRequirement(
   materials: readonly RequirementMaterial[],
-  lotsByItem: ReadonlyMap<string, readonly RequirementLot[]>,
+  lotsByMaterial: ReadonlyMap<string, readonly RequirementLot[]>,
   fillerFactor: (apiItemId: string) => Decimal | null,
 ): MaterialRequirement[] {
   const result = new Map<string, MaterialRequirement>();
   let excessInFiller = new Decimal(0);
   const filler = materials.find((m) => m.isFiller);
   for (const m of materials.filter((x) => x.isApi)) {
-    const { requirement: r, activeSupplied } = apiFefo(m, lotsByItem.get(m.itemId) ?? []);
+    const { requirement: r, activeSupplied } = apiFefo(m, lotsByMaterial.get(m.materialId) ?? []);
     result.set(m.materialId, r);
     // The extra mass the potency adds: adjusted − the active it stands for (never more than the theoretical).
     const excess = new Decimal(r.adjustedQty).minus(Decimal.min(m.theoreticalQty, activeSupplied));
@@ -151,7 +151,7 @@ export function planRequirement(
         });
       }
     }
-    const picked = plainFefo(qty, lotsByItem.get(m.itemId) ?? []);
+    const picked = plainFefo(qty, lotsByMaterial.get(m.materialId) ?? []);
     result.set(m.materialId, {
       materialId: m.materialId,
       theoreticalQty: m.theoreticalQty,

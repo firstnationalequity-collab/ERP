@@ -6,6 +6,7 @@ import {
   AddressType,
   ApprovedSourceStatus,
   AssayBasis,
+  MaterialSupplier,
   FormulaStatus,
   ItemType,
   PriceListStatus,
@@ -470,6 +471,8 @@ export const FormulaLineInput = z
     isApi: z.boolean().default(false),
     isFiller: z.boolean().default(false),
     assayBasis: z.enum(AssayBasis).nullable().optional(),
+    /** Toll products only, required there (owner 2026-12-01): CUSTOMER = the toll customer's lots; ALBERT = Albert's lots. */
+    suppliedBy: z.enum(MaterialSupplier).nullable().optional(),
   })
   .strict()
   .refine((l) => !(l.isApi && l.isFiller), { message: 'A line cannot be both API and filler', path: ['isFiller'] })
@@ -504,11 +507,14 @@ export interface FormulaLineDto {
   isApi: boolean;
   isFiller: boolean;
   assayBasis: AssayBasis | null;
+  suppliedBy: MaterialSupplier | null;
 }
 export interface FormulaDto extends Stamped {
   productId: string;
   productItemCode: string;
   productItemName: string;
+  /** The product's toll customer: every line then says who supplies it. */
+  productCustomerId: string | null;
   version: number;
   batchSize: string;
   batchUomId: string;
