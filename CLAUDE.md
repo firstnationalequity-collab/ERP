@@ -75,6 +75,7 @@ DB schemas per module: `core`, `master`, `inv`, `sales`, `purch`, `qc`, `prod`, 
 10. Continue without waiting unless a test fails, the docs don't cover something, or a rule would need to change.
 11. Don't wait for owner answers. When a choice is needed, use your recommended answer, build it, and record it in `docs/verification-list.md` (one line each: date · milestone · what was decided · why · who must verify: Finance/QA/QC/Production/Warehouse/Sales/Management · how to verify). Also keep the "PENDING OWNER" row in decisions.md.
     Stop and ask only if: a non-negotiable rule would change; posted data or a key table structure would change in a way that is hard to migrate later; or a test/CI fails and you cannot fix it.
+12. Codex branches: when asked to review a codex/* branch, read only its diff against main, check it against these rules and the task spec, run typecheck and tests, confirm no test/constraint/permission was weakened, renumber its migration if it clashes, then merge (no fast-forward), push, check CI, and record the Codex report's choices in decisions.md (PENDING OWNER) and the verification list, plus a Handoff and progress-log line. If anything fails, don't merge; list the fixes for Codex.
 
 ## Never
 - Never add features outside the current milestone without asking.
