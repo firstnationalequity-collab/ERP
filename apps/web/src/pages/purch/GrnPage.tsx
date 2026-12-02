@@ -5,6 +5,7 @@
 // cancelled with a reason; a POSTED GRN whose lots are untouched is reversed by the Warehouse Manager (e-signature).
 // M3 task 4: the drawer lists the GRN's landed costs; the Purchase Officer adds charges (posted with a DRAFT GRN).
 import { useEffect, useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, InputNumber, Modal, Select, Space, Table, Typography } from 'antd';
 import { BarcodeOutlined, DeleteOutlined, PrinterOutlined } from '@ant-design/icons';
@@ -82,7 +83,7 @@ export function GrnPage() {
   const { can } = useAuth();
   const qc = useQueryClient();
   const [editing, setEditing] = useState<GrnDto | 'new' | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   const refresh = () => qc.invalidateQueries({ queryKey: grnKey });
   return (
     <>

@@ -58,6 +58,7 @@ export const MENU: MenuEntry[] = [
   { key: 'customer-receipts', label: 'Customer receipts', path: '/fin/customer-receipts', group: 'Finance', anyOf: ['fin.view'] },
   { key: 'customer-ledger', label: 'Customer ledger', path: '/fin/customer-ledger', group: 'Finance', anyOf: ['fin.report.view'] },
   { key: 'ar-ageing', label: 'AR ageing', path: '/fin/ar-ageing', group: 'Finance', anyOf: ['fin.report.view'] },
+  { key: 'fin-reports', label: 'Reports', path: '/fin/reports', group: 'Finance', anyOf: ['fin.report.view'] },
   { key: 'journals', label: 'Journals', path: '/fin/journals', group: 'Finance', anyOf: ['fin.view'] },
   { key: 'accounts', label: 'Chart of accounts', path: '/fin/accounts', group: 'Finance', anyOf: ['fin.view', 'master.view'] },
   { key: 'posting-rules', label: 'Posting rules', path: '/fin/posting-rules', group: 'Finance', anyOf: ['fin.view', 'master.view'] },

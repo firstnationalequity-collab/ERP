@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Drawer, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -197,7 +198,7 @@ export function ArDocumentsPage({ resource }: { resource: Resource }) {
   const { can } = useAuth();
   const { message } = App.useApp();
   const qc = useQueryClient();
-  const [active, setActive] = useState<string>();
+  const [active, setActive] = useDocumentId();
   const [creating, setCreating] = useState(false);
   const [confirm, setConfirm] = useState<'post' | 'submit' | 'cancel' | 'reverse'>();
   const [busy, setBusy] = useState(false);

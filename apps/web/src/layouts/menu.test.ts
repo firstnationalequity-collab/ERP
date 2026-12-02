@@ -28,7 +28,7 @@ describe('permission-driven sidebar', () => {
   it('requires financial report access to show customer ledger and AR ageing', () => {
     expect(keys(['fin.view'])).not.toContain('customer-ledger');
     expect(keys(['fin.view'])).not.toContain('ar-ageing');
-    expect(keys(['fin.report.view'])).toEqual(['home', 'customer-ledger', 'ar-ageing']);
+    expect(keys(['fin.report.view'])).toEqual(['home', 'customer-ledger', 'ar-ageing', 'fin-reports']);
   });
 
   it('shows purch.view holders requisitions, purchase orders and exchange rates, not journals', () => {

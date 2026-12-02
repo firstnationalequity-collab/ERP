@@ -21,6 +21,8 @@ import {
   ExchangeRateQuery,
   FinListQuery,
   JournalListQuery,
+  FinanceReport,
+  FinanceReportQuery,
   CreateManualJournal,
   ReverseManualJournal,
   MasterActionRequest,
@@ -32,9 +34,11 @@ import {
   type PermissionKey,
 } from '@albert/shared';
 import { requireAnyPermission, requirePermission } from '../../core/rbac/require-permission';
+import { AppError } from '../../core/errors';
 import { asyncHandler, authOf } from '../../core/auth/middleware';
 import type { ActiveFlagTable } from './finance.repo';
 import * as journals from './journals.service';
+import { financialReport } from './reports.service';
 import * as svc from './masters.service';
 import * as rates from './rates.service';
 import * as costRates from './cost-rates.service';
@@ -112,6 +116,15 @@ r.get('/journals', VIEW_JOURNALS, asyncHandler(async (req, res) => {
   res.json(await journals.listJournals(authOf(req), JournalListQuery.parse(req.query)));
 }));
 r.get('/journals/:id', VIEW_JOURNALS, asyncHandler(async (req, res) => { res.json(await journals.getJournal(authOf(req), idOf(req))); }));
+r.get('/reports/:report', requirePermission('fin.report.view'), asyncHandler(async (req, res) => {
+  const report = FinanceReport.parse(req.params.report);
+  const query = FinanceReportQuery.parse(req.query);
+  if (report === 'inventory-valuation' || report === 'stock-ledger' || report === 'batch-cost') {
+    throw new AppError('NOT_FOUND', 'Report not found');
+  }
+  res.json(await financialReport(authOf(req), report, query));
+}));
+
 const MANAGE_JOURNALS = requirePermission('fin.journal.manage');
 r.post('/manual-journals', MANAGE_JOURNALS, asyncHandler(async (req, res) => {
   res.status(201).json(await journals.create(authOf(req), CreateManualJournal.parse(req.body)));

@@ -3,6 +3,7 @@
 // inside the match tolerances posts it; outside, it is held in MATCH_EXCEPTION for a Finance Manager, who releases it
 // with an e-signature and a reason (or returns it). Foreign bills convert at the invoice-date rate.
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, InputNumber, Modal, Radio, Select, Space, Table, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -42,7 +43,7 @@ function useSalesTaxCodes() {
 export function VendorInvoicesPage() {
   const { can } = useAuth();
   const qc = useQueryClient();
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   const [adding, setAdding] = useState(false);
   return (
     <>

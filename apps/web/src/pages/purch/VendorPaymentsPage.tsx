@@ -5,6 +5,7 @@
 // filer check is acknowledged by the approver. A foreign payment records the PKR paid; the difference from the
 // invoices' PKR is an exchange gain or loss (owner Q4). A Finance Manager reverses a posted payment (bounced cheque).
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, InputNumber, Modal, Space, Table, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,7 +31,7 @@ export const paymentsKey = ['purch', 'vendor-payments'];
 export function VendorPaymentsPage() {
   const { can } = useAuth();
   const qc = useQueryClient();
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   const [adding, setAdding] = useState(false);
   return (
     <>

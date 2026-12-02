@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Drawer, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CreateDeliveryRequest, DeliveryStatus, PickDeliveryRequest, ReceiveReturnRequest } from '@albert/shared';
@@ -107,7 +108,7 @@ export function DeliveriesPage() {
   const { can } = useAuth();
   const { message } = App.useApp();
   const qc = useQueryClient();
-  const [id, setId] = useState<string>();
+  const [id, setId] = useDocumentId();
   const [creating, setCreating] = useState(false);
   const [sourceId, setSource] = useState<string>();
   const [orderSearch, setOrderSearch] = useState('');

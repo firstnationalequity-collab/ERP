@@ -3,6 +3,7 @@
 // received at full cost; on a POSTED GRN it is a later bill, posted on its own date: the share for the stock the lot
 // still holds goes into the lot, the consumed share to price variance. Finance keeps the charge types.
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, InputNumber, Modal, Select, Space, Table, Tabs, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -40,7 +41,7 @@ function useChargeTypes(activeOnly: boolean) {
 export function LandedCostPage() {
   const { can } = useAuth();
   const qc = useQueryClient();
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   return (
     <>
       <PageHeader title="Landed costs">

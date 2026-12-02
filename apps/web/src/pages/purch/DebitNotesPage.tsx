@@ -6,6 +6,7 @@
 // A Finance Manager reverses a posted note with an e-signature (owner 2026-11-27); reversing a return puts the stock
 // back into the lot (QA witness at the same terminal) and is refused once the lot is RETURNED.
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, InputNumber, Modal, Radio, Space, Table, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -40,7 +41,7 @@ const REASON_LABEL: Record<DebitNoteReason, string> = {
 export function DebitNotesPage() {
   const { can } = useAuth();
   const qc = useQueryClient();
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   const [adding, setAdding] = useState(false);
   return (
     <>
