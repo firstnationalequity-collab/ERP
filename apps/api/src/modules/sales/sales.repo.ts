@@ -183,10 +183,9 @@ export async function lockCustomerCredit(q: Queryable, customerId: string): Prom
 /** Confirmed orders of a customer not yet invoiced, in PKR (same sum as sales.unbilled_orders), leaving one out. */
 export async function unbilledOrders(q: Queryable, companyId: string, customerId: string, exceptOrderId: string): Promise<string> {
   const rows = await q.execute<{ v: string }>(sql`
-    SELECT coalesce(sum(round((o.total_amount - o.invoiced_amount) * o.exchange_rate, 2)), 0)::numeric(18,2)::text AS v
-      FROM sales.sales_orders o
-     WHERE o.company_id = ${companyId} AND o.customer_id = ${customerId} AND o.id <> ${exceptOrderId}
-       AND o.status IN ('CONFIRMED', 'PARTIALLY_DELIVERED', 'DELIVERED')`);
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM sales.sales_orders
+      WHERE customer_id=${customerId} AND company_id=${companyId})
+      THEN sales.unbilled_orders(${customerId}, ${exceptOrderId})::text ELSE '0.00' END AS v`);
   return rows.rows[0]?.v ?? '0.00';
 }
 

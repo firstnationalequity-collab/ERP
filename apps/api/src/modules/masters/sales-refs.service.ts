@@ -15,6 +15,8 @@ export interface SalesCustomerRef {
   creditLimit: string;
   paymentTermsDays: number;
   isTollCustomer: boolean;
+  ntn: string | null;
+  strn: string | null;
 }
 
 export async function salesCustomers(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, SalesCustomerRef>> {
@@ -29,6 +31,8 @@ export async function salesCustomers(q: Queryable, companyId: string, ids: strin
       creditLimit: customers.creditLimit,
       paymentTermsDays: customers.paymentTermsDays,
       isTollCustomer: customers.isTollCustomer,
+      ntn: customers.ntn,
+      strn: customers.strn,
     })
     .from(customers)
     .where(and(eq(customers.companyId, companyId), inArray(customers.id, unique)));
@@ -48,6 +52,7 @@ export interface SalesProductRef {
   code: string;
   name: string;
   baseUomId: string;
+  taxCodeId: string | null;
   /** Item ACTIVE and product record active. */
   active: boolean;
   /** A contract (toll) product belongs to this customer; null = own product. */
@@ -65,6 +70,7 @@ export async function salesProducts(q: Queryable, companyId: string, itemIds: st
       code: items.code,
       name: items.name,
       baseUomId: items.baseUomId,
+      taxCodeId: items.taxCodeId,
       itemStatus: items.status,
       productActive: products.isActive,
       customerId: products.customerId,
@@ -81,6 +87,7 @@ export async function salesProducts(q: Queryable, companyId: string, itemIds: st
         code: r.code,
         name: r.name,
         baseUomId: r.baseUomId,
+        taxCodeId: r.taxCodeId,
         active: r.itemStatus === 'ACTIVE' && r.productActive,
         customerId: r.customerId,
         qualityAgreementSignedOn: r.qualityAgreementSignedOn,

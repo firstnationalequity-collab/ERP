@@ -46,6 +46,9 @@ export const DEFAULT_SERIES = [
   { docType: 'BATCH', name: 'Batch number', prefix: 'AP', pattern: '{PREFIX}{YY}-{SEQ:4}', reset: 'CALENDAR_YEAR' },
   { docType: 'DELIVERY_ORDER', name: 'Delivery order', prefix: 'DO', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'RETURN_RECEIPT', name: 'Customer return receipt', prefix: 'SR', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'SALES_INVOICE', name: 'Sales invoice', prefix: 'SI', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'CREDIT_NOTE', name: 'Customer credit note', prefix: 'CN', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'CUSTOMER_RECEIPT', name: 'Customer receipt', prefix: 'CR', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'DEVIATION', name: 'QA deviation', prefix: 'DEV', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'JV', name: 'Manual journal voucher', prefix: 'JV', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'SJ', name: 'System journal', prefix: 'SJ', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
@@ -82,6 +85,8 @@ export const DEFAULT_APPROVAL_RULES: {
   { docType: 'QUOTATION_BELOW_COST', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   // 0045 (agent default 30-11-2026, PENDING OWNER): a new or copied price list is approved by a Sales Manager.
   { docType: 'PRICE_LIST', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'SALES_MANAGER']] }] },
+  { docType: 'CREDIT_NOTE', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'SALES_MANAGER']] }] },
+  { docType: 'CREDIT_NOTE_HIGH', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   { docType: 'SO_CREDIT', measure: 'AMOUNT_PKR', bands: [{ lower: '0', upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   { docType: 'VENDOR_PAYMENT', measure: 'AMOUNT_PKR', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   // Owner 2026-11-26: the approval matrix applies to debit notes; one band, Finance Manager (Owner — confirmed 2026-11-27).
