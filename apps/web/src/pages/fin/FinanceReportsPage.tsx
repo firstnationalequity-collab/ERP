@@ -31,6 +31,8 @@ const sourcePages: Record<string, { path: string; keys: PermissionKey[] }> = {
   DEBIT_NOTE: { path: '/purch/debit-notes', keys: ['purch.view', 'fin.view'] },
   PROD_ORDER: { path: '/prod/orders', keys: ['prod.view'] },
   DELIVERY_ORDER: { path: '/sales/delivery-orders', keys: ['fg.view'] },
+  RETURN_RECEIPT: { path: '/sales/customer-returns', keys: ['fg.view'] },
+  QC_SAMPLE: { path: '/qc/samples', keys: ['qc.view'] },
   SALES_INVOICE: { path: '/fin/sales-invoices', keys: ['fin.view'] },
   TOLL_INVOICE: { path: '/fin/sales-invoices', keys: ['fin.view'] },
   CREDIT_NOTE: { path: '/fin/credit-notes', keys: ['fin.view'] },
@@ -148,6 +150,9 @@ function ReportView({ report, title, showPeriods }: { report: FinanceReport; tit
             const raw = cellText(field, row);
             if (!raw) return '';
             const display = field.format === 'money' ? formatDecimal(raw, 2) : field.format === 'quantity' ? formatDecimal(raw, 4) : raw;
+            if (row.key === 'difference' && field.format === 'money' && display !== '0.00') {
+              return <Typography.Text strong type="danger">{display}</Typography.Text>;
+            }
             return row.summary ? <strong>{display}</strong> : display;
           },
         }))} />

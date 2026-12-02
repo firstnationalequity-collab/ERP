@@ -7,6 +7,7 @@
 // result opens an OOS investigation when it is reviewed and is re-tested only once that investigation invalidated it
 // (owner 2026-11-27, 0040); the OOS number is shown next to the result.
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Descriptions, Drawer, Input, InputNumber, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { EnterResultsRequest, RetestResultRequest, SampleRequestStatus, TakeSampleRequest, type ResultDto, type SampleRequestDto, type SpecTestDto } from '@albert/shared';
@@ -24,7 +25,7 @@ const queryKey = ['qc', 'samples'];
 const sourceLabel = (t: string) => (t === 'GRN' ? 'GRN' : t === 'RETEST' ? 'Re-test due' : 'FG output');
 
 export function SamplesPage({ reviewQueue = false }: { reviewQueue?: boolean }) {
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   return (
     <>
       <PageHeader title={reviewQueue ? 'QC review queue' : 'QC sample queue'}>
@@ -64,7 +65,7 @@ export function SamplesPage({ reviewQueue = false }: { reviewQueue?: boolean }) 
         ]}
         actions={(r) => <Button type="link" onClick={() => setOpenId(r.id)}>Open</Button>}
       />
-      {openId && <SampleDrawer id={openId} onClose={() => setOpenId(null)} />}
+      {openId && <SampleDrawer id={openId} onClose={() => setOpenId(undefined)} />}
     </>
   );
 }
