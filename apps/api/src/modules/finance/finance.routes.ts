@@ -34,11 +34,15 @@ import {
   type PermissionKey,
 } from '@albert/shared';
 import { requireAnyPermission, requirePermission } from '../../core/rbac/require-permission';
-import { AppError } from '../../core/errors';
 import { asyncHandler, authOf } from '../../core/auth/middleware';
 import type { ActiveFlagTable } from './finance.repo';
 import * as journals from './journals.service';
 import { financialReport } from './reports.service';
+import { stockReport } from './stock-reports.service';
+import { inventoryReportLots } from '../../engines/inventory';
+import { findReportBatches } from '../production/batch-costs.service';
+import { db } from '../../db/client';
+import { AppError } from '../../core/errors';
 import * as svc from './masters.service';
 import * as rates from './rates.service';
 import * as costRates from './cost-rates.service';
@@ -120,10 +124,35 @@ r.get('/reports/:report', requirePermission('fin.report.view'), asyncHandler(asy
   const report = FinanceReport.parse(req.params.report);
   const query = FinanceReportQuery.parse(req.query);
   if (report === 'inventory-valuation' || report === 'stock-ledger' || report === 'batch-cost') {
-    throw new AppError('NOT_FOUND', 'Report not found');
+    res.json(await stockReport(authOf(req), report, query));
+    return;
   }
   res.json(await financialReport(authOf(req), report, query));
 }));
+
+const reportList = z.object({
+  search: z.string().trim().max(100).optional(),
+  itemId: z.string().regex(/^[1-9]\d{0,17}$/).optional(),
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+for (const resource of ['report-lots', 'report-batches'] as const) {
+  const permission = requirePermission(resource === 'report-batches' ? 'fin.costing.view' : 'fin.report.view');
+  r.get(`/${resource}`, permission, asyncHandler(async (req, res) => {
+    const auth = authOf(req);
+    const { page, pageSize, ...filters } = reportList.parse(req.query);
+    const input = { ...filters, offset: (page - 1) * pageSize, limit: pageSize };
+    const rows = resource === 'report-batches' ? await findReportBatches(db, auth, input) : await inventoryReportLots(db, auth.companyId, input);
+    res.json({ page, pageSize, total: rows[0]?.total ?? 0, items: rows.map(({ id, code, name }) => ({ id, code, name })) });
+  }));
+  r.get(`/${resource}/:id`, permission, asyncHandler(async (req, res) => {
+    const auth = authOf(req);
+    const input = { id: idOf(req) };
+    const [row] = resource === 'report-batches' ? await findReportBatches(db, auth, input) : await inventoryReportLots(db, auth.companyId, input);
+    if (!row) throw new AppError('NOT_FOUND', 'Report reference not found');
+    res.json({ id: row.id, code: row.code, name: row.name });
+  }));
+}
 
 const MANAGE_JOURNALS = requirePermission('fin.journal.manage');
 r.post('/manual-journals', MANAGE_JOURNALS, asyncHandler(async (req, res) => {

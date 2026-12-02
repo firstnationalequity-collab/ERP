@@ -68,3 +68,40 @@ it('links ledger transactions to their sources and keeps the running balance', a
   ]);
   expect((await arGet('ar', '/fin/reports/trial-balance')).status).toBe(403);
 });
+
+it('reconciles the historical stock ledger to the inventory control account, even with a filtered detail', async () => {
+  const valuation = await report('inventory-valuation', { to: today });
+  const value = (key: string) => valuation.rows.find((row) => row.key === key)!.cells.value;
+  expect(value('stock')).toBe(value('gl'));
+  expect(value('difference')).toBe('0.00');
+  expect(new Decimal(value('stock')!).gt(0)).toBe(true);
+  const filtered = await report('inventory-valuation', { to: today, lotId: product.lotId, locationId: product.ready });
+  expect(filtered.rows.find((row) => row.key === 'stock')?.cells.value).toBe(value('stock'));
+  expect(filtered.rows.find((row) => row.key === 'difference')?.cells.value).toBe('0.00');
+  expect(filtered.rows.some((row) => row.cells.lot === product.lotNo)).toBe(true);
+  const earlier = await report('inventory-valuation', { to: '2026-11-01' });
+  expect(earlier.rows.find((row) => row.key === 'stock')?.cells.value).toBe('0.00');
+});
+
+it('includes output and dispatch in the item/lot ledger with an accurate running balance', async () => {
+  const ledger = await report('stock-ledger', { lotId: product.lotId, from: today, to: today });
+  const types = ledger.rows.map((row) => row.cells.type);
+  expect(types).toContain('OUTPUT');
+  expect(types).toContain('DISPATCH');
+  expect(ledger.rows.find((row) => row.cells.type === 'DISPATCH')?.cells).toMatchObject({
+    quantity: '-20.0000', runningQty: '4980.0000',
+  });
+});
+
+it('shows source material and final cost information for a closed production batch', async () => {
+  const result = await report('batch-cost', { batchId: product.orderId, to: today });
+  expect(result.rows).toHaveLength(1);
+  const row = result.rows[0]!;
+  expect(row).toMatchObject({ source: { type: 'PROD_ORDER', id: product.orderId }, cells: {
+    batchNo: product.lotNo, status: 'Closed', returned: '0.00', conversion: '0.00',
+  } });
+  expect(new Decimal(row.cells.issued!).eq(row.cells.cost!)).toBe(true);
+  expect(new Decimal(row.cells.cost!).gt(0)).toBe(true);
+  expect(new Decimal(row.cells.yieldPct!).gt(0)).toBe(true);
+  expect(row.cells.unitCost).toMatch(/^\d+\.\d{6}$/);
+});

@@ -18,6 +18,9 @@ const reports: { value: FinanceReport; label: string }[] = [
   { value: 'profit-loss', label: 'Profit & loss' },
   { value: 'balance-sheet', label: 'Balance sheet' },
   { value: 'general-ledger', label: 'General ledger' },
+  { value: 'inventory-valuation', label: 'Inventory valuation' },
+  { value: 'stock-ledger', label: 'Stock ledger' },
+  { value: 'batch-cost', label: 'Batch costs' },
 ];
 
 const sourcePages: Record<string, { path: string; keys: PermissionKey[] }> = {
@@ -52,10 +55,11 @@ function cellText(field: ReportColumn, row: ReportRow) {
 export function FinanceReportsPage() {
   const [search, setSearch] = useSearchParams();
   const { can } = useAuth();
-  const selected = reports.find(({ value }) => value === search.get('report')) ?? reports[0]!;
+  const available = reports.filter(({ value }) => value !== 'batch-cost' || can('fin.costing.view'));
+  const selected = available.find(({ value }) => value === search.get('report')) ?? available[0]!;
   return (
     <>
-      <PageHeader title="Reports" extra={<Select aria-label="Report" style={{ width: 240 }} options={reports}
+      <PageHeader title="Reports" extra={<Select aria-label="Report" style={{ width: 240 }} options={available}
         value={selected.value} onChange={(report) => setSearch({ report })} />} />
       <ReportView key={selected.value} report={selected.value} title={selected.label} showPeriods={can('fin.view')} />
     </>
@@ -67,13 +71,15 @@ function ReportView({ report, title, showPeriods }: { report: FinanceReport; tit
   const [filters, setFilters] = useState<FinanceReportQuery>({ from: `${today.slice(0, 7)}-01`, to: today });
   const [exporting, setExporting] = useState(false);
   const { message } = App.useApp();
-  const asOf = report === 'balance-sheet';
+  const valuation = report === 'inventory-valuation';
+  const stock = report === 'stock-ledger';
+  const asOf = report === 'balance-sheet' || valuation;
   const gl = report === 'general-ledger';
   const periods = useQuery({
     queryKey: ['core', 'periods'], queryFn: () => api<FiscalPeriodDto[]>('/core/fiscal-periods'), enabled: showPeriods,
   });
   const reportQuery = buildQuery(filters);
-  const ready = !!filters.to && (asOf || !!filters.from) && (!gl || !!filters.accountId);
+  const ready = !!filters.to && (asOf || !!filters.from) && (!gl || !!filters.accountId) && (!stock || !!filters.itemId || !!filters.lotId);
   const result = useQuery({ queryKey: ['fin', 'reports', report, reportQuery], enabled: ready,
     queryFn: () => api<FinanceReportResult>(`/fin/reports/${report}${reportQuery}`) });
   const data = result.data;
@@ -108,17 +114,29 @@ function ReportView({ report, title, showPeriods }: { report: FinanceReport; tit
           : <DatePicker.RangePicker aria-label="Report period" format="DD-MM-YYYY"
               value={[filters.from ? dayjs(filters.from) : null, filters.to ? dayjs(filters.to) : null]}
               onChange={(range) => update({ from: range?.[0]?.format('YYYY-MM-DD'), to: range?.[1]?.format('YYYY-MM-DD') })} />}
-        {asOf && <DatePicker aria-label="Comparison date" placeholder="Comparison date" format="DD-MM-YYYY"
+        {report === 'balance-sheet' && <DatePicker aria-label="Comparison date" placeholder="Comparison date" format="DD-MM-YYYY"
           onChange={(date) => update({ compareTo: date?.format('YYYY-MM-DD') })} />}
         {report === 'profit-loss' && <DatePicker.RangePicker aria-label="Comparison period"
           placeholder={['Comparison from', 'Comparison to']} format="DD-MM-YYYY"
           onChange={(range) => update({ compareFrom: range?.[0]?.format('YYYY-MM-DD'), compareTo: range?.[1]?.format('YYYY-MM-DD') })} />}
+        {(stock || valuation) && <span style={{ width: 220 }}><RefSelect path="/master/items"
+          placeholder={stock ? 'Select item' : 'All items'} aria-label="Item" value={filters.itemId}
+          onChange={(itemId) => update({ itemId, lotId: undefined })} /></span>}
+        {(stock || valuation) && <span style={{ width: 200 }}><RefSelect path="/fin/report-lots"
+          params={filters.itemId ? { itemId: filters.itemId } : {}} placeholder="All lots" aria-label="Lot"
+          value={filters.lotId} onChange={(lotId) => update({ lotId })} /></span>}
+        {valuation && <span style={{ width: 220 }}><RefSelect path="/master/locations"
+          placeholder="All locations" aria-label="Location" value={filters.locationId}
+          onChange={(locationId) => update({ locationId })} /></span>}
+        {report === 'batch-cost' && <span style={{ width: 220 }}><RefSelect path="/fin/report-batches" placeholder="All batches"
+          aria-label="Batch" value={filters.batchId} onChange={(batchId) => update({ batchId })} /></span>}
         {gl && <span style={{ width: 220 }}><RefSelect path="/fin/accounts" placeholder="Select account"
           aria-label="Account" value={filters.accountId} onChange={(accountId) => update({ accountId })} /></span>}
         {(gl || report === 'profit-loss') && <span style={{ width: 200 }}><RefSelect path="/fin/cost-centers"
           placeholder="All cost centres" aria-label="Cost centre" value={filters.costCenterId}
           onChange={(costCenterId) => update({ costCenterId })} /></span>}
       </Space>
+      {stock && !filters.itemId && !filters.lotId && <Typography.Paragraph>Select an item or lot to see stock movements.</Typography.Paragraph>}
       {gl && !filters.accountId && <Typography.Paragraph>Select an account to see its transactions.</Typography.Paragraph>}
       {result.isError && <Alert type="error" message={errorText(result.error)} showIcon />}
       <Table<ReportRow> size="small" rowKey="key" loading={result.isFetching} dataSource={data?.rows ?? []}
@@ -128,6 +146,7 @@ function ReportView({ report, title, showPeriods }: { report: FinanceReport; tit
           render: (_: unknown, row: ReportRow) => {
             if (field.key === 'source') return <SourceLink row={row} />;
             const raw = cellText(field, row);
+            if (!raw) return '';
             const display = field.format === 'money' ? formatDecimal(raw, 2) : field.format === 'quantity' ? formatDecimal(raw, 4) : raw;
             return row.summary ? <strong>{display}</strong> : display;
           },
