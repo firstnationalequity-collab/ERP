@@ -25,6 +25,8 @@ import { MasterPage } from './MasterPage';
 
 const productFields: FieldDef[] = [
   { name: 'customerId', label: 'Toll customer (empty = our own product)', kind: 'ref', path: '/master/customers', params: { status: 'ACTIVE' }, nullable: true },
+  { name: 'hsCode', label: 'FBR HS code (0000.0000)', kind: 'text', nullable: true },
+  { name: 'fbrUom', label: 'FBR unit of measure', kind: 'text', nullable: true },
   { name: 'registrationNo', label: 'DRAP registration no. (QA countersign)', kind: 'text', nullable: true },
   { name: 'artworkVersion', label: 'Artwork version (QA countersign)', kind: 'text', nullable: true },
   { name: 'qualityAgreementSignedOn', label: 'Quality agreement signed on (QA countersign)', kind: 'date', nullable: true },
@@ -49,6 +51,8 @@ export function ProductsPage() {
           { key: 'itemCode', title: 'Item code' },
           { key: 'itemName', title: 'Name' },
           { key: 'customerId', title: 'Toll customer', render: (r) => (r.customerId ? <RefLabel path="/master/customers" id={r.customerId} /> : '') },
+          { key: 'hsCode', title: 'HS code' },
+          { key: 'fbrUom', title: 'FBR UoM' },
           { key: 'registrationNo', title: 'Registration no.' },
           { key: 'artworkVersion', title: 'Artwork' },
           { key: 'qualityAgreementSignedOn', title: 'Quality agreement', render: (r) => formatDate(r.qualityAgreementSignedOn), exportValue: (r) => formatDate(r.qualityAgreementSignedOn) },
@@ -71,6 +75,8 @@ export function ProductsPage() {
           initial: (r) => ({
             customerId: r.customerId ?? '',
             registrationNo: r.registrationNo ?? '',
+            hsCode: r.hsCode ?? '',
+            fbrUom: r.fbrUom ?? '',
             artworkVersion: r.artworkVersion ?? '',
             qualityAgreementSignedOn: r.qualityAgreementSignedOn ?? '',
           }),

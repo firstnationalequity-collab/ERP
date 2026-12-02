@@ -26,6 +26,7 @@ import { ExchangeRatesPage } from './pages/fin/ExchangeRatesPage';
 import { CostRatesPage } from './pages/fin/CostRatesPage';
 import { ArDocumentsPage } from './pages/fin/ArDocumentsPage';
 import { ArReportsPage } from './pages/fin/ArReportsPage';
+import { FbrSubmissionsPage } from './pages/fin/FbrSubmissionsPage';
 import { FinanceReportsPage } from './pages/fin/FinanceReportsPage';
 import { PurchaseOrdersPage, RequisitionsPage } from './pages/purch/PurchasingPages';
 import { QuotationsPage } from './pages/sales/QuotationsPage';
@@ -107,6 +108,7 @@ export function App() {
         <Route path="/qa/deviations" element={<RequirePermission anyOf={['qa.view']}><DeviationsPage /></RequirePermission>} />
         <Route path="/qa/batches" element={<RequirePermission anyOf={['qa.view']}><BatchReleasePage /></RequirePermission>} />
         <Route path="/fin/exchange-rates" element={<RequirePermission anyOf={['fin.view', 'purch.view']}><ExchangeRatesPage /></RequirePermission>} />
+        <Route path="/fin/fbr-submissions" element={<RequirePermission anyOf={['fin.view']}><FbrSubmissionsPage /></RequirePermission>} />
         <Route path="/fin/sales-invoices" element={<RequirePermission anyOf={['fin.view']}><ArDocumentsPage key="sales-invoices" resource="sales-invoices" /></RequirePermission>} />
         <Route path="/fin/credit-notes" element={<RequirePermission anyOf={['fin.view']}><ArDocumentsPage key="credit-notes" resource="credit-notes" /></RequirePermission>} />
         <Route path="/fin/customer-receipts" element={<RequirePermission anyOf={['fin.view']}><ArDocumentsPage key="customer-receipts" resource="customer-receipts" /></RequirePermission>} />
