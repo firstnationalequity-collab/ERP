@@ -479,3 +479,8 @@ export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRo
   PRODUCTION_VARIANCE: ['PRODUCTION_VARIANCE', 'WIP'],
   TOLL_BATCH_COST: ['TOLL_MANUFACTURING_COST', 'WIP'],
 };
+
+export const ArKind = ['SALES_INVOICE', 'TOLL_INVOICE', 'CREDIT_NOTE', 'CUSTOMER_RECEIPT'] as const;
+export type ArKind = typeof ArKind[number];
+export const ArStatus = ['DRAFT', 'PENDING_APPROVAL', 'POSTED', 'REVERSED', 'CANCELLED'] as const;
+export type ArStatus = typeof ArStatus[number];

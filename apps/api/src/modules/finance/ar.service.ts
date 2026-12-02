@@ -1,6 +1,6 @@
-﻿import { createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { Decimal } from 'decimal.js';
-import type { ArKind, ArStatus, CreateArCredit, CreateArInvoice, CreateArReceipt, ESignRequest } from '@albert/shared';
+import { ArStatus, type ArKind, type CreateArCredit, type CreateArInvoice, type CreateArReceipt, type ESignRequest } from '@albert/shared';
 import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { registerApprovalHandler, startApproval } from '../../core/approvals/approvals.service';
 import { attachmentIdsOf, cleanFileName, download, registerAttachmentTarget, storeGeneratedFile } from '../../core/attachments/attachments.service';
@@ -34,7 +34,7 @@ export const reverseKeys = {
 } as const;
 
 const invoiceMoves = defineTransitions<ArStatus>({
-  entityTable: TABLE, statuses: ['DRAFT','PENDING_APPROVAL','POSTED','REVERSED','CANCELLED'],
+  entityTable: TABLE, statuses: ArStatus,
   moves: [
     { from: null, to: 'DRAFT', permission: INVOICE },
     { from: 'DRAFT', to: 'POSTED', permission: INVOICE },
@@ -276,8 +276,8 @@ export async function createCredit(auth: AuthContext, input: CreateArCredit) {
         net = new Decimal(req.amount);
       }
       if (!net.gt(0) || priorNet.plus(net).gt(line.net)) throw new AppError('VALIDATION_FAILED', 'Credit exceeds the original invoice line');
-      const tax = Decimal.min(new Decimal(line.tax).minus(priorTax),
-        round(priorNet.plus(net).times(line.taxRate).div(100)).minus(priorTax));
+      const tax = Decimal.max(0, Decimal.min(new Decimal(line.tax).minus(priorTax),
+        round(priorNet.plus(net).times(line.taxRate).div(100)).minus(priorTax)));
       const credit = { invoiceLineId: line.id, returnReceiptId: returnedId, qty, net: money(net), tax: money(tax) };
       allLines.push(credit);
       prior.push(credit);

@@ -6,11 +6,11 @@ import { systemContext, withTransaction } from '../db/client';
 import { batchReleaseFixture } from './batch-release-fixtures';
 import { createTestUser, TEST_PASSWORD } from './factories';
 
-type Role = 'se' | 'sm' | 'sm2' | 'sk' | 'wm' | 'ar' | 'fm' | 'qa' | 'arsm';
+type Role = 'se' | 'sm' | 'sm2' | 'sk' | 'wm' | 'ar' | 'fm' | 'qa' | 'arsm' | 'admin';
 const roleSets: Record<Role, string[]> = {
   se: ['SALES_EXECUTIVE'], sm: ['SALES_MANAGER'], sm2: ['SALES_MANAGER'], sk: ['STOREKEEPER'],
   wm: ['WAREHOUSE_MANAGER'], ar: ['AR_OFFICER'], fm: ['FINANCE_MANAGER'], qa: ['QA_MANAGER'],
-  arsm: ['AR_OFFICER', 'SALES_MANAGER'],
+  arsm: ['AR_OFFICER', 'SALES_MANAGER'], admin: ['SYSTEM_ADMIN'],
 };
 const app = createApp();
 const people = new Map<Role, { id: string; token: string }>();
@@ -139,4 +139,8 @@ export async function postArFixtureInvoice(customerId: string, product: ArProduc
   const posted = await arPost('ar', `/fin/sales-invoices/${id}/post`, {}, true);
   assertArOk(posted);
   return { ...delivery, id, posted };
+}
+
+export async function arPut(role: Role, path: string, body: object) {
+  return request(app).put(`/api/v1${path}`).set('Authorization', `Bearer ${(await user(role)).token}`).send(body);
 }
