@@ -178,6 +178,8 @@ export const products = master.table('products', {
   itemId: bigintString('item_id').notNull(),
   customerId: bigintString('customer_id'),
   registrationNo: text('registration_no'),
+  hsCode: text('hs_code'),
+  fbrUom: text('fbr_uom'),
   artworkVersion: text('artwork_version'),
   qualityAgreementSignedOn: date('quality_agreement_signed_on', { mode: 'string' }),
   isActive: boolean('is_active').notNull().default(true),

@@ -356,6 +356,15 @@ export type LineClearanceStatus = (typeof LineClearanceStatus)[number];
 export const ProductionOutputStatus = ['SIGNED', 'VERIFIED', 'REJECTED'] as const;
 export type ProductionOutputStatus = (typeof ProductionOutputStatus)[number];
 
+export const FbrMode = ['off', 'sandbox', 'production'] as const;
+export type FbrMode = (typeof FbrMode)[number];
+export const FbrStatus = ['PENDING', 'SUBMITTED', 'FAILED'] as const;
+export type FbrStatus = (typeof FbrStatus)[number];
+export const FbrConnector = ['MOCK', 'PRAL'] as const;
+export type FbrConnector = (typeof FbrConnector)[number];
+export const ArPdfStatus = ['CURRENT', 'SUPERSEDED'] as const;
+export type ArPdfStatus = (typeof ArPdfStatus)[number];
+
 export const BatchRecordStatus = ['CURRENT', 'SUPERSEDED'] as const;
 export type BatchRecordStatus = (typeof BatchRecordStatus)[number];
 

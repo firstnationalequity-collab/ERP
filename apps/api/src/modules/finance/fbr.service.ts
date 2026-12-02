@@ -1,0 +1,167 @@
+import { FbrStatus, type FbrListQuery, type FbrQueueRow, type FbrSubmissionDto, type Page } from '@albert/shared';
+import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
+import type { AuthContext } from '../../core/auth/auth.service';
+import { txContext } from '../../core/auth/auth.service';
+import { AppError } from '../../core/errors';
+import { defineTransitions, recordInitialStatus, systemActor, transition, type Actor } from '../../core/transition/transition';
+import { buildFbrPayload } from './fbr-payload';
+import { FbrSubmissionError, fbrRuntime, redactFbr, type FbrRuntime, type FbrPayload } from './fbr-client';
+import * as repo from './fbr.repo';
+import { document } from './ar.repo';
+import { ensureCurrentPdf } from './ar-pdf-versions.service';
+import { logger } from '../../core/logger';
+
+const RETRY = 'fin.fbr.retry';
+const TABLE = 'fin.fbr_submissions';
+const moves = defineTransitions<FbrStatus>({ entityTable: TABLE, statuses: FbrStatus, moves: [
+  { from: 'PENDING', to: 'SUBMITTED', permission: 'SYSTEM' },
+  { from: 'PENDING', to: 'FAILED', permission: 'SYSTEM', reasonRequired: true },
+  { from: 'FAILED', to: 'PENDING', permission: 'SYSTEM' },
+] });
+// The transition engine requires one creation move per permitted entry point.
+const invoiceQueueMoves = defineTransitions<FbrStatus>({ ...moves, moves: [{ from: null, to: 'PENDING', permission: 'fin.invoice.manage' }] });
+const creditQueueMoves = defineTransitions<FbrStatus>({ ...moves, moves: [{ from: null, to: 'PENDING', permission: 'fin.credit_note.approve' }] });
+const manualMoves = defineTransitions<FbrStatus>({ entityTable: TABLE, statuses: FbrStatus, moves: [
+  { from: 'FAILED', to: 'PENDING', permission: RETRY, reasonRequired: true },
+] });
+
+function channel(runtime: FbrRuntime) {
+  return runtime.mode === 'off' || !runtime.client ? null : { mode: runtime.mode, connector: runtime.client.connector };
+}
+
+export async function enqueueFbr(tx: Tx, actor: Actor, documentId: string, credit = false, runtime = fbrRuntime) {
+  const active = channel(runtime);
+  if (!active) return;
+  const row = await repo.insertSubmission(tx, documentId, active);
+  if (row) await recordInitialStatus(tx, credit ? creditQueueMoves : invoiceQueueMoves, { entityId: row.id, to: 'PENDING', actor });
+}
+
+function dto(row: repo.FbrRow): FbrSubmissionDto {
+  return {
+    id: row.id, documentId: row.documentId, mode: row.mode, connector: row.connector, status: row.status,
+    attempts: row.attempts, fbrInvoiceNo: row.fbrInvoiceNo, error: row.error,
+    needsReconciliation: row.needsReconciliation, nextAttemptAt: row.nextAttemptAt?.toISOString() ?? null,
+  };
+}
+
+export async function documentSubmission(q: Queryable, companyId: string, docId: string) {
+  const row = await repo.forDocument(q, companyId, docId);
+  return row ? dto(row) : null;
+}
+
+export async function listFbr(auth: AuthContext, input: FbrListQuery): Promise<Page<FbrQueueRow>> {
+  if (input.from && input.to && input.from > input.to) throw new AppError('VALIDATION_FAILED', 'Start date is after end date');
+  const { rows, total } = await repo.list(db, auth.companyId, input);
+  return {
+    items: rows.flatMap(({ row, docDate, docNo, kind }) => kind === 'CUSTOMER_RECEIPT' ? [] : [{ ...dto(row), docDate, docNo, kind }]),
+    total, page: input.page, pageSize: input.pageSize,
+  };
+}
+
+export async function retryFbr(auth: AuthContext, id: string, runtime = fbrRuntime) {
+  if (!auth.permissions.has(RETRY)) throw new AppError('FORBIDDEN', 'Finance Manager permission is required to retry');
+  return withTransaction(txContext(auth, 'Retry FBR submission'), async (tx) => {
+    const row = await repo.findSubmission(tx, auth.companyId, id, true);
+    if (!row) throw new AppError('NOT_FOUND', 'FBR submission not found');
+    const active = channel(runtime);
+    if (!active || active.mode !== row.mode || active.connector !== row.connector || row.status !== 'FAILED' || row.needsReconciliation) {
+      throw new AppError('INVALID_TRANSITION', 'This submission cannot be retried in the current mode or needs PRAL reconciliation');
+    }
+    await transition(tx, manualMoves, {
+      entityId: row.id, to: 'PENDING', actor: auth, reason: 'Finance requested a retry',
+      alsoSet: { error: null, next_attempt_at: new Date().toISOString() },
+    });
+    return dto((await repo.findSubmission(tx, auth.companyId, id))!);
+  });
+}
+
+export function dueFbr(runtime = fbrRuntime) {
+  const active = channel(runtime);
+  return active ? repo.due(db, active) : Promise.resolve([]);
+}
+
+type Job = { id: string; companyId: string };
+const MAX_ATTEMPTS = 5;
+const CLAIM_TIMEOUT = 5 * 60_000;
+const backoff = (attempt: number) => Math.min(3600_000, 60_000 * (2 ** (attempt - 1)));
+
+async function fail(tx: Tx, actor: Actor, row: repo.FbrRow, error: FbrSubmissionError, now: Date) {
+  const message = String(redactFbr(error.message));
+  await transition(tx, moves, {
+    entityId: row.id, to: 'FAILED', actor, reason: message,
+    alsoSet: {
+      error: message, response: error.raw === undefined ? null : JSON.stringify(redactFbr(error.raw)),
+      needs_reconciliation: error.disposition === 'unknown' ? 'true' : 'false', dispatched_at: null,
+      next_attempt_at: error.disposition === 'retry' && row.attempts < MAX_ATTEMPTS
+        ? new Date(now.getTime() + backoff(row.attempts)).toISOString() : null,
+    },
+  });
+}
+
+async function claim(job: Job, actor: Actor, runtime: FbrRuntime, now: Date): Promise<{ row: repo.FbrRow; payload: FbrPayload } | null> {
+  return withTransaction(txContext(actor), async (tx) => {
+    let row = await repo.findSubmission(tx, job.companyId, job.id, true);
+    const active = channel(runtime);
+    if (!row || !active || row.mode !== active.mode || row.connector !== active.connector || row.status === 'SUBMITTED') return null;
+    if (row.dispatchedAt) {
+      if (now.getTime() - row.dispatchedAt.getTime() >= CLAIM_TIMEOUT) {
+        await fail(tx, actor, row, new FbrSubmissionError('Submission stopped before its outcome was recorded. Reconcile in PRAL before retrying.', 'unknown'), now);
+      }
+      return null;
+    }
+    if (!row.nextAttemptAt || row.nextAttemptAt > now) return null;
+    if (row.status === 'FAILED') await transition(tx, moves, {
+      entityId: row.id, to: 'PENDING', actor, alsoSet: { error: null },
+    });
+    row = await repo.countAttempt(tx, row.id);
+    try {
+      const doc = await document(tx, row.companyId, row.documentId);
+      const original = doc?.invoiceId ? await repo.forDocument(tx, row.companyId, doc.invoiceId) : undefined;
+      const originalFbrNo = original?.mode === row.mode && original?.connector === row.connector ? original.fbrInvoiceNo : null;
+      const payload = await buildFbrPayload(tx, row, originalFbrNo);
+      await repo.beginDispatch(tx, row.id, now, redactFbr(payload));
+      return { row, payload };
+    } catch (error) {
+      if (!(error instanceof FbrSubmissionError)) throw error;
+      await fail(tx, actor, row, error, now);
+      return null;
+    }
+  });
+}
+
+/** Persist the claim before HTTP. An interrupted or ambiguous POST must be reconciled to avoid duplicate issuance. */
+export async function runFbrSubmission(job: Job, runtime = fbrRuntime, now = new Date()) {
+  const actor = systemActor(job.companyId);
+  if (!runtime.client || runtime.mode === 'off') return;
+  const claimed = await claim(job, actor, runtime, now);
+  if (!claimed) return;
+  let result: Awaited<ReturnType<NonNullable<FbrRuntime['client']>['submitInvoice']>>;
+  try {
+    result = await runtime.client.submitInvoice(claimed.payload);
+    if (!/^[A-Za-z0-9-]{1,100}$/.test(result.fbrInvoiceNo) || redactFbr(result.fbrInvoiceNo) !== result.fbrInvoiceNo) {
+      throw new FbrSubmissionError('The connector returned no valid invoice number', 'unknown', result.raw);
+    }
+  } catch (err) {
+    const error = err instanceof FbrSubmissionError ? err : new FbrSubmissionError('FBR submission outcome is unknown', 'unknown');
+    await withTransaction(txContext(actor), async (tx) => {
+      const row = await repo.findSubmission(tx, job.companyId, job.id, true);
+      if (row?.status === 'PENDING' && row.dispatchedAt && row.attempts === claimed.row.attempts) await fail(tx, actor, row, error, now);
+    });
+    return;
+  }
+  await withTransaction(txContext(actor), async (tx) => {
+    const row = await repo.findSubmission(tx, job.companyId, job.id, true);
+    if (row?.status !== 'PENDING' || !row.dispatchedAt || row.attempts !== claimed.row.attempts) return;
+    await transition(tx, moves, {
+      entityId: row.id, to: 'SUBMITTED', actor,
+      alsoSet: { fbr_invoice_no: result.fbrInvoiceNo, response: JSON.stringify(redactFbr(result.raw) ?? {}),
+        error: null, next_attempt_at: null, dispatched_at: null },
+    });
+  });
+  try {
+    await ensureCurrentPdf(job.companyId, claimed.row.documentId);
+  } catch {
+    // Submission evidence is committed. Download can retry PDF generation without resubmitting to FBR.
+    logger.warn({ submissionId: job.id }, 'FBR PDF generation will be retried on download');
+  }
+}

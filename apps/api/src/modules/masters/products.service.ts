@@ -95,6 +95,8 @@ export async function createProduct(auth: AuthContext, input: CreateProductReque
       itemId: fields.itemId,
       customerId: fields.customerId ?? null,
       registrationNo: fields.registrationNo ?? null,
+      hsCode: fields.hsCode ?? null,
+      fbrUom: fields.fbrUom ?? null,
       artworkVersion: fields.artworkVersion ?? null,
       qualityAgreementSignedOn: fields.qualityAgreementSignedOn ?? null,
     });

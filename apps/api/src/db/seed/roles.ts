@@ -55,7 +55,7 @@ const roles: RoleSeed[] = [
       'fin.journal.approve', 'fin.journal.reverse', 'fin.payment.approve', 'sales.order.credit_override', 'sales.quotation.approve', 'purch.po.approve',
       'inv.adjustment.approve', 'core.period.manage', 'core.period.close', 'fin.approval_rules.countersign',
       'fin.master.manage', 'fin.rate.manage', 'fin.cost_rate.manage', 'purch.landed_cost.correct', 'fin.invoice.match_release',
-      'fin.invoice.reverse', 'fin.receipt.reverse', 'fin.credit_note.approve', 'fin.credit_note.reverse', 'fin.payment.reverse', 'fin.debit_note.approve', 'fin.debit_note.reverse',
+      'fin.fbr.retry', 'fin.invoice.reverse', 'fin.receipt.reverse', 'fin.credit_note.approve', 'fin.credit_note.reverse', 'fin.payment.reverse', 'fin.debit_note.approve', 'fin.debit_note.reverse',
     ],
   },
   {
