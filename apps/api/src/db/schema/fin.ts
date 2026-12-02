@@ -13,6 +13,7 @@ export const accounts = fin.table('accounts', {
   name: text('name').notNull(),
   type: text('type').$type<AccountType>().notNull(),
   parentId: bigintString('parent_id'),
+  isControl: boolean('is_control').notNull().default(false),
   isPostable: boolean('is_postable').notNull().default(true),
   isPlaceholder: boolean('is_placeholder').notNull().default(false),
   isActive: boolean('is_active').notNull().default(true),

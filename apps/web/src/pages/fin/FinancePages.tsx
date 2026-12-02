@@ -2,6 +2,8 @@
 // PLACEHOLDER accounts and rules are confirmed by Finance with a separate "Confirm" action; a confirmed one never
 // goes back to placeholder (DB guard 0012). Journals are written only by the posting engine (rule 5).
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { JournalActions, ManualJournalForm } from './ManualJournal';
 import { App, Button, DatePicker, Descriptions, Drawer, Table, Tag, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import type { Dayjs } from 'dayjs';
@@ -90,6 +92,7 @@ export function AccountsPage() {
           { key: 'code', title: 'Code' },
           { key: 'name', title: 'Name' },
           { key: 'type', title: 'Type' },
+          { key: 'isControl', title: 'Control account', render: (r) => r.isControl ? <Tag>Module posting only</Tag> : '', exportValue: (r) => yesNo(r.isControl) },
           { key: 'parentId', title: 'Parent', render: (r) => (r.parentId ? <RefLabel path="/fin/accounts" id={r.parentId} /> : '') },
           { key: 'isPostable', title: 'Postable', render: (r) => (r.isPostable ? 'Yes' : <Tag>HEADER</Tag>), exportValue: (r) => yesNo(r.isPostable) },
           placeholderCol<AccountDto>(),
@@ -203,12 +206,15 @@ export function PostingRulesPage() {
 
 export function JournalsPage() {
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [search, setSearch] = useSearchParams();
+  const openId = search.get('id');
+  const setOpenId = (id: string | null) => setSearch(id ? { id } : {});
+  const [creating, setCreating] = useState(false);
+  const { can } = useAuth();
   return (
     <>
-      <PageHeader title="Journals">
-        Every journal the system has posted. Journals are never edited: a correction is a reversing journal.
-      </PageHeader>
+      <PageHeader title="Journals" extra={can('fin.journal.manage') && <Button type="primary" onClick={() => setCreating(true)}>New journal voucher</Button>} />
+      {creating && <ManualJournalForm onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpenId(id); }} />}
       <DataTable<JournalEntryDto>
         title="Journals"
         path="/fin/journals"
@@ -249,6 +255,7 @@ function JournalDrawer({ id, onOpen, onClose }: { id: string; onOpen(id: string)
           <Descriptions size="small" column={2} bordered>
             <Descriptions.Item label="Date">{formatDate(j.entryDate)}</Descriptions.Item>
             <Descriptions.Item label="Status"><StatusTag status={j.status} /></Descriptions.Item>
+            {j.approvalStatus && <Descriptions.Item label="Approval"><StatusTag status={j.approvalStatus} /></Descriptions.Item>}
             <Descriptions.Item label="Event">{j.event ? label(j.event) : 'Manual'}</Descriptions.Item>
             <Descriptions.Item label="Source">{j.sourceId ? `${j.sourceType} #${j.sourceId}` : j.sourceType}</Descriptions.Item>
             <Descriptions.Item label="Narration" span={2}>{j.narration}</Descriptions.Item>
@@ -261,6 +268,7 @@ function JournalDrawer({ id, onOpen, onClose }: { id: string; onOpen(id: string)
               </Descriptions.Item>
             )}
           </Descriptions>
+          {j.sourceType === 'MANUAL' && <JournalActions journal={j} />}
           <Table<JournalLineDto>
             style={{ marginTop: 16 }}
             rowKey="id"
@@ -273,6 +281,10 @@ function JournalDrawer({ id, onOpen, onClose }: { id: string; onOpen(id: string)
               { title: 'Account', render: (_, l) => `${l.accountCode} — ${l.accountName}` },
               { title: 'Debit', align: 'right', render: (_, l) => (l.debit !== '0.00' && l.debit !== '0' ? formatDecimal(l.debit, 2) : '') },
               { title: 'Credit', align: 'right', render: (_, l) => (l.credit !== '0.00' && l.credit !== '0' ? formatDecimal(l.credit, 2) : '') },
+              { title: 'Cost centre', render: (_, l) => <RefLabel path="/fin/cost-centers" id={l.costCenterId} /> },
+              { title: 'Party', render: (_, l) => l.customerId
+                ? <RefLabel path="/master/customers" id={l.customerId} />
+                : <RefLabel path="/master/vendors" id={l.vendorId} /> },
               { title: 'Narration', dataIndex: 'narration' },
             ]}
             summary={() => j.status === 'DRAFT' ? null : (
@@ -281,7 +293,7 @@ function JournalDrawer({ id, onOpen, onClose }: { id: string; onOpen(id: string)
                 <Table.Summary.Cell index={1}><b>Total</b></Table.Summary.Cell>
                 <Table.Summary.Cell index={2} align="right"><b>{formatDecimal(j.total, 2)}</b></Table.Summary.Cell>
                 <Table.Summary.Cell index={3} align="right"><b>{formatDecimal(j.total, 2)}</b></Table.Summary.Cell>
-                <Table.Summary.Cell index={4} />
+                <Table.Summary.Cell index={4} colSpan={3} />
               </Table.Summary.Row>
             )}
           />

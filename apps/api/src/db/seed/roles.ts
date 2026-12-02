@@ -52,7 +52,7 @@ const roles: RoleSeed[] = [
     name: 'Finance Manager',
     keys: [
       'fin.view', 'fin.report.view', 'fin.costing.view', 'sales.view', 'purch.view', 'inv.stock.view', 'master.view',
-      'fin.payment.approve', 'sales.order.credit_override', 'sales.quotation.approve', 'purch.po.approve',
+      'fin.journal.approve', 'fin.journal.reverse', 'fin.payment.approve', 'sales.order.credit_override', 'sales.quotation.approve', 'purch.po.approve',
       'inv.adjustment.approve', 'core.period.manage', 'core.period.close', 'fin.approval_rules.countersign',
       'fin.master.manage', 'fin.rate.manage', 'fin.cost_rate.manage', 'purch.landed_cost.correct', 'fin.invoice.match_release',
       'fin.invoice.reverse', 'fin.receipt.reverse', 'fin.credit_note.approve', 'fin.credit_note.reverse', 'fin.payment.reverse', 'fin.debit_note.approve', 'fin.debit_note.reverse',

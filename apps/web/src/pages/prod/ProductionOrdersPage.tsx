@@ -6,6 +6,7 @@
 // not approved; a toll line the customer supplies short of their stock); Release stores and reserves the lot plan.
 // Toll products (owner 2026-12-01): each line is supplied by the customer (their lots only) or by Albert.
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Space, Table, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -37,7 +38,7 @@ export function ProductionOrdersPage() {
   const { can } = useAuth();
   const qc = useQueryClient();
   const [editing, setEditing] = useState<ProductionOrderDto | 'new' | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   const refresh = () => qc.invalidateQueries({ queryKey: qKey });
   return (
     <>

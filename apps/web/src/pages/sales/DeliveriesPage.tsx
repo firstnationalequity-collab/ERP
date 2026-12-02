@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Drawer, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CreateDeliveryRequest, DeliveryStatus, PickDeliveryRequest, ReceiveReturnRequest } from '@albert/shared';
@@ -107,7 +108,7 @@ export function DeliveriesPage() {
   const { can } = useAuth();
   const { message } = App.useApp();
   const qc = useQueryClient();
-  const [id, setId] = useState<string>();
+  const [id, setId] = useDocumentId();
   const [creating, setCreating] = useState(false);
   const [sourceId, setSource] = useState<string>();
   const [orderSearch, setOrderSearch] = useState('');
@@ -215,6 +216,7 @@ export function CustomerReturnsPage() {
   const { message } = App.useApp();
   const qc = useQueryClient();
   const [deliveryId, setDeliveryId] = useState<string>();
+  const [returnLotId, setReturnLotId] = useDocumentId();
   const [search, setSearch] = useState('');
   const [form] = Form.useForm<ReceiveReturnRequest>();
   const [error, setError] = useState<string>();
@@ -225,7 +227,8 @@ export function CustomerReturnsPage() {
   const returns = useQuery({ queryKey: ['returns'], queryFn: () => api<Receipt[]>('/sales/returns') });
   const queryError = detail.error ?? returns.error ?? locations.error ?? deliveries.error;
   return <Space direction="vertical" style={{ width: '100%' }}>
-    <PageHeader title="Customer returns" />
+    <PageHeader title="Customer returns"
+      extra={returnLotId && <Button onClick={() => setReturnLotId(undefined)}>Show all returns</Button>} />
     {(error || queryError) && <Alert type="error" message={error ?? errorText(queryError)} />}
     {can('fg.delivery.manage') && <Form form={form} layout="vertical" style={{ maxWidth: 600 }} onFinish={async (body) => {
       if (!deliveryId) return;
@@ -259,7 +262,8 @@ export function CustomerReturnsPage() {
       <Form.Item label="Reason" name="reason" rules={[{ required: true, whitespace: true, min: 3 }]}><Input.TextArea maxLength={500} /></Form.Item>
       <Button type="primary" htmlType="submit" disabled={!deliveryId} loading={busy}>Receive return</Button>
     </Form>}
-    <Table<Receipt> rowKey={(row) => row.receipt.id} loading={returns.isLoading} dataSource={returns.data ?? []} columns={[
+    <Table<Receipt> rowKey={(row) => row.receipt.id} loading={returns.isLoading}
+      dataSource={(returns.data ?? []).filter((row) => !returnLotId || row.receipt.lotId === returnLotId)} columns={[
       { title: 'Receipt', dataIndex: ['receipt', 'docNo'] }, { title: 'Delivery', dataIndex: 'deliveryNo' },
       { title: 'Return lot', dataIndex: 'lotNo' }, { title: 'Stock quantity', dataIndex: ['receipt', 'qty'] },
       { title: 'Reason', dataIndex: ['receipt', 'reason'] }, { title: 'Lot status', render: (_, row) => row.lotStatus && <StatusTag status={row.lotStatus} /> },

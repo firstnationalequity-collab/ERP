@@ -94,12 +94,23 @@ export async function listPeriods(q: Queryable, companyId: string, fiscalYear?: 
   return q.select().from(fiscalPeriods).where(and(...conditions)).orderBy(asc(fiscalPeriods.startDate));
 }
 
-export async function findPeriod(q: Queryable, companyId: string, id: string): Promise<FiscalPeriodRow | undefined> {
-  const [row] = await q
-    .select()
-    .from(fiscalPeriods)
+export async function findPeriod(q: Queryable, companyId: string, id: string, lock = false): Promise<FiscalPeriodRow | undefined> {
+  const query = q.select().from(fiscalPeriods)
     .where(and(eq(fiscalPeriods.companyId, companyId), eq(fiscalPeriods.id, id)));
+  const [row] = await (lock ? query.for('update') : query);
   return row;
+}
+
+export async function periodCloseBlockers(q: Queryable, companyId: string, from: string, to: string) {
+  const { rows } = await q.execute<import('@albert/shared').PeriodCloseBlocker>(sql`
+    SELECT b.kind, b.doc_id AS id, b.doc_no AS "docNo", b.doc_date::text AS date, b.status, b.wip
+      FROM core.period_close_blockers(${companyId}::bigint, ${from}::date, ${to}::date) b
+     ORDER BY b.kind, b.doc_date, b.doc_id`);
+  return rows;
+}
+
+export async function setCloseAuditReason(tx: Queryable, reason: string) {
+  await tx.execute(sql`SELECT set_config('app.reason', ${reason}, true)`);
 }
 
 /** Raises PERIOD_NOT_DEFINED / PERIOD_CLOSED from the database function (share-locks the period). */

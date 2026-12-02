@@ -22,7 +22,7 @@ import type {
   UpdatePostingRuleRequest,
 } from '@albert/shared';
 import { PostingEventRoles } from '@albert/shared';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { countWhere, listWhere } from '../../db/list';
 import { accounts, costCenters, postingRules } from '../../db/schema/fin';
@@ -84,7 +84,10 @@ export async function listAccounts(auth: AuthContext, query: FinListQuery): Prom
       ...query,
       searchCols: [accounts.code, accounts.name],
       activeCol: accounts.isActive,
-      extra: [query.accountType ? eq(accounts.type, query.accountType) : undefined],
+      extra: [
+        query.accountType ? eq(accounts.type, query.accountType) : undefined,
+        query.manualPosting ? and(eq(accounts.isPostable, true), eq(accounts.isControl, false), eq(accounts.isActive, true)) : undefined,
+      ],
     },
     auth.companyId,
   );

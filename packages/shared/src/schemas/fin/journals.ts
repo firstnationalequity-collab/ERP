@@ -1,5 +1,6 @@
 // Journals API (/api/v1/fin/journals), read-only (M2 task 7). Journals are written only by engines/posting
 // (system journals, series SJ); manual journal vouchers (series JV) come with M8.
+import { ESignRequest } from '../core/esign';
 import { z } from 'zod';
 import { PostingEvent, PostingStatus } from '../../enums';
 
@@ -59,6 +60,23 @@ export interface JournalEntryDto {
   createdBy: string;
 }
 
+const id = z.string().regex(/^[1-9]\d{0,17}$/);
+const money = z.string().regex(/^\d{1,16}(\.\d{1,2})?$/);
+export const CreateManualJournal = z.object({
+  date: isoDate,
+  narration: z.string().trim().min(3).max(500),
+  lines: z.array(z.object({
+    accountId: id, debit: money, credit: money,
+    costCenterId: id.optional(), customerId: id.optional(), vendorId: id.optional(),
+    narration: z.string().trim().max(500).optional(),
+  }).strict().refine((line) => !line.customerId || !line.vendorId, 'Choose a customer or a vendor per line')).min(2).max(250),
+}).strict();
+export type CreateManualJournal = z.infer<typeof CreateManualJournal>;
+export const ReverseManualJournal = z.object({ date: isoDate, signature: ESignRequest }).strict();
+export type ReverseManualJournal = z.infer<typeof ReverseManualJournal>;
+
 export interface JournalEntryDetailDto extends JournalEntryDto {
+  approvalId?: string;
+  approvalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   lines: JournalLineDto[];
 }

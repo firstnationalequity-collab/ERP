@@ -79,8 +79,8 @@ async function vendor(code: string, o: VendorOpts = {}): Promise<string> {
   return id;
 }
 
-/** PO (approved) → GRN (posted) of a spare: lot APPROVED (no QC). */
-async function received(qty: string, unitPrice: string, vendorId: string) {
+/** A draft receipt against an approved local PO. */
+async function draftReceipt(qty: string, unitPrice: string, vendorId: string) {
   const po = await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty, unitPrice }] });
   expect(po.status).toBe(201);
   await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`);
@@ -92,9 +92,16 @@ async function received(qty: string, unitPrice: string, vendorId: string) {
     locationId: ids.loc,
     lines: [{ poLineId: po.body.lines[0].id, qty, manufacturer: 'Spares Co' }],
   });
-  const posted = await act('store', `/purch/grns/${grn.body.id}/post`);
+  expect(grn.status).toBe(201);
+  return { poId: po.body.id as string, grnId: grn.body.id as string };
+}
+
+/** PO (approved) → GRN (posted) of a spare: lot APPROVED (no QC). */
+async function received(qty: string, unitPrice: string, vendorId: string) {
+  const { poId, grnId } = await draftReceipt(qty, unitPrice, vendorId);
+  const posted = await act('store', `/purch/grns/${grnId}/post`);
   expect([posted.status, posted.body.error]).toEqual([200, undefined]);
-  return { poId: po.body.id as string, grnId: grn.body.id as string, grnLineId: posted.body.lines[0].id as string, lotId: posted.body.lines[0].lotId as string };
+  return { poId, grnId, grnLineId: posted.body.lines[0].id as string, lotId: posted.body.lines[0].lotId as string };
 }
 
 /** A POSTED goods invoice (the Accountant enters and posts; outside tolerance the Finance Manager releases). */
@@ -806,7 +813,16 @@ describe('rule 11: invoice, payment and debit-note reversals are refused while t
     // Close every open period up to today's, earliest first (periods close in order).
     const { rows: open } = await client.query<{ id: string }>(`SELECT id FROM core.fiscal_periods WHERE status = 'OPEN' AND start_date <= $1 ORDER BY start_date`, [TODAY]);
     for (const pr of open) {
-      const res = await call('fm', 'post', `/core/fiscal-periods/${pr.id}/close`, { reason: 'Month end' });
+      const path = `/core/fiscal-periods/${pr.id}`;
+      const checklist = await call('fm', 'get', `${path}/checklist`);
+      expect(checklist.status).toBe(200);
+      if (checklist.body.blockers.length) {
+        const refused = await call('fm', 'post', `${path}/close`, { reason: 'Month end' });
+        expect([refused.status, refused.body.error.code]).toEqual([422, 'ACKNOWLEDGEMENT_REQUIRED']);
+      }
+      const res = await call('fm', 'post', `${path}/close`, {
+        reason: 'Month end', acknowledged: checklist.body.blockers.length > 0, checklistVersion: checklist.body.version,
+      });
       expect([res.status, res.body.error]).toEqual([200, undefined]);
     }
     try {
@@ -831,3 +847,64 @@ describe('rule 11: invoice, payment and debit-note reversals are refused while t
     expect((await act('fm', `/purch/debit-notes/${n.id}/reverse`, sign('REVERSED', 'Claim withdrawn'))).body.status).toBe('REVERSED');
   });
 });
+
+it('lists procurement drafts and match exceptions, and requires a current acknowledgement before closing', async () => {
+  const v = await vendor('V-CHECKLIST');
+  const { grnId } = await draftReceipt('1', '100', v);
+  const first = await received('1', '100', v);
+  const second = await received('1', '100', v);
+  const bill = await received('1', '100', v);
+  const paid = await invoice(bill.poId, bill.grnLineId, '1', '100');
+  const create = (source: typeof first, unitPrice: string) => call('acct', 'post', '/purch/vendor-invoices', {
+    invoiceType: 'GOODS', poId: source.poId, vendorInvoiceNo: `CHECK-${++invNo}`, invoiceDate: INV_DATE,
+    lines: [{ grnLineId: source.grnLineId, qty: '1', unitPrice }],
+  });
+  const draft = await create(first, '100');
+  const exception = await create(second, '150');
+  expect(draft.status).toBe(201);
+  expect(exception.status).toBe(201);
+  expect((await act('acct', `/purch/vendor-invoices/${exception.body.id}/post`)).body.status).toBe('MATCH_EXCEPTION');
+  const payment = await call('ap', 'post', '/purch/vendor-payments', {
+    vendorId: v, paymentDate: PAY_DATE, allocations: [{ invoiceId: paid.id, amount: '100' }],
+  });
+  expect(payment.status).toBe(201);
+
+  const { rows } = await client.query<{ id: string; name: string }>(
+    'SELECT id, name FROM core.fiscal_periods WHERE status = $1 AND start_date <= $2 ORDER BY start_date', ['OPEN', TODAY],
+  );
+  for (const period of rows.slice(0, -1)) {
+    const path = `/core/fiscal-periods/${period.id}`;
+    const current = await call('fm', 'get', `${path}/checklist`);
+    expect(current.status).toBe(200);
+    expect((await call('fm', 'post', `${path}/close`, {
+      reason: 'Close earlier period', acknowledged: true, checklistVersion: current.body.version,
+    })).status).toBe(200);
+  }
+  const id = rows.at(-1)!.id;
+  const path = `/core/fiscal-periods/${id}`;
+  expect((await call('ap', 'get', `${path}/checklist`)).status).toBe(403);
+  const checklist = await call('fm', 'get', `${path}/checklist`);
+  expect(checklist.status).toBe(200);
+  expect(checklist.body.blockers).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'GRN', id: grnId, status: 'DRAFT' }),
+    expect.objectContaining({ kind: 'VENDOR_INVOICE', id: draft.body.id, status: 'DRAFT' }),
+    expect.objectContaining({ kind: 'VENDOR_INVOICE', id: exception.body.id, status: 'MATCH_EXCEPTION' }),
+    expect.objectContaining({ kind: 'VENDOR_PAYMENT', id: payment.body.id, status: 'DRAFT' }),
+  ]));
+  expect(checklist.body.blockers).not.toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'VENDOR_INVOICE', id: paid.id })]));
+  for (const body of [{ reason: 'Missing acknowledgement' },
+    { reason: 'Old acknowledgement', acknowledged: true, checklistVersion: '0'.repeat(64) }]) {
+    const refusal = await call('fm', 'post', `${path}/close`, body);
+    expect([refusal.status, refusal.body.error.code]).toEqual([422, 'ACKNOWLEDGEMENT_REQUIRED']);
+  }
+  const closed = await call('fm', 'post', `${path}/close`, {
+    reason: 'Reviewed all procurement blockers', acknowledged: true, checklistVersion: checklist.body.version,
+  });
+  expect(closed.status).toBe(200);
+  expect(closed.body.status).toBe('CLOSED');
+  const audit = await client.query<{ reason: string }>(
+    "SELECT reason FROM core.status_history WHERE entity_table = 'core.fiscal_periods' AND entity_id = $1 ORDER BY id DESC LIMIT 1", [id],
+  );
+  expect(audit.rows[0]!.reason).toContain('Acknowledged blockers');
+  expect(audit.rows[0]!.reason).toContain(checklist.body.blockers.find((row: { kind: string; id: string }) => row.kind === 'GRN' && row.id === grnId).docNo);
+}, 30_000);

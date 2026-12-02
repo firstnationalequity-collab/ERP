@@ -85,6 +85,7 @@ export const DEFAULT_APPROVAL_RULES: {
   { docType: 'QUOTATION_BELOW_COST', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   // 0045 (agent default 30-11-2026, PENDING OWNER): a new or copied price list is approved by a Sales Manager.
   { docType: 'PRICE_LIST', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'SALES_MANAGER']] }] },
+  { docType: 'JOURNAL', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   { docType: 'CREDIT_NOTE', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'SALES_MANAGER']] }] },
   { docType: 'CREDIT_NOTE_HIGH', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   { docType: 'SO_CREDIT', measure: 'AMOUNT_PKR', bands: [{ lower: '0', upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },

@@ -73,6 +73,7 @@ export async function batchReleaseFixture(o: {
   albertMaterialCost?: string;
   shelfLifeMonths?: number;
   batchSequence?: number;
+  afterMaterialIssue?: (orderId: string) => Promise<void>;
   state?: 'IN_PROCESS' | 'AWAITING_QA' | 'RELEASED';
 }): Promise<ReleaseFixture> {
   const serial = ++sequence;
@@ -154,6 +155,7 @@ export async function batchReleaseFixture(o: {
   await call('planner', 'post', `${path}/release`);
   const issue = await call<{ id: string }>('store', 'post', `${path}/issues`, { barcode: rawLot.lotNo, qty: '1', ...sign('PERFORMED') });
   await call('operator', 'post', `${path}/issues/${issue.id}/verify`, sign('REVIEWED'));
+  await o.afterMaterialIssue?.(order.id);
   const stages = await call<{ stages: { id: string }[] }>('operator', 'get', `${path}/stages`);
   await call('operator', 'post', `${path}/stages/${stages.stages[0]!.id}/sign`, {
     productionLineId: line.id, machineHours: '0', labourHours: '0', ...sign('PERFORMED'),

@@ -3,15 +3,15 @@
 // (owner Q3): only the earliest open period shows Close, only the latest closed one shows Reopen.
 // A closed period refuses every posting dated in it.
 import { useMemo, useState } from 'react';
-import { App, Button, Form, Input, InputNumber, Modal, Select, Space, Table } from 'antd';
+import { Alert, App, Button, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Table } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { fiscalYearOf, fiscalYearStarting, type FiscalPeriodDto } from '@albert/shared';
+import { fiscalYearOf, fiscalYearStarting, type FiscalPeriodDto, type PeriodCloseBlocker, type PeriodCloseChecklist } from '@albert/shared';
 import { api, errorText } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { ESignModal } from '../../components/ESignModal';
 import { PageHeader } from '../../components/PageHeader';
 import { StatusTag } from '../../components/StatusTag';
-import { companyToday, formatDate } from '../../lib/format';
+import { companyToday, formatDate, formatDecimal } from '../../lib/format';
 
 export function FiscalPeriodsPage() {
   const { can } = useAuth();
@@ -76,12 +76,10 @@ export function FiscalPeriodsPage() {
         />
       )}
       {acting?.to === 'close' && (
-        <ReasonModal
-          title={`Close ${acting.period.name}`}
-          note="No posting dated in this period will be accepted after closing."
+        <ClosePeriodModal
+          period={acting.period}
           onClose={() => setActing(null)}
-          onSubmit={async (reason) => {
-            await api(`/core/fiscal-periods/${acting.period.id}/close`, { method: 'POST', body: { reason } });
+          onClosed={async () => {
             void message.success(`${acting.period.name} closed`);
             await qc.invalidateQueries({ queryKey: ['fiscal-periods'] });
           }}
@@ -103,6 +101,69 @@ export function FiscalPeriodsPage() {
         }}
       />
     </>
+  );
+}
+
+const blockerNames: Record<string, string> = {
+  GRN: 'Goods receipt', VENDOR_INVOICE: 'Vendor invoice', VENDOR_PAYMENT: 'Vendor payment',
+  SALES_INVOICE: 'Sales invoice', TOLL_INVOICE: 'Toll invoice', CREDIT_NOTE: 'Credit note',
+  CUSTOMER_RECEIPT: 'Customer receipt', JOURNAL: 'Journal voucher', PROD_ORDER: 'Open batch with WIP',
+};
+
+function ClosePeriodModal({ period, onClose, onClosed }: { period: FiscalPeriodDto; onClose(): void; onClosed(): Promise<void> }) {
+  const [form] = Form.useForm<{ reason: string }>();
+  const [acknowledgedVersion, setAcknowledgedVersion] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const path = `/core/fiscal-periods/${period.id}`;
+  const checklist = useQuery({
+    queryKey: ['fiscal-periods', period.id, 'checklist'],
+    queryFn: () => api<PeriodCloseChecklist>(`${path}/checklist`),
+    refetchOnMount: 'always',
+  });
+  const data = checklist.data;
+  const blocked = !!data?.blockers.length;
+  const acknowledged = !!data && data.version === acknowledgedVersion;
+  async function close({ reason }: { reason: string }) {
+    if (!data) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await api(`${path}/close`, { method: 'POST', body: { reason, acknowledged, checklistVersion: data.version } });
+      await onClosed();
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+      setAcknowledgedVersion(undefined);
+      await checklist.refetch();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal open width={800} title={`Close ${period.name}`} onCancel={onClose} onOk={() => form.submit()}
+      okText="Close period" confirmLoading={busy} okButtonProps={{ danger: true,
+        disabled: !data || checklist.isFetching || checklist.isError || (blocked && !acknowledged) }}>
+      {checklist.isError && <Alert showIcon type="error" message={errorText(checklist.error)} />}
+      {error && <Alert showIcon type="error" message={error} />}
+      <Table<PeriodCloseBlocker> loading={checklist.isFetching} dataSource={data?.blockers ?? []}
+        size="small" rowKey={(row) => `${row.kind}:${row.id}`} pagination={{ pageSize: 12 }}
+        locale={{ emptyText: 'No period close blockers' }} columns={[
+          { title: 'Type', render: (_, row) => blockerNames[row.kind] ?? row.kind },
+          { title: 'Document', dataIndex: 'docNo' },
+          { title: 'Date', render: (_, row) => formatDate(row.date) },
+          { title: 'Status', render: (_, row) => <StatusTag status={row.status} /> },
+          { title: 'WIP (PKR)', render: (_, row) => row.wip === null ? '' : formatDecimal(row.wip, 2), align: 'right' },
+        ]} />
+      {blocked && <Checkbox checked={acknowledged} onChange={(event) => setAcknowledgedVersion(event.target.checked ? data?.version : undefined)}>
+        I acknowledge the listed blockers.
+      </Checkbox>}
+      <Form form={form} layout="vertical" onFinish={close} style={{ marginTop: 16 }}>
+        <Form.Item name="reason" label="Reason for closing" rules={[{ required: true, whitespace: true, min: 3 }]}>
+          <Input.TextArea rows={2} maxLength={500} />
+        </Form.Item>
+      </Form>
+    </Modal>
   );
 }
 

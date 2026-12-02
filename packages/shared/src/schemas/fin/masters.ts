@@ -31,6 +31,7 @@ export const FinListQuery = z.object({
   active: z.enum(['active', 'inactive', 'all']).default('all'),
   /** Accounts: filter by type. */
   accountType: z.enum(AccountType).optional(),
+  manualPosting: z.literal('true').optional(),
   /** Posting rules: filter by event. */
   event: z.enum(PostingEvent).optional(),
 });
@@ -67,6 +68,7 @@ export interface AccountDto extends Stamped {
   type: AccountType;
   parentId: string | null;
   isPostable: boolean;
+  isControl: boolean;
   isPlaceholder: boolean;
   isActive: boolean;
 }

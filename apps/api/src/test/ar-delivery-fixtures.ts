@@ -6,11 +6,11 @@ import { systemContext, withTransaction } from '../db/client';
 import { batchReleaseFixture } from './batch-release-fixtures';
 import { createTestUser, TEST_PASSWORD } from './factories';
 
-type Role = 'se' | 'sm' | 'sm2' | 'sk' | 'wm' | 'ar' | 'fm' | 'qa' | 'arsm' | 'admin';
+type Role = 'acct' | 'se' | 'sm' | 'sm2' | 'sk' | 'wm' | 'ar' | 'fm' | 'qa' | 'arsm' | 'admin';
 const roleSets: Record<Role, string[]> = {
   se: ['SALES_EXECUTIVE'], sm: ['SALES_MANAGER'], sm2: ['SALES_MANAGER'], sk: ['STOREKEEPER'],
   wm: ['WAREHOUSE_MANAGER'], ar: ['AR_OFFICER'], fm: ['FINANCE_MANAGER'], qa: ['QA_MANAGER'],
-  arsm: ['AR_OFFICER', 'SALES_MANAGER'], admin: ['SYSTEM_ADMIN'],
+  arsm: ['AR_OFFICER', 'SALES_MANAGER'], admin: ['SYSTEM_ADMIN'], acct: ['ACCOUNTANT'],
 };
 const app = createApp();
 const people = new Map<Role, { id: string; token: string }>();
@@ -61,7 +61,9 @@ export async function arCustomer(limit: string, toll = false) {
   });
 }
 
-export async function arProductFixture(options: { price: string; taxRate: string; placeholder?: boolean; qty?: string; tollCustomerId?: string; albertMaterialCost?: string; priceCustomerId?: string }) {
+export async function arProductFixture(options: { price: string; taxRate: string; placeholder?: boolean; qty?: string; tollCustomerId?: string; albertMaterialCost?: string; priceCustomerId?: string;
+  afterMaterialIssue?: (orderId: string) => Promise<void>;
+}) {
   const serial = ++sequence;
   const loc = await withTransaction(systemContext('AR test warehouse master'), async (tx) => {
     const warehouse = (await tx.execute<{ id: string }>(sql`INSERT INTO master.warehouses(code,name)
@@ -79,6 +81,7 @@ export async function arProductFixture(options: { price: string; taxRate: string
   const batch = await batchReleaseFixture({
     locationId: loc.ready, quantity: options.qty ?? '5000', value: options.tollCustomerId ? '0' : '1000',
     customerId: options.tollCustomerId, fgTaxCodeId: String(tax.body.id), albertMaterialCost: options.albertMaterialCost,
+    afterMaterialIssue: options.afterMaterialIssue,
   });
   const data = await withTransaction(systemContext('Read AR test product'), async (tx) => (
     await tx.execute<{ itemId: string; uomId: string; productId: string }>(sql`
