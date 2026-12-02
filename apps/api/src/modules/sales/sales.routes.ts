@@ -5,6 +5,11 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
+  CancelDeliveryRequest,
+  CreateDeliveryRequest,
+  DispatchDeliveryRequest,
+  PickDeliveryRequest,
+  ReceiveReturnRequest,
   CreateQuotationRequest,
   CreateSalesOrderRequest,
   FormulaCostQuery,
@@ -20,6 +25,7 @@ import { asyncHandler, authOf } from '../../core/auth/middleware';
 import { idempotent } from '../../core/idempotency/idempotency';
 import * as quotations from './quotations.service';
 import * as orders from './orders.service';
+import * as deliveries from './deliveries.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -67,4 +73,53 @@ r.patch('/orders/:id', ORDERS, asyncHandler(async (req, res) => {
 r.post('/orders/:id/confirm', ORDERS, once, asyncHandler(async (req, res) => { res.json(await orders.confirmSalesOrder(authOf(req), idOf(req))); }));
 r.post('/orders/:id/cancel', ORDERS, once, asyncHandler(async (req, res) => {
   res.json(await orders.cancelSalesOrder(authOf(req), idOf(req), SalesOrderCancelRequest.parse(req.body).reason));
+}));
+
+const DeliverySearch = z.object({ search: z.string().trim().max(80).optional(), dispatched: z.literal('true').optional() });
+const FG_VIEW = requirePermission(deliveries.DELIVERY_VIEW);
+const FG_MANAGE = requirePermission(deliveries.DELIVERY_MANAGE);
+const DISPATCH = requirePermission(deliveries.DISPATCH);
+const posting = idempotent();
+r.get('/delivery-sources', FG_VIEW, asyncHandler(async (req, res) => {
+  res.json(await deliveries.deliverySources(authOf(req), DeliverySearch.parse(req.query).search));
+}));
+r.get('/delivery-sources/:id', FG_VIEW, asyncHandler(async (req, res) => {
+  res.json(await deliveries.deliverySource(authOf(req), idOf(req)));
+}));
+r.get('/deliveries', FG_VIEW, asyncHandler(async (req, res) => {
+  const { search, dispatched } = DeliverySearch.parse(req.query);
+  res.json(await deliveries.listDeliveries(authOf(req), search, dispatched === 'true'));
+}));
+r.get('/deliveries/:id', FG_VIEW, asyncHandler(async (req, res) => {
+  res.json(await deliveries.getDelivery(authOf(req), idOf(req)));
+}));
+r.post('/deliveries', FG_MANAGE, asyncHandler(async (req, res) => {
+  res.status(201).json(await deliveries.createDelivery(authOf(req), CreateDeliveryRequest.parse(req.body)));
+}));
+r.get('/deliveries/:id/pick-proposal', FG_VIEW, asyncHandler(async (req, res) => {
+  res.json(await deliveries.proposedPicks(authOf(req), idOf(req)));
+}));
+r.post('/deliveries/:id/pick', FG_MANAGE, asyncHandler(async (req, res) => {
+  res.json(await deliveries.pickDelivery(authOf(req), idOf(req), PickDeliveryRequest.parse(req.body)));
+}));
+r.post('/deliveries/:id/cancel', FG_MANAGE, asyncHandler(async (req, res) => {
+  res.json(await deliveries.cancelDelivery(authOf(req), idOf(req), CancelDeliveryRequest.parse(req.body).reason));
+}));
+r.post('/deliveries/:id/dispatch', DISPATCH, posting, asyncHandler(async (req, res) => {
+  res.json(await deliveries.dispatchDelivery(authOf(req), idOf(req), DispatchDeliveryRequest.parse(req.body), {
+    ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null,
+  }));
+}));
+r.get('/deliveries/:id/note/pdf', FG_VIEW, asyncHandler(async (req, res) => {
+  const { bytes, fileName } = await deliveries.deliveryNote(authOf(req), idOf(req));
+  res.attachment(fileName).type('application/pdf').send(bytes);
+}));
+r.get('/return-locations', FG_VIEW, asyncHandler(async (req, res) => {
+  res.json(await deliveries.returnLocations(authOf(req)));
+}));
+r.get('/returns', FG_VIEW, asyncHandler(async (req, res) => {
+  res.json(await deliveries.listReturns(authOf(req)));
+}));
+r.post('/deliveries/:id/returns', FG_MANAGE, posting, asyncHandler(async (req, res) => {
+  res.status(201).json(await deliveries.receiveReturn(authOf(req), idOf(req), ReceiveReturnRequest.parse(req.body)));
 }));

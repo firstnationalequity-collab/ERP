@@ -36,6 +36,7 @@ import { checkMrp, priceOn } from '../masters/catalog.service';
 import { rateOn } from '../finance/rates.service';
 import { assertQualityAgreementsOf, assertSalesCustomer, assertSalesProducts, assertSalesUnit, priceListCodes, salesCustomers, salesProducts, uomCodes } from '../masters/sales-refs.service';
 import * as repo from './sales.repo';
+import { hasOpenDelivery } from './deliveries.repo';
 
 export const SALES_ORDER_TABLE = 'sales.sales_orders';
 /** Approval matrix doc type (seed DEFAULT_APPROVAL_RULES; architecture §3 "Sales order over credit limit"). */
@@ -54,6 +55,9 @@ export const SalesOrderMoves = defineTransitions<SalesOrderStatus>({
     { from: 'ON_CREDIT_HOLD', to: 'DRAFT', permission: 'sales.order.credit_override', reasonRequired: true },
     { from: 'DRAFT', to: 'CANCELLED', permission: 'sales.order.manage', reasonRequired: true },
     { from: 'ON_CREDIT_HOLD', to: 'CANCELLED', permission: 'sales.order.manage', reasonRequired: true },
+    { from: 'CONFIRMED', to: 'PARTIALLY_DELIVERED', permission: 'fg.gatepass.approve' },
+    { from: 'CONFIRMED', to: 'DELIVERED', permission: 'fg.gatepass.approve' },
+    { from: 'PARTIALLY_DELIVERED', to: 'DELIVERED', permission: 'fg.gatepass.approve' },
     { from: 'CONFIRMED', to: 'CANCELLED', permission: 'sales.order.manage', reasonRequired: true },
   ],
 });
@@ -467,6 +471,9 @@ export async function cancelSalesOrder(auth: AuthContext, id: string, reason: st
     const lines = await repo.salesOrderLinesOf(tx, [id]);
     if (lines.some((l) => !D(l.dispatchedQty).isZero())) {
       throw new AppError('INVALID_TRANSITION', `Sales order ${row.docNo} has dispatches and cannot be cancelled`);
+    }
+    if (await hasOpenDelivery(tx, id)) {
+      throw new AppError('INVALID_TRANSITION', 'Cancel the open delivery orders before cancelling this sales order');
     }
     if (row.status === 'ON_CREDIT_HOLD') await cancelApproval(tx, auth, SALES_ORDER_TABLE, id, reason);
     await transition(tx, SalesOrderMoves, { entityId: id, to: 'CANCELLED', actor: auth, reason });

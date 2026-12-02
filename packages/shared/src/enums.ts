@@ -111,12 +111,15 @@ export const SalesOrderStatus = [
   'DRAFT',
   'ON_CREDIT_HOLD',
   'CONFIRMED',
-  'PARTIALLY_DISPATCHED',
-  'DISPATCHED',
+  'PARTIALLY_DELIVERED',
+  'DELIVERED',
   'CLOSED',
   'CANCELLED',
 ] as const;
 export type SalesOrderStatus = (typeof SalesOrderStatus)[number];
+
+export const DeliveryStatus = ['DRAFT', 'PICKED', 'DISPATCHED', 'CANCELLED'] as const;
+export type DeliveryStatus = (typeof DeliveryStatus)[number];
 
 export const PurchaseOrderStatus = [
   'DRAFT',

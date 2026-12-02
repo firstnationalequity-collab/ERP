@@ -194,7 +194,9 @@ export async function fefoLots(
         eq(lots.itemId, f.itemId),
         eq(lots.status, f.status),
         sql`(${lots.expiryDate} IS NULL OR ${lots.expiryDate} > ${f.asOf}::date)`,
-        sql`(${lots.retestDate} IS NULL OR ${lots.retestDate} > ${f.asOf}::date)`,
+        f.status === 'RELEASED'
+          ? sql`(${lots.source} <> 'PRODUCTION_OUTPUT' OR ${lots.batchClosedAt} IS NOT NULL)`
+          : sql`(${lots.retestDate} IS NULL OR ${lots.retestDate} > ${f.asOf}::date)`,
         owner,
         sql`EXISTS (SELECT 1 FROM inv.stock_balances b WHERE b.lot_id = ${lots.id} AND b.qty > 0)`,
       ),

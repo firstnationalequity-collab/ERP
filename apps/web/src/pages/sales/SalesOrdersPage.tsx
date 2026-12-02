@@ -325,7 +325,7 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
               { title: 'Unit price', render: (_, l) => formatRate(l.unitPrice) },
               { title: 'Price from', render: (_, l) => (l.priceSource === 'QUOTATION' ? <Tag color="blue">Quotation</Tag> : <Tag>{l.priceListCode ?? 'Price list'}</Tag>) },
               { title: 'Amount', render: (_, l) => formatDecimal(l.lineAmount) },
-              { title: 'Dispatched', render: (_, l) => formatDecimal(l.dispatchedQty, 4) },
+              { title: 'Delivered', render: (_, l) => formatDecimal(l.dispatchedQty, 4) },
             ]}
           />
           <ESignModal

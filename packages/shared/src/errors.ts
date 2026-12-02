@@ -50,6 +50,7 @@ export const ErrorCodes = [
   'LOT_EMPTY',
   'LOT_VALUE_NEGATIVE',
   'RETURN_EXCEEDS_DISPATCH',
+  'DELIVERY_EXCEEDS_OPEN',
   'CUSTOMER_NOT_ACTIVE',
   /** A lot disposal (DESTROY / RETURN_TO_VENDOR, → DESTROYED / RETURNED) without a valid QA witness signature (0020). */
   'WITNESS_REQUIRED',

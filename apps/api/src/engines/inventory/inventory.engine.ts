@@ -835,11 +835,43 @@ export interface ReserveInput extends DocumentRef {
 
 /** Holds stock of an APPROVED lot for a document line (rule 2). Never more than the lot's free stock. */
 export async function reserve(tx: Tx, actor: Actor, input: ReserveInput): Promise<Reservation> {
+  if (input.refDocType === 'DELIVERY_ORDER') throw new AppError('VALIDATION_FAILED', 'Use delivery picking to reserve finished goods');
+  return reserveStock(tx, actor, input);
+}
+
+/** Only a recorded delivery pick can reserve RELEASED finished goods. */
+export async function reserveDeliveryPick(tx: Tx, actor: Actor, input: ReserveInput & { itemId: string; ownerCustomerId: string | null }): Promise<Reservation> {
+  if (input.refDocType !== 'DELIVERY_ORDER' || !actor.permissions.has('fg.delivery.manage')) {
+    throw new AppError('FORBIDDEN', 'Only delivery picking can reserve finished goods');
+  }
+  return reserveStock(tx, actor, input, input);
+}
+
+export async function assertDeliveryLot(tx: Tx, companyId: string, lotId: string, itemId: string, ownerCustomerId: string | null): Promise<Lot> {
+  const lot = await lockLotOrFail(tx, companyId, lotId);
+  if (lot.ownerCustomerId !== ownerCustomerId) {
+    throw new AppError('VALIDATION_FAILED', 'The picked lot has the wrong owner', { lotId });
+  }
+  if (lot.itemId !== itemId || (await stockItem(tx, companyId, lot.itemId)).type !== 'FG') {
+    throw new AppError('VALIDATION_FAILED', 'The picked lot must match the finished-goods line');
+  }
+  if (lot.source === 'PRODUCTION_OUTPUT' && !lot.batchClosedAt) {
+    throw new AppError('BATCH_NOT_CLOSED', 'Close the batch before picking', { lotId });
+  }
+  assertLotAllows('DISPATCH', lot, undefined, companyToday());
+  return lot;
+}
+
+async function reserveStock(
+  tx: Tx, actor: Actor, input: ReserveInput, delivery?: { itemId: string; ownerCustomerId: string | null },
+): Promise<Reservation> {
   assertQty(input.qty);
   assertDocument(input);
-  const lot = await lockLotOrFail(tx, actor.companyId, input.lotId);
-  assertNotExpired(lot, companyToday(), true, 'reserved');
-  if (lot.status !== 'APPROVED') {
+  const lot = delivery
+    ? await assertDeliveryLot(tx, actor.companyId, input.lotId, delivery.itemId, delivery.ownerCustomerId)
+    : await lockLotOrFail(tx, actor.companyId, input.lotId);
+  assertNotExpired(lot, companyToday(), !delivery, 'reserved');
+  if (!delivery && lot.status !== 'APPROVED') {
     throw new AppError('LOT_NOT_APPROVED', `Lot ${lot.lotNo} is ${lot.status}; only APPROVED lots are reserved`, { lotId: lot.id, status: lot.status });
   }
   const onHand = sum((await repo.lockBalances(tx, lot.id)).map((b) => b.qty));

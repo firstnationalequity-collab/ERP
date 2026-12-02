@@ -33,7 +33,7 @@ pnpm monorepo, TypeScript strict everywhere.
    - Lots are created by the system in their starting status: lots are created in QUARANTINE, or APPROVED when the item does not require QC (item `qc_required`, at GRN); HOLD for return lots.
    - Expired lots are moved to REJECTED by QC (material) or QA (FG/return) before disposal. Once a lot is APPROVED or RELEASED its expiry is never changed; before that, only a QC Manager correction of a data-entry error (e-signature, reason, CoA attached) may change mfg/expiry/retest dates.
    - No other role, including CEO and admin, can change a lot or batch status.
-2. Issue/reserve only APPROVED lots; dispatch only RELEASED FG lots. Check in the service AND in the DB.
+2. Issue/reserve materials only from APPROVED lots; reserve and dispatch finished goods only from RELEASED FG lots. Check in the service AND in the DB.
 3. No negative stock (CHECK constraint on `inv.stock_balances`).
 4. Posted documents are immutable. Corrections are reversal documents. Never UPDATE/DELETE posted rows.
 5. Every stock movement and invoice posts to the GL in the SAME transaction via `engines/posting`.

@@ -430,7 +430,9 @@ export async function postStockJournal(tx: Tx, actor: Actor, input: StockJournal
   }
   const event = oneEvent(movements);
   const { doc, date } = oneDocumentAndDate(movements);
-  const key = postingKey(event, input.key);
+  const key = event === 'DISPATCH' && doc.refDocType === 'DELIVERY_ORDER'
+    ? 'fg.gatepass.approve'
+    : postingKey(event, input.key);
   const other = input.otherLines ?? [];
   if (other.some((l) => l.role === 'INVENTORY')) {
     throw new AppError('VALIDATION_FAILED', 'Inventory lines come only from the movements');
