@@ -120,6 +120,8 @@ export const Permissions = {
   // finance
   'fin.view': view('View journals, invoices, receipts, payments, ledgers'),
   'fin.journal.manage': action('Journal vouchers'),
+  'fin.journal.approve': action('Approve manual journals'),
+  'fin.journal.reverse': action('Reverse manual journals'),
   'fin.invoice.manage': action('Sales and vendor invoices'),
   'fin.receipt.manage': action('Customer receipts'),
   'fin.receipt.reverse': action('Reverse posted customer receipts'),

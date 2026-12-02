@@ -2,6 +2,8 @@
 // PLACEHOLDER accounts and rules are confirmed by Finance with a separate "Confirm" action; a confirmed one never
 // goes back to placeholder (DB guard 0012). Journals are written only by the posting engine (rule 5).
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { JournalActions, ManualJournalForm } from './ManualJournal';
 import { App, Button, DatePicker, Descriptions, Drawer, Table, Tag, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import type { Dayjs } from 'dayjs';
@@ -203,12 +205,15 @@ export function PostingRulesPage() {
 
 export function JournalsPage() {
   const [range, setRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [search, setSearch] = useSearchParams();
+  const openId = search.get('id');
+  const setOpenId = (id: string | null) => setSearch(id ? { id } : {});
+  const [creating, setCreating] = useState(false);
+  const { can } = useAuth();
   return (
     <>
-      <PageHeader title="Journals">
-        Every journal the system has posted. Journals are never edited: a correction is a reversing journal.
-      </PageHeader>
+      <PageHeader title="Journals" extra={can('fin.journal.manage') && <Button type="primary" onClick={() => setCreating(true)}>New journal voucher</Button>} />
+      {creating && <ManualJournalForm onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpenId(id); }} />}
       <DataTable<JournalEntryDto>
         title="Journals"
         path="/fin/journals"
@@ -249,6 +254,7 @@ function JournalDrawer({ id, onOpen, onClose }: { id: string; onOpen(id: string)
           <Descriptions size="small" column={2} bordered>
             <Descriptions.Item label="Date">{formatDate(j.entryDate)}</Descriptions.Item>
             <Descriptions.Item label="Status"><StatusTag status={j.status} /></Descriptions.Item>
+            {j.approvalStatus && <Descriptions.Item label="Approval"><StatusTag status={j.approvalStatus} /></Descriptions.Item>}
             <Descriptions.Item label="Event">{j.event ? label(j.event) : 'Manual'}</Descriptions.Item>
             <Descriptions.Item label="Source">{j.sourceId ? `${j.sourceType} #${j.sourceId}` : j.sourceType}</Descriptions.Item>
             <Descriptions.Item label="Narration" span={2}>{j.narration}</Descriptions.Item>
@@ -261,6 +267,7 @@ function JournalDrawer({ id, onOpen, onClose }: { id: string; onOpen(id: string)
               </Descriptions.Item>
             )}
           </Descriptions>
+          {j.sourceType === 'MANUAL' && <JournalActions journal={j} />}
           <Table<JournalLineDto>
             style={{ marginTop: 16 }}
             rowKey="id"

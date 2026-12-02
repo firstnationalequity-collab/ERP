@@ -145,11 +145,12 @@ export async function countJournalEntries(q: Queryable, where: SQL | undefined):
   const [row] = await q.select({ n: count() }).from(journalEntries).where(where);
   return row?.n ?? 0;
 }
-export async function findJournalEntry(q: Queryable, companyId: string, id: string): Promise<JournalEntryRow | undefined> {
-  const [row] = await q
+export async function findJournalEntry(q: Queryable, companyId: string, id: string, lock = false): Promise<JournalEntryRow | undefined> {
+  const query = q
     .select({ entry: journalEntries, total: totalOf })
     .from(journalEntries)
     .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, id)));
+  const [row] = await (lock ? query.for('update') : query);
   return row ? { ...row.entry, total: row.total } : undefined;
 }
 export async function journalLinesOf(q: Queryable, entryId: string): Promise<JournalLineRow[]> {

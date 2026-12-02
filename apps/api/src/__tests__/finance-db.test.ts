@@ -46,9 +46,9 @@ function draft(lines: [string, string, string][], date = '2026-11-18', extra: { 
   return tx(fm, async () => {
     seq += 1;
     const id = await one(
-      `INSERT INTO fin.journal_entries (doc_no, entry_date, source_type, narration, status, reversal_of)
-       VALUES ($1, $2, 'MANUAL', 'test', 'DRAFT', $3) RETURNING id`,
-      [`JV-T-${seq}`, date, extra.reversalOf ?? null],
+      `INSERT INTO fin.journal_entries (doc_no, entry_date, source_type, source_id, event, narration, status, reversal_of)
+       VALUES ($1, $2, 'DB_TEST', $3, 'GRN_RECEIPT', 'test', 'DRAFT', $4) RETURNING id`,
+      [`SJ-T-${seq}`, date, seq, extra.reversalOf ?? null],
     );
     await history('fin.journal_entries', id, null, 'DRAFT', fm);
     let n = 0;

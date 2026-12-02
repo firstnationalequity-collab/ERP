@@ -67,6 +67,7 @@ export interface AccountDto extends Stamped {
   type: AccountType;
   parentId: string | null;
   isPostable: boolean;
+  isControl: boolean;
   isPlaceholder: boolean;
   isActive: boolean;
 }

@@ -21,6 +21,8 @@ import {
   ExchangeRateQuery,
   FinListQuery,
   JournalListQuery,
+  CreateManualJournal,
+  ReverseManualJournal,
   MasterActionRequest,
   SetExchangeRateRequest,
   UpdateAccountRequest,
@@ -110,6 +112,19 @@ r.get('/journals', VIEW_JOURNALS, asyncHandler(async (req, res) => {
   res.json(await journals.listJournals(authOf(req), JournalListQuery.parse(req.query)));
 }));
 r.get('/journals/:id', VIEW_JOURNALS, asyncHandler(async (req, res) => { res.json(await journals.getJournal(authOf(req), idOf(req))); }));
+const MANAGE_JOURNALS = requirePermission('fin.journal.manage');
+r.post('/manual-journals', MANAGE_JOURNALS, asyncHandler(async (req, res) => {
+  res.status(201).json(await journals.create(authOf(req), CreateManualJournal.parse(req.body)));
+}));
+r.post('/manual-journals/:id/submit', MANAGE_JOURNALS, asyncHandler(async (req, res) => {
+  res.json(await journals.submit(authOf(req), idOf(req)));
+}));
+r.post('/manual-journals/:id/post', MANAGE_JOURNALS, idempotent(), asyncHandler(async (req, res) => {
+  res.json(await journals.post(authOf(req), idOf(req)));
+}));
+r.post('/manual-journals/:id/reverse', requirePermission('fin.journal.reverse'), idempotent(), asyncHandler(async (req, res) => {
+  res.json(await journals.reverse(authOf(req), idOf(req), ReverseManualJournal.parse(req.body), signMeta(req)));
+}));
 
 // ---------------------------------------------------------------- exchange rates (owner 2026-11-25, Q4)
 // Read by Finance and Procurement; kept by the Finance Manager (fin.rate.manage).

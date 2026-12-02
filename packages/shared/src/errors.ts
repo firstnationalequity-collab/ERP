@@ -29,6 +29,7 @@ export const ErrorCodes = [
   /** Periods close in order (earliest OPEN first) and reopen in order (latest CLOSED first) (owner Q2/Q3, 0022). */
   'PERIOD_OUT_OF_ORDER',
   'JOURNAL_UNBALANCED',
+  'CONTROL_ACCOUNT',
   'TAX_RATE_NOT_CONFIRMED',
   'NUMBER_SERIES_MISSING',
   'APPROVAL_RULE_MISSING',

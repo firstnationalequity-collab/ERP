@@ -11,6 +11,8 @@ import type { Actor } from '../../../core/transition/transition';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { postJournal, reverseJournal, type JournalEntry } from '../../../engines/posting';
 
+import { randomUUID } from 'node:crypto';
+
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
 const tokens: Record<string, string> = {};
@@ -32,6 +34,7 @@ beforeAll(async () => {
     ['admin', ['SYSTEM_ADMIN']],
     ['store', ['STOREKEEPER']],
     ['fm', ['FINANCE_MANAGER']],
+    ['dual', ['ACCOUNTANT', 'FINANCE_MANAGER']],
   ] as const) {
     ids[who] = await createTestUser({ username: `j_${who}`, roleCodes: [...roleCodes] });
     const res = await request(app).post('/api/v1/core/auth/login').send({ username: `j_${who}`, password: TEST_PASSWORD });
@@ -105,5 +108,62 @@ describe('GET /fin/journals', () => {
       expect(res.status).toBe(404);
     }
     expect((await request(app).post('/api/v1/fin/journals').set('Authorization', `Bearer ${tokens.acc}`).send({})).status).toBe(404);
+  });
+});
+
+describe('manual journal vouchers', () => {
+  const post = (who: string, url: string, body = {}) => request(app).post(`/api/v1${url}`)
+    .set('Authorization', `Bearer ${tokens[who]}`).set('Idempotency-Key', randomUUID()).send(body);
+  const base = '/fin/manual-journals';
+  const sign = (meaning: 'APPROVED' | 'REVERSED') => ({ signature: { meaning, password: TEST_PASSWORD, reason: 'Confirmed journal test' } });
+  async function draft(debitCode = '5300', credit = '100.00') {
+    const { rows } = await client.query<{ id: string; code: string }>(
+      'SELECT id, code FROM fin.accounts WHERE code = ANY($1)', [[debitCode, '1110']],
+    );
+    const accounts = new Map(rows.map((row) => [row.code, row.id]));
+    return { date: '2026-11-18', narration: 'Manual adjustment', lines: [
+      { accountId: accounts.get(debitCode), debit: '100.00', credit: '0' },
+      { accountId: accounts.get('1110'), debit: '0', credit },
+    ] };
+  }
+
+  it('uses JV numbering and posts and reverses a separately approved journal with a signed mirror', async () => {
+    const created = await post('acc', base, await draft());
+    expect(created.status).toBe(201);
+    expect(created.body.docNo).toMatch(/^JV-2627-\d{5}$/);
+    const path = `${base}/${created.body.id}`;
+    expectError(await post('acc', `${path}/post`), 409, 'INVALID_TRANSITION');
+    const submitted = await post('acc', `${path}/submit`);
+    expect(submitted.body.approvalStatus).toBe('PENDING');
+    expect((await post('fm', `/core/approvals/${submitted.body.approvalId}/approve`, sign('APPROVED'))).status).toBe(200);
+    expect((await post('acc', `${path}/post`)).body.status).toBe('POSTED');
+    expectError(await post('acc', `${path}/reverse`, { ...sign('REVERSED'), date: '2026-12-02' }), 403, 'FORBIDDEN');
+    const reverse = await post('fm', `${path}/reverse`, { ...sign('REVERSED'), date: '2026-12-02' });
+    expect(reverse.body.status).toBe('REVERSED');
+    const mirror = await get('fm', `/fin/journals/${reverse.body.reversalId}`);
+    expect(mirror.body).toMatchObject({ reversalOf: created.body.id, lines: [
+      { debit: '0.00', credit: '100.00' }, { debit: '100.00', credit: '0.00' },
+    ] });
+  });
+
+  it('rejects unbalanced and control account vouchers', async () => {
+    expectError(await post('acc', base, await draft('5300', '99.00')), 422, 'JOURNAL_UNBALANCED');
+    for (const control of ['1210', '1310', '2110', '2120']) {
+      expectError(await post('acc', base, await draft(control)), 422, 'CONTROL_ACCOUNT');
+    }
+  });
+
+  it('rejects a closed period', async () => {
+    const period = await client.query<{ id: string }>("SELECT id FROM core.fiscal_periods WHERE status = 'OPEN' ORDER BY start_date LIMIT 1");
+    const id = period.rows[0]!.id;
+    expect((await post('fm', `/core/fiscal-periods/${id}/close`, { reason: 'Month close' })).status).toBe(200);
+    expectError(await post('acc', base, { ...await draft(), date: '2026-07-15' }), 422, 'PERIOD_CLOSED');
+  });
+
+  it('refuses approval by the creator even when they hold the Finance Manager role', async () => {
+    const created = await post('dual', base, await draft());
+    const submitted = await post('dual', `${base}/${created.body.id}/submit`);
+    expect(submitted.body.approvalStatus).toBe('PENDING');
+    expectError(await post('dual', `/core/approvals/${submitted.body.approvalId}/approve`, sign('APPROVED')), 403, 'SEGREGATION_OF_DUTIES');
   });
 });

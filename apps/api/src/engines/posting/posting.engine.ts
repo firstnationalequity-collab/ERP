@@ -17,6 +17,10 @@
 // the business action the journal belongs to (JournalPostingKeys). System journals take the SJ series and name
 // their source document and event (0013); the database re-checks balance, open period (rule 11), immutability
 // and the reversal mirror (0012, 0013).
+import { and, eq, inArray } from 'drizzle-orm';
+import { accounts } from '../../db/schema/fin';
+import { assertPeriodOpen } from '../../core/settings/periods.service';
+import type { SignatureRecord } from '../../core/esign/esign.service';
 import { Decimal } from 'decimal.js';
 import {
   PostingEventRoles,
@@ -166,7 +170,8 @@ function journalMap(key: PermissionKey): TransitionMap<PostingStatus> {
       moves: [
         { from: null, to: 'DRAFT', permission: key },
         { from: 'DRAFT', to: 'POSTED', permission: key },
-        { from: 'POSTED', to: 'REVERSED', permission: key, reasonRequired: true },
+        { from: 'POSTED', to: 'REVERSED', permission: key, reasonRequired: true,
+          ...(key === 'fin.journal.reverse' ? { esign: ['REVERSED'] as const } : {}) },
       ],
     });
     journalMaps.set(key, map);
@@ -346,6 +351,14 @@ export interface ReverseInput {
 
 /** Mirror entry (sides swapped, same accounts, dimensions and tax codes); the original becomes REVERSED (rule 4). */
 export async function reverseJournal(tx: Tx, actor: Actor, input: ReverseInput): Promise<JournalEntry> {
+  return reverseEntry(tx, actor, input);
+}
+
+export function reverseManualJournal(tx: Tx, actor: Actor, input: ReverseInput, signature: SignatureRecord) {
+  return reverseEntry(tx, actor, input, signature);
+}
+
+async function reverseEntry(tx: Tx, actor: Actor, input: ReverseInput, signature?: SignatureRecord): Promise<JournalEntry> {
   assertDate(input.date);
   const reason = input.reason?.trim() ?? '';
   if (reason.length < 3) throw new AppError('VALIDATION_FAILED', 'Give the reason for the reversal (at least 3 characters)');
@@ -360,15 +373,18 @@ export async function reverseJournal(tx: Tx, actor: Actor, input: ReverseInput):
   if (original.event === 'ROUNDING_DIFFERENCE') {
     throw new AppError('VALIDATION_FAILED', `Journal ${original.docNo} sweeps paisa off an empty lot; it is never reversed`);
   }
-  if (original.event === null || original.sourceId === null) {
-    throw new AppError('VALIDATION_FAILED', 'Manual journal vouchers are reversed from the journal voucher screen (M8)');
+  if ((original.event === null) !== Boolean(signature)) {
+    throw new AppError('VALIDATION_FAILED', 'Use the reversal action for this journal type');
   }
-  const key = reversalKey(original.event, input.key);
+  if (signature && input.date < original.entryDate) {
+    throw new AppError('VALIDATION_FAILED', 'The reversal cannot predate the original journal');
+  }
+  const key = original.event === null ? 'fin.journal.reverse' : reversalKey(original.event, input.key);
   const map = journalMap(key);
   const lines = await repo.linesOf(tx, original.id);
 
   const reversal = await createDraft(tx, actor, map, {
-    docNo: await nextDocNo(tx, SYSTEM_JOURNAL_SERIES, input.date),
+    docNo: await nextDocNo(tx, original.event === null ? 'JV' : SYSTEM_JOURNAL_SERIES, input.date),
     entryDate: input.date,
     sourceType: original.sourceType,
     sourceId: original.sourceId,
@@ -395,7 +411,7 @@ export async function reverseJournal(tx: Tx, actor: Actor, input: ReverseInput):
     ),
   );
   await guarded(() => transition(tx, map, { entityId: reversal.id, to: 'POSTED', actor }));
-  await guarded(() => transition(tx, map, { entityId: original.id, to: 'REVERSED', actor, reason, alsoSet: { reversal_id: reversal.id } }));
+  await guarded(() => transition(tx, map, { entityId: original.id, to: 'REVERSED', actor, reason, signature, alsoSet: { reversal_id: reversal.id } }));
   return load(tx, reversal.id);
 }
 
@@ -662,11 +678,60 @@ async function post(tx: Tx, actor: Actor, key: PermissionKey, input: JournalInpu
   return load(tx, entry.id);
 }
 
+const MANUAL_MANAGE = 'fin.journal.manage';
+
+export async function createManualJournal(tx: Tx, actor: Actor, input: {
+  date: string; narration: string; lines: (LineDimensions & {
+    accountId: string; debit: string; credit: string; narration?: string;
+  })[];
+}): Promise<string> {
+  if (!actor.permissions.has(MANUAL_MANAGE)) throw new AppError('FORBIDDEN', 'Manual journal permission required');
+  assertDate(input.date);
+  await assertPeriodOpen(tx, input.date);
+  const lines = input.lines.map((line, i) => {
+    const debit = money(line.debit, i);
+    const credit = money(line.credit, i);
+    if (debit.isZero() === credit.isZero()) {
+      throw new AppError('VALIDATION_FAILED', `Line ${i + 1}: enter either a debit or a credit`);
+    }
+    return { ...line, debit: debit.toFixed(2), credit: credit.toFixed(2), lineNo: i + 1 };
+  });
+  const debits = Decimal.sum(0, ...lines.map((line) => line.debit));
+  const credits = Decimal.sum(0, ...lines.map((line) => line.credit));
+  if (lines.length < 2 || debits.isZero() || !debits.eq(credits)) {
+    throw new AppError('JOURNAL_UNBALANCED', 'Debits and credits must be equal and positive');
+  }
+  const ids = [...new Set(lines.map((line) => line.accountId))];
+  const chart = await tx.select().from(accounts)
+    .where(and(eq(accounts.companyId, actor.companyId), inArray(accounts.id, ids))).for('share');
+  if (chart.length !== ids.length || chart.some((account) => !account.isActive || !account.isPostable)) {
+    throw new AppError('VALIDATION_FAILED', 'Each line needs an active postable account');
+  }
+  if (chart.some((account) => account.isControl)) {
+    throw new AppError('CONTROL_ACCOUNT', 'Manual journals cannot post to control accounts');
+  }
+  const entry = await createDraft(tx, actor, journalMap(MANUAL_MANAGE), {
+    docNo: await nextDocNo(tx, 'JV', input.date), entryDate: input.date, narration: input.narration,
+    sourceType: 'MANUAL', sourceId: null, event: null, reversalOf: null,
+  });
+  await guarded(() => repo.insertLines(tx, lines.map((line) => ({ ...line, entryId: entry.id }))));
+  return entry.id;
+}
+
+export async function postManualJournal(tx: Tx, actor: Actor, id: string): Promise<void> {
+  const entry = await repo.lockEntry(tx, actor.companyId, id);
+  if (!entry || entry.sourceType !== 'MANUAL' || entry.reversalOf) {
+    throw new AppError('NOT_FOUND', 'Manual journal voucher not found');
+  }
+  await assertPeriodOpen(tx, entry.entryDate);
+  await guarded(() => transition(tx, journalMap(MANUAL_MANAGE), { entityId: id, to: 'POSTED', actor }));
+}
+
 async function createDraft(
   tx: Tx,
   actor: Actor,
   map: TransitionMap<PostingStatus>,
-  v: { docNo: string; entryDate: string; sourceType: string; sourceId: string; event: PostingEvent; narration: string; reversalOf: string | null },
+  v: { docNo: string; entryDate: string; sourceType: string; sourceId: string | null; event: PostingEvent | null; narration: string; reversalOf: string | null },
 ): Promise<repo.EntryRow> {
   // Permission first, so nothing is written for an actor without the key.
   const move = map.moves.find((m) => m.from === null)!;
