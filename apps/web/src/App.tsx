@@ -24,6 +24,8 @@ import { PriceLookupPage } from './pages/sales/PriceLookupPage';
 import { AccountsPage, CostCentersPage, JournalsPage, PostingRulesPage } from './pages/fin/FinancePages';
 import { ExchangeRatesPage } from './pages/fin/ExchangeRatesPage';
 import { CostRatesPage } from './pages/fin/CostRatesPage';
+import { ArDocumentsPage } from './pages/fin/ArDocumentsPage';
+import { ArReportsPage } from './pages/fin/ArReportsPage';
 import { PurchaseOrdersPage, RequisitionsPage } from './pages/purch/PurchasingPages';
 import { QuotationsPage } from './pages/sales/QuotationsPage';
 import { CustomerReturnsPage, DeliveriesPage } from './pages/sales/DeliveriesPage';
@@ -104,6 +106,11 @@ export function App() {
         <Route path="/qa/deviations" element={<RequirePermission anyOf={['qa.view']}><DeviationsPage /></RequirePermission>} />
         <Route path="/qa/batches" element={<RequirePermission anyOf={['qa.view']}><BatchReleasePage /></RequirePermission>} />
         <Route path="/fin/exchange-rates" element={<RequirePermission anyOf={['fin.view', 'purch.view']}><ExchangeRatesPage /></RequirePermission>} />
+        <Route path="/fin/sales-invoices" element={<RequirePermission anyOf={['fin.view']}><ArDocumentsPage key="sales-invoices" resource="sales-invoices" /></RequirePermission>} />
+        <Route path="/fin/credit-notes" element={<RequirePermission anyOf={['fin.view']}><ArDocumentsPage key="credit-notes" resource="credit-notes" /></RequirePermission>} />
+        <Route path="/fin/customer-receipts" element={<RequirePermission anyOf={['fin.view']}><ArDocumentsPage key="customer-receipts" resource="customer-receipts" /></RequirePermission>} />
+        <Route path="/fin/customer-ledger" element={<RequirePermission anyOf={['fin.report.view']}><ArReportsPage key="customer-ledger" report="customer-ledger" /></RequirePermission>} />
+        <Route path="/fin/ar-ageing" element={<RequirePermission anyOf={['fin.report.view']}><ArReportsPage key="ar-ageing" report="ar-ageing" /></RequirePermission>} />
         <Route path="/fin/cost-rates" element={<RequirePermission anyOf={['fin.view', 'prod.view']}><CostRatesPage /></RequirePermission>} />
         <Route path="/fin/journals" element={<RequirePermission anyOf={['fin.view']}><JournalsPage /></RequirePermission>} />
         <Route path="/fin/accounts" element={<RequirePermission anyOf={['fin.view', 'master.view']}><AccountsPage /></RequirePermission>} />
