@@ -98,11 +98,14 @@ async function fail(tx: Tx, actor: Actor, row: repo.FbrRow, error: FbrSubmission
   });
 }
 
-async function claim(job: Job, actor: Actor, runtime: FbrRuntime, now: Date): Promise<{ row: repo.FbrRow; payload: FbrPayload } | null> {
+type Claim = { kind: 'pdf'; documentId: string } | { kind: 'submit'; row: repo.FbrRow; payload: FbrPayload };
+
+async function claim(job: Job, actor: Actor, runtime: FbrRuntime, now: Date): Promise<Claim | null> {
   return withTransaction(txContext(actor), async (tx) => {
     let row = await repo.findSubmission(tx, job.companyId, job.id, true);
     const active = channel(runtime);
-    if (!row || !active || row.mode !== active.mode || row.connector !== active.connector || row.status === 'SUBMITTED') return null;
+    if (!row || !active || row.mode !== active.mode || row.connector !== active.connector) return null;
+    if (row.status === 'SUBMITTED') return { kind: 'pdf', documentId: row.documentId };
     if (row.dispatchedAt) {
       if (now.getTime() - row.dispatchedAt.getTime() >= CLAIM_TIMEOUT) {
         await fail(tx, actor, row, new FbrSubmissionError('Submission stopped before its outcome was recorded. Reconcile in PRAL before retrying.', 'unknown'), now);
@@ -120,7 +123,7 @@ async function claim(job: Job, actor: Actor, runtime: FbrRuntime, now: Date): Pr
       const originalFbrNo = original?.mode === row.mode && original?.connector === row.connector ? original.fbrInvoiceNo : null;
       const payload = await buildFbrPayload(tx, row, originalFbrNo);
       await repo.beginDispatch(tx, row.id, now, redactFbr(payload));
-      return { row, payload };
+      return { kind: 'submit', row, payload };
     } catch (error) {
       if (!(error instanceof FbrSubmissionError)) throw error;
       await fail(tx, actor, row, error, now);
@@ -135,6 +138,10 @@ export async function runFbrSubmission(job: Job, runtime = fbrRuntime, now = new
   if (!runtime.client || runtime.mode === 'off') return;
   const claimed = await claim(job, actor, runtime, now);
   if (!claimed) return;
+  if (claimed.kind === 'pdf') {
+    await refreshPdf(job, claimed.documentId);
+    return;
+  }
   let result: Awaited<ReturnType<NonNullable<FbrRuntime['client']>['submitInvoice']>>;
   try {
     result = await runtime.client.submitInvoice(claimed.payload);
@@ -158,10 +165,14 @@ export async function runFbrSubmission(job: Job, runtime = fbrRuntime, now = new
         error: null, next_attempt_at: null, dispatched_at: null },
     });
   });
+  await refreshPdf(job, claimed.row.documentId);
+}
+
+async function refreshPdf(job: Job, documentId: string) {
   try {
-    await ensureCurrentPdf(job.companyId, claimed.row.documentId);
+    await ensureCurrentPdf(job.companyId, documentId);
   } catch {
-    // Submission evidence is committed. Download can retry PDF generation without resubmitting to FBR.
-    logger.warn({ submissionId: job.id }, 'FBR PDF generation will be retried on download');
+    // The outbox also picks up submitted documents with a stale PDF, without making another HTTP call.
+    logger.warn({ submissionId: job.id }, 'FBR PDF generation will be retried');
   }
 }

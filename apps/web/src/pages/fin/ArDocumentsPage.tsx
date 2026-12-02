@@ -272,7 +272,7 @@ export function ArDocumentsPage({ resource }: { resource: Resource }) {
           </>}
           {row.status === 'PENDING_APPROVAL' && can('core.approval.inbox') && <Link to="/approvals">Open approval inbox</Link>}
           {row.status === 'POSTED' && can(config.reverse) && <Button danger onClick={() => setConfirm('reverse')}>Reverse</Button>}
-          {resource !== 'customer-receipts' && (row.status === 'POSTED' || row.status === 'REVERSED') && (
+          {(row.fileName || row.pdfVersions.length > 0) && (
             <Button onClick={async () => {
               try {
                 const blob = await apiBlob(`${path}/${row.id}/pdf`);
@@ -281,6 +281,17 @@ export function ArDocumentsPage({ resource }: { resource: Resource }) {
               } catch (err) { void message.error(errorText(err)); }
             }}>Download current PDF</Button>
           )}
+          {resource === 'credit-notes' && !row.pdfVersions.length && (row.status === 'POSTED' || row.status === 'REVERSED') &&
+            (can('fin.invoice.manage') || can('fin.fbr.retry')) && (
+              <Button loading={busy} onClick={async () => {
+                setBusy(true);
+                try {
+                  await api(`${path}/${row.id}/pdf`, { method: 'POST' });
+                  await detail.refetch();
+                } catch (err) { void message.error(errorText(err)); }
+                finally { setBusy(false); }
+              }}>Issue credit note PDF</Button>
+            )}
           {row.pdfVersions.filter((version) => version.status === 'SUPERSEDED').map((version) => (
             <Button key={version.id} onClick={async () => {
               try { saveBlob(await apiBlob(`${path}/${row.id}/pdf?versionId=${version.id}`), version.fileName); }

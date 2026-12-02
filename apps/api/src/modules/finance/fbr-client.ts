@@ -60,7 +60,8 @@ const responseSchema = z.object({
   validationResponse: z.object({
     statusCode: z.string(),
     status: z.string().optional(),
-    invoiceStatuses: z.array(z.object({ statusCode: z.string() })).nullish(),
+    error: z.string().nullish(),
+    invoiceStatuses: z.array(z.object({ statusCode: z.string(), error: z.string().nullish() })).nullish(),
   }).optional(),
 });
 
@@ -116,7 +117,9 @@ export class PralFbrClient implements FbrClient {
     }
     if (!result?.invoiceNumber && (validation?.statusCode === '01' ||
         validation?.status?.toLowerCase() === 'invalid' || validation?.invoiceStatuses?.some((line) => line.statusCode !== '00'))) {
-      throw new FbrSubmissionError('PRAL rejected the document. Review the recorded validation response.', 'rejected', raw);
+      const reason = (validation?.error?.trim() || validation?.invoiceStatuses?.find((line) => line.error?.trim())?.error)
+        ?.replace(/\s+/g, ' ').slice(0, 300);
+      throw new FbrSubmissionError(reason ? `PRAL rejected the document. ${reason}` : 'PRAL rejected the document.', 'rejected', raw);
     }
     if ([400, 401, 403, 404, 422].includes(response.status) && !result?.invoiceNumber) {
       throw new FbrSubmissionError(`PRAL refused the request (HTTP ${response.status})`, 'rejected', raw);

@@ -83,12 +83,15 @@ BEGIN
           (to_jsonb(OLD) - ARRAY['status', 'updated_at', 'updated_by']) THEN
       RAISE EXCEPTION 'POSTED_IMMUTABLE: PDF versions are append-only' USING ERRCODE = 'P0001';
     END IF;
-  ELSIF NEW.status <> 'CURRENT' OR NOT EXISTS (
+  ELSIF NEW.status <> 'CURRENT'
+     OR NEW.version <> 1 + coalesce((SELECT max(p.version) FROM fin.ar_pdf_versions p WHERE p.document_id = NEW.document_id), 0)
+     OR NOT EXISTS (
     SELECT FROM core.attachments a JOIN fin.ar_documents d ON a.record_id = d.id::text
       WHERE a.id = NEW.attachment_id AND a.company_id = NEW.company_id AND d.company_id = NEW.company_id
         AND d.id = NEW.document_id AND d.status IN ('POSTED', 'REVERSED')
         AND d.kind IN ('SALES_INVOICE', 'TOLL_INVOICE', 'CREDIT_NOTE')
-        AND a.record_table = 'fin.ar_documents' AND a.sha256 = NEW.sha256 AND a.file_name = NEW.file_name
+        AND a.record_table = 'fin.ar_documents' AND a.content_type = 'application/pdf'
+        AND a.sha256 = NEW.sha256 AND a.file_name = NEW.file_name
   ) OR (NEW.fbr_invoice_no IS NOT NULL AND NOT EXISTS (
     SELECT FROM fin.fbr_submissions s WHERE s.document_id = NEW.document_id AND s.status = 'SUBMITTED'
       AND s.fbr_invoice_no = NEW.fbr_invoice_no
@@ -100,3 +103,16 @@ END;
 $$;
 CREATE TRIGGER guard_ar_pdf_version BEFORE INSERT OR UPDATE ON fin.ar_pdf_versions
   FOR EACH ROW EXECUTE FUNCTION fin.guard_ar_pdf_version();
+
+CREATE FUNCTION fin.require_ar_pdf_successor() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.status = 'SUPERSEDED' AND NOT EXISTS (
+    SELECT FROM fin.ar_pdf_versions p WHERE p.document_id = NEW.document_id AND p.version = NEW.version + 1
+  ) THEN
+    RAISE EXCEPTION 'INVALID_TRANSITION: a superseded PDF requires its successor' USING ERRCODE = 'P0001';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER require_ar_pdf_successor AFTER UPDATE ON fin.ar_pdf_versions
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fin.require_ar_pdf_successor();

@@ -35,6 +35,10 @@ export async function due(q: Queryable, channel: Channel) {
     .where(and(eq(fbrSubmissions.mode, channel.mode), eq(fbrSubmissions.connector, channel.connector), or(
       sql`(${fbrSubmissions.dispatchedAt} IS NULL AND ${fbrSubmissions.nextAttemptAt} <= now())`,
       sql`${fbrSubmissions.dispatchedAt} < now() - interval '5 minutes'`,
+      sql`(${fbrSubmissions.status} = 'SUBMITTED' AND NOT EXISTS (
+        SELECT FROM fin.ar_pdf_versions p WHERE p.document_id = ${fbrSubmissions.documentId}
+          AND p.status = 'CURRENT' AND p.fbr_invoice_no = ${fbrSubmissions.fbrInvoiceNo}
+      ))`,
     )))
     .orderBy(fbrSubmissions.nextAttemptAt, fbrSubmissions.id).limit(100);
 }

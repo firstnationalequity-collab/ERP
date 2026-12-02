@@ -17,6 +17,7 @@ const moves = defineTransitions<ArPdfStatus>({ entityTable: 'fin.ar_pdf_versions
 ] });
 const onInvoicePost = defineTransitions<ArPdfStatus>({ ...moves, moves: [{ from: null, to: 'CURRENT', permission: 'fin.invoice.manage' }] });
 const onCreditPost = defineTransitions<ArPdfStatus>({ ...moves, moves: [{ from: null, to: 'CURRENT', permission: 'fin.credit_note.approve' }] });
+const onFinanceRequest = defineTransitions<ArPdfStatus>({ ...moves, moves: [{ from: null, to: 'CURRENT', permission: 'fin.fbr.retry' }] });
 
 export async function recordInitialPdf(tx: Tx, actor: Actor, doc: ar.ArRow, file: {
   fileName: string; attachmentId: string; sha256: string;
@@ -43,15 +44,15 @@ export async function renderArDocument(tx: Tx, doc: ar.ArRow, number: string | n
   return renderInvoice(tx, doc, customer, lines, number, original?.docNo);
 }
 
-export async function ensureCurrentPdf(companyId: string, documentId: string) {
-  const actor = systemActor(companyId);
+export async function ensureCurrentPdf(companyId: string, documentId: string, requestedBy?: AuthContext) {
+  const actor = requestedBy ?? systemActor(companyId);
   return withTransaction(txContext(actor), async (tx) => {
     const doc = await ar.document(tx, companyId, documentId, true);
     if (!doc || !['POSTED', 'REVERSED'].includes(doc.status) || doc.kind === 'CUSTOMER_RECEIPT') return;
     const [previous] = await repo.pdfVersions(tx, companyId, documentId);
     const submitted = await repo.forDocument(tx, companyId, documentId);
     const number = submitted?.fbrInvoiceNo ?? null;
-    if (previous && previous.fbrInvoiceNo === number) return previous;
+    if (previous && (requestedBy || previous.fbrInvoiceNo === number)) return previous;
     // Invoices created before FBR already have the original checksum and attachment in the posted record.
     if (!previous && doc.fileName && !number) return;
     const version = (previous?.version ?? 0) + 1;
@@ -62,7 +63,8 @@ export async function ensureCurrentPdf(companyId: string, documentId: string) {
     if (previous) await transition(tx, moves, { entityId: previous.id, actor, to: 'SUPERSEDED', reason: 'Recorded FBR number' });
     const row = await repo.insertPdf(tx, { documentId, version, status: 'CURRENT', attachmentId: file.id,
       fileName, sha256: file.sha256, fbrInvoiceNo: number });
-    await recordInitialStatus(tx, moves, { entityId: row.id, actor, to: 'CURRENT' });
+    const creation = requestedBy ? (requestedBy.permissions.has('fin.fbr.retry') ? onFinanceRequest : onInvoicePost) : moves;
+    await recordInitialStatus(tx, creation, { entityId: row.id, actor, to: 'CURRENT' });
     return row;
   });
 }
@@ -75,13 +77,13 @@ export async function pdfManifest(auth: AuthContext, id: string): Promise<ArPdfV
 
 export async function downloadArPdf(auth: AuthContext, id: string, kinds: readonly ArKind[], versionId?: string) {
   const doc = await ar.document(db, auth.companyId, id);
-  if (!doc || !kinds.includes(doc.kind as ArKind) || !['POSTED', 'REVERSED'].includes(doc.status)) {
+  if (!doc || !kinds.includes(doc.kind) || !['POSTED', 'REVERSED'].includes(doc.status)) {
     throw new AppError('NOT_FOUND', 'Post the document to issue its PDF');
   }
-  const version = versionId
-    ? (await repo.pdfVersions(db, auth.companyId, id)).find((row) => row.id === versionId)
-    : await ensureCurrentPdf(auth.companyId, id);
+  const versions = await repo.pdfVersions(db, auth.companyId, id);
+  const version = versionId ? versions.find((row) => row.id === versionId) : versions.find((row) => row.status === 'CURRENT');
   if (versionId && !version) throw new AppError('NOT_FOUND', 'PDF version not found');
+  if (!version && !doc.fileName) throw new AppError('NOT_FOUND', 'This document has no issued PDF');
   const attachmentId = version?.attachmentId ?? (await attachmentIdsOf(db, auth.companyId, TABLE, [id])).get(id);
   const checksum = version?.sha256 ?? doc.checksum;
   const fileName = version?.fileName ?? doc.fileName;

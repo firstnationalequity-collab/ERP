@@ -50,6 +50,7 @@ import * as costRates from './cost-rates.service';
 import * as ar from './ar.service';
 import { fbrRuntime } from './fbr-client';
 import { listFbr, retryFbr } from './fbr.service';
+import { ensureCurrentPdf, pdfManifest } from './ar-pdf-versions.service';
 import * as arReports from './ar-reports.service';
 import { idempotent } from '../../core/idempotency/idempotency';
 
@@ -243,9 +244,17 @@ for (const [resource, loadPdf] of [['sales-invoices', ar.invoicePdf], ['credit-n
     res.attachment(fileName).type('application/pdf').send(bytes);
   }));
 }
+r.post('/credit-notes/:id/pdf', requireAnyPermission('fin.invoice.manage', 'fin.fbr.retry'), asyncHandler(async (req, res) => {
+  const auth = authOf(req);
+  const id = idOf(req);
+  const credit = await ar.detail(auth, id, ['CREDIT_NOTE']);
+  if (credit.status !== 'POSTED' && credit.status !== 'REVERSED') throw new AppError('INVALID_TRANSITION', 'Post the credit note to issue a PDF');
+  await ensureCurrentPdf(auth.companyId, id, auth);
+  res.json(await pdfManifest(auth, id));
+}));
 r.get('/fbr-submissions', AR_VIEW, asyncHandler(async (req, res) => {
   res.json({ ...await listFbr(authOf(req), FbrListQuery.parse(req.query)),
-    mode: fbrRuntime.mode, connector: fbrRuntime.client?.connector ?? null });
+    mode: fbrRuntime.mode, connector: fbrRuntime.mode === 'off' ? null : fbrRuntime.client?.connector ?? null });
 }));
 r.post('/fbr-submissions/:id/retry', requirePermission('fin.fbr.retry'), asyncHandler(async (req, res) => {
   res.json(await retryFbr(authOf(req), idOf(req)));
