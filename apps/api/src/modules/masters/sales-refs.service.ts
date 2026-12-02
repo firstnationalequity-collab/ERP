@@ -1,7 +1,7 @@
 // Master data the sales module needs, exported so modules/sales never reads master tables itself
 // (CLAUDE.md "Modules talk to each other only through exported service functions"). Run inside the caller's
 // query or transaction; no permission checks here (the calling module's route did them).
-import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNull, or } from 'drizzle-orm';
 import type { PartyStatus } from '@albert/shared';
 import type { Queryable } from '../../db/client';
 import { AppError } from '../../core/errors';
@@ -15,6 +15,8 @@ export interface SalesCustomerRef {
   creditLimit: string;
   paymentTermsDays: number;
   isTollCustomer: boolean;
+  ntn: string | null;
+  strn: string | null;
 }
 
 export async function salesCustomers(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, SalesCustomerRef>> {
@@ -29,6 +31,8 @@ export async function salesCustomers(q: Queryable, companyId: string, ids: strin
       creditLimit: customers.creditLimit,
       paymentTermsDays: customers.paymentTermsDays,
       isTollCustomer: customers.isTollCustomer,
+      ntn: customers.ntn,
+      strn: customers.strn,
     })
     .from(customers)
     .where(and(eq(customers.companyId, companyId), inArray(customers.id, unique)));
@@ -48,6 +52,7 @@ export interface SalesProductRef {
   code: string;
   name: string;
   baseUomId: string;
+  taxCodeId: string | null;
   /** Item ACTIVE and product record active. */
   active: boolean;
   /** A contract (toll) product belongs to this customer; null = own product. */
@@ -65,6 +70,7 @@ export async function salesProducts(q: Queryable, companyId: string, itemIds: st
       code: items.code,
       name: items.name,
       baseUomId: items.baseUomId,
+      taxCodeId: items.taxCodeId,
       itemStatus: items.status,
       productActive: products.isActive,
       customerId: products.customerId,
@@ -81,6 +87,7 @@ export async function salesProducts(q: Queryable, companyId: string, itemIds: st
         code: r.code,
         name: r.name,
         baseUomId: r.baseUomId,
+        taxCodeId: r.taxCodeId,
         active: r.itemStatus === 'ACTIVE' && r.productActive,
         customerId: r.customerId,
         qualityAgreementSignedOn: r.qualityAgreementSignedOn,
@@ -194,4 +201,11 @@ export async function deliveryAddress(q: Queryable, companyId: string, customerI
 export async function activeDeliveryLocations(q: Queryable, companyId: string) {
   return q.select({ id: locations.id, code: locations.code, name: locations.name, isReturnsArea: locations.isReturnsArea })
     .from(locations).where(and(eq(locations.companyId, companyId), eq(locations.isActive, true))).orderBy(asc(locations.code));
+}
+
+export async function matchingSalesCustomers(q: Queryable, companyId: string, search: string): Promise<string[]> {
+  const pattern = `%${search}%`;
+  const rows = await q.select({ id: customers.id }).from(customers)
+    .where(and(eq(customers.companyId, companyId), or(ilike(customers.name, pattern), ilike(customers.code, pattern))));
+  return rows.map((row) => row.id);
 }

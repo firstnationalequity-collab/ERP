@@ -69,6 +69,8 @@ export async function batchReleaseFixture(o: {
   quantity: string;
   value: string;
   customerId?: string;
+  fgTaxCodeId?: string;
+  albertMaterialCost?: string;
   shelfLifeMonths?: number;
   batchSequence?: number;
   state?: 'IN_PROCESS' | 'AWAITING_QA' | 'RELEASED';
@@ -93,8 +95,8 @@ export async function batchReleaseFixture(o: {
     const code = `QA-${kind}-${serial}`;
     const id = await withTransaction(actorTx(warehouse.id), async (tx) => {
       const { rows } = await tx.execute<{ id: string }>(sql`
-        INSERT INTO master.items (code,name,type,category_id,base_uom_id,status,qc_required,shelf_life_months)
-        VALUES (${code},${code},${kind},${masters.category},${masters.uom},'DRAFT',false,${kind === 'FG' ? o.shelfLifeMonths ?? 24 : null}) RETURNING id`);
+        INSERT INTO master.items (code,name,type,category_id,base_uom_id,status,qc_required,shelf_life_months,tax_code_id)
+        VALUES (${code},${code},${kind},${masters.category},${masters.uom},'DRAFT',false,${kind === 'FG' ? o.shelfLifeMonths ?? 24 : null},${kind === 'FG' ? o.fgTaxCodeId ?? null : null}) RETURNING id`);
       await tx.execute(sql`INSERT INTO core.status_history (entity_table,entity_id,to_status,actor_id) VALUES ('master.items',${rows[0]!.id},'DRAFT',${warehouse.id})`);
       return rows[0]!.id;
     });
@@ -104,6 +106,7 @@ export async function batchReleaseFixture(o: {
     });
     return id;
   };
+  const supplier = o.customerId ? (o.albertMaterialCost === undefined ? 'CUSTOMER' : 'ALBERT') : null;
   const rawId = await item('RM');
   const fgId = await item('FG');
   const productId = await withTransaction(systemContext('QA release fixture product'), async (tx) => (
@@ -113,8 +116,8 @@ export async function batchReleaseFixture(o: {
   const rawLot = await withTransaction(actorTx(store.id), async (tx) => {
     const actor = { userId: store.id, companyId: '1', permissions: new Set(await permissionKeysForUser(tx, store.id)) };
     const lot = await createLot(tx, actor, {
-      itemId: rawId, source: 'GRN', lotNo: `QA-RM-LOT-${serial}`, unitCost: outputValue,
-      expiryDate: addDays(today, 730), ownerCustomerId: o.customerId,
+      itemId: rawId, source: 'GRN', lotNo: `QA-RM-LOT-${serial}`, unitCost: o.albertMaterialCost ?? outputValue,
+      expiryDate: addDays(today, 730), ownerCustomerId: supplier === 'CUSTOMER' ? o.customerId : undefined,
     });
     const receipt = await postMovement(tx, actor, {
       type: 'RECEIPT', lotId: lot.id, locationId: o.locationId, qty: '1', date: today, refDocType: 'GRN', refDocId: String(serial),
@@ -128,7 +131,7 @@ export async function batchReleaseFixture(o: {
     productId, batchSize: outputQty, batchUomId: masters.uom, yieldMinPct: '98', yieldMaxPct: '101',
   });
   await call('production', 'put', `/master/formulas/${formula.id}/lines`, {
-    lines: [{ itemId: rawId, qtyPerBatch: '1', uomId: masters.uom, ...(o.customerId ? { suppliedBy: 'CUSTOMER' } : {}) }],
+    lines: [{ itemId: rawId, qtyPerBatch: '1', uomId: masters.uom, ...(supplier ? { suppliedBy: supplier } : {}) }],
   });
   await call('production', 'put', `/master/formulas/${formula.id}/stages`, {
     stages: [{ name: 'Packing', lineClearanceRequired: false, ipcRequired: false }],

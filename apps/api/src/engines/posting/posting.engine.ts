@@ -55,6 +55,10 @@ export const JournalPostingKeys: Readonly<Partial<Record<PostingEvent, Permissio
   FG_COST_ADJUSTMENT: 'prod.batch.approve_close',
   DISPATCH: 'fg.dispatch.post',
   SALES_RETURN_RECEIPT: 'fg.delivery.manage',
+  SALES_INVOICE: 'fin.invoice.manage',
+  TOLL_INVOICE: 'fin.invoice.manage',
+  CREDIT_NOTE: 'fin.credit_note.approve',
+  CUSTOMER_RECEIPT: 'fin.receipt.manage',
   STOCK_ADJUSTMENT: 'inv.adjustment.approve',
   LOT_DESTROYED: 'inv.lot.dispose',
   LOT_RETURNED: 'inv.lot.dispose',
@@ -96,6 +100,10 @@ export const JournalReversalKeys: Readonly<Partial<Record<PostingEvent, Permissi
   GRN_RECEIPT: 'purch.grn.reverse',
   // Owner 2026-11-26 (task 5b): a Finance Manager reverses vendor invoices and payments.
   VENDOR_INVOICE: 'fin.invoice.reverse',
+  SALES_INVOICE: 'fin.invoice.reverse',
+  TOLL_INVOICE: 'fin.invoice.reverse',
+  CREDIT_NOTE: 'fin.credit_note.reverse',
+  CUSTOMER_RECEIPT: 'fin.receipt.reverse',
   VENDOR_PAYMENT: 'fin.payment.reverse',
   // Owner 2026-11-27: a Finance Manager reverses posted debit notes.
   VENDOR_DEBIT_NOTE: 'fin.debit_note.reverse',

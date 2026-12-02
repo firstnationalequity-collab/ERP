@@ -5,6 +5,13 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
+  ArCancel,
+  ArReportQuery,
+  ArReverse,
+  CreateArCredit,
+  CreateArInvoice,
+  CreateArReceipt,
+  type ArKind,
   CostRateQuery,
   CreateAccountRequest,
   CreateCostRateRequest,
@@ -29,6 +36,9 @@ import * as journals from './journals.service';
 import * as svc from './masters.service';
 import * as rates from './rates.service';
 import * as costRates from './cost-rates.service';
+import * as ar from './ar.service';
+import * as arReports from './ar-reports.service';
+import { idempotent } from '../../core/idempotency/idempotency';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -120,4 +130,65 @@ r.post('/cost-rates', requirePermission('fin.cost_rate.manage'), asyncHandler(as
 }));
 r.patch('/cost-rates/:id', requirePermission('fin.cost_rate.manage'), asyncHandler(async (req, res) => {
   res.json(await costRates.updateCostRate(authOf(req), idOf(req), UpdateCostRateRequest.parse(req.body)));
+}));
+
+const arListQuery = z.object({ search: z.string().trim().max(80).optional(), postedOnly: z.literal('true').optional() });
+const AR_VIEW = requirePermission('fin.view');
+const AR_REPORT = requirePermission('fin.report.view');
+const INVOICE = requirePermission(ar.INVOICE);
+const RECEIPT = requirePermission(ar.RECEIPT);
+const once = idempotent();
+const customerOfQuery = (req: Request) => IdParam.parse({ id: req.query.customerId }).id;
+const signMeta = (req: Request) => ({ ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null });
+
+r.get('/invoice-sources', AR_VIEW, asyncHandler(async (req, res) => {
+  res.json(await ar.invoiceSources(authOf(req), customerOfQuery(req)));
+}));
+r.get('/receipt-banks', AR_VIEW, asyncHandler(async (req, res) => { res.json(await ar.bankAccounts(authOf(req))); }));
+r.get('/receipt-proposal', AR_VIEW, asyncHandler(async (req, res) => {
+  res.json(await arReports.receiptProposal(authOf(req), customerOfQuery(req), ArReportQuery.parse(req.query).asOf));
+}));
+r.get('/customer-ledger', AR_REPORT, asyncHandler(async (req, res) => {
+  res.json(await arReports.customerLedger(authOf(req), customerOfQuery(req), ArReportQuery.parse(req.query).asOf));
+}));
+r.get('/ar-ageing', AR_REPORT, asyncHandler(async (req, res) => {
+  const { customerId, asOf } = ArReportQuery.parse(req.query);
+  res.json(await arReports.ageing(authOf(req), customerId, asOf));
+}));
+
+for (const { resource, kinds, manage, reverse } of [
+  { resource: 'sales-invoices', kinds: ar.invoiceKinds, manage: INVOICE, reverse: requirePermission('fin.invoice.reverse') },
+  { resource: 'credit-notes', kinds: ['CREDIT_NOTE'] as ArKind[], manage: INVOICE, reverse: requirePermission('fin.credit_note.reverse') },
+  { resource: 'customer-receipts', kinds: ['CUSTOMER_RECEIPT'] as ArKind[], manage: RECEIPT, reverse: requirePermission('fin.receipt.reverse') },
+]) {
+  r.get(`/${resource}`, AR_VIEW, asyncHandler(async (req, res) => { const query = arListQuery.parse(req.query); res.json(await ar.list(authOf(req), kinds, { search: query.search, postedOnly: query.postedOnly === 'true' })); }));
+  r.get(`/${resource}/:id`, AR_VIEW, asyncHandler(async (req, res) => { res.json(await ar.detail(authOf(req), idOf(req), kinds)); }));
+  r.post(`/${resource}/:id/cancel`, manage, asyncHandler(async (req, res) => {
+    res.json(await ar.cancel(authOf(req), idOf(req), kinds, ArCancel.parse(req.body).reason));
+  }));
+  r.post(`/${resource}/:id/reverse`, reverse, once, asyncHandler(async (req, res) => {
+    res.json(await ar.reverse(authOf(req), idOf(req), kinds, ArReverse.parse(req.body).signature, signMeta(req)));
+  }));
+}
+r.post('/sales-invoices', INVOICE, asyncHandler(async (req, res) => {
+  res.status(201).json(await ar.createInvoice(authOf(req), CreateArInvoice.parse(req.body)));
+}));
+r.post('/sales-invoices/:id/post', INVOICE, once, asyncHandler(async (req, res) => {
+  res.json(await ar.postInvoice(authOf(req), idOf(req)));
+}));
+r.get('/sales-invoices/:id/pdf', AR_VIEW, asyncHandler(async (req, res) => {
+  const { bytes, fileName } = await ar.invoicePdf(authOf(req), idOf(req));
+  res.attachment(fileName).type('application/pdf').send(bytes);
+}));
+r.post('/credit-notes', INVOICE, asyncHandler(async (req, res) => {
+  res.status(201).json(await ar.createCredit(authOf(req), CreateArCredit.parse(req.body)));
+}));
+r.post('/credit-notes/:id/submit', INVOICE, once, asyncHandler(async (req, res) => {
+  res.json(await ar.submitCredit(authOf(req), idOf(req)));
+}));
+r.post('/customer-receipts', RECEIPT, asyncHandler(async (req, res) => {
+  res.status(201).json(await ar.createReceipt(authOf(req), CreateArReceipt.parse(req.body)));
+}));
+r.post('/customer-receipts/:id/post', RECEIPT, once, asyncHandler(async (req, res) => {
+  res.json(await ar.postReceipt(authOf(req), idOf(req)));
 }));

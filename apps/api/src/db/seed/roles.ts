@@ -29,7 +29,7 @@ const roles: RoleSeed[] = [
   {
     code: 'SALES_MANAGER',
     name: 'Sales Manager',
-    keys: ['sales.view', 'master.view', 'inv.stock.view', 'fg.view', 'sales.quotation.approve', 'master.customer.approve',
+    keys: ['sales.view', 'master.view', 'inv.stock.view', 'fg.view', 'sales.quotation.approve', 'fin.credit_note.approve', 'master.customer.approve',
       'master.product.manage', 'master.price.manage', 'master.price.approve'],
   },
   {
@@ -55,7 +55,7 @@ const roles: RoleSeed[] = [
       'fin.payment.approve', 'sales.order.credit_override', 'sales.quotation.approve', 'purch.po.approve',
       'inv.adjustment.approve', 'core.period.manage', 'core.period.close', 'fin.approval_rules.countersign',
       'fin.master.manage', 'fin.rate.manage', 'fin.cost_rate.manage', 'purch.landed_cost.correct', 'fin.invoice.match_release',
-      'fin.invoice.reverse', 'fin.payment.reverse', 'fin.debit_note.approve', 'fin.debit_note.reverse',
+      'fin.invoice.reverse', 'fin.receipt.reverse', 'fin.credit_note.approve', 'fin.credit_note.reverse', 'fin.payment.reverse', 'fin.debit_note.approve', 'fin.debit_note.reverse',
     ],
   },
   {

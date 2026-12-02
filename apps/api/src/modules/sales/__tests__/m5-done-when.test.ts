@@ -12,7 +12,7 @@ import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { addDays, companyToday } from '../../../core/dates';
-import { testPeriodId } from '../../../test/clock';
+import { arProductFixture, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 
 const app = createApp();
@@ -69,29 +69,6 @@ async function statusHistory(id: string): Promise<string[]> {
   return rows.map((r) => `${r.f ?? '-'}>${r.t}`);
 }
 
-/** A POSTED sales-invoice journal (Dr AR / Cr revenue) as SYSTEM: stands in for the M8 invoice. Open AR reads the GL. */
-async function postInvoiceJournal(customerId: string, amount: string): Promise<void> {
-  await inTx('1', async () => {
-    const acct = async (role: string) =>
-      one(`SELECT account_id AS id FROM fin.posting_rules WHERE event = 'SALES_INVOICE' AND account_role = $1 AND item_category_id IS NULL`, [role]);
-    const entry = await one(
-      `INSERT INTO fin.journal_entries (doc_no, entry_date, period_id, source_type, source_id, event, narration, status)
-       VALUES ('SJ-M5DW-1', $1, $2, 'SALES_INVOICE', 1, 'SALES_INVOICE', 'Earlier invoice, unpaid', 'DRAFT') RETURNING id`,
-      [TODAY, ids.period],
-    );
-    await history('fin.journal_entries', entry, null, 'DRAFT');
-    await client.query(`INSERT INTO fin.journal_lines (entry_id, line_no, account_id, debit, customer_id) VALUES ($1, 1, $2, $3, $4)`, [
-      entry,
-      await acct('ACCOUNTS_RECEIVABLE'),
-      amount,
-      customerId,
-    ]);
-    await client.query(`INSERT INTO fin.journal_lines (entry_id, line_no, account_id, credit) VALUES ($1, 2, $2, $3)`, [entry, await acct('SALES_REVENUE'), amount]);
-    await history('fin.journal_entries', entry, 'DRAFT', 'POSTED');
-    await client.query(`UPDATE fin.journal_entries SET status = 'POSTED', posted_at = now(), posted_by = 1 WHERE id = $1`, [entry]);
-  });
-}
-
 beforeAll(async () => {
   await client.connect();
   await runSeed({ nodeEnv: 'test' });
@@ -129,7 +106,6 @@ beforeAll(async () => {
     await client.query(`UPDATE master.items SET status = 'ACTIVE' WHERE id = $1`, [ids.fg]);
   });
   await inTx('1', () => client.query(`INSERT INTO master.products (item_id) VALUES ($1)`, [ids.fg]));
-  ids.period = await testPeriodId(client, TODAY); // FY 2026-27 is seeded by the test setup (test/clock.ts)
 }, 120_000);
 
 afterAll(async () => {
@@ -163,7 +139,7 @@ describe('M5 Done when: an over-limit order waits on ON_CREDIT_HOLD until the Fi
 
     // 3. CITY already owes 30,000 (a posted invoice in the GL), and a first order of 2,000 × 10 = 20,000 is confirmed
     //    within the limit (30,000 + 0 + 20,000 = 50,000).
-    await postInvoiceJournal(ids.cust!, '30000.00');
+    await postArFixtureInvoice(ids.cust!, await arProductFixture({ price: '10', taxRate: '0', priceCustomerId: ids.cust }), '3000');
     const first = await post('se', '/sales/orders', { customerId: ids.cust, lines: [{ itemId: ids.fg, uomId: ids.tab, qty: '2000' }] });
     expectOk(first, 201);
     const firstOk = await post('se', `/sales/orders/${first.body.id}/confirm`);

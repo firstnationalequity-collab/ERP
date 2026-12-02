@@ -403,6 +403,7 @@ export const PostingEvent = [
   'SALES_RETURN_RECEIPT', // customer return into a HOLD return lot, reverses COGS (owner 2026-11-18, Q9; 0017)
   'SALES_INVOICE',
   'TOLL_INVOICE',
+  'CREDIT_NOTE',
   'CUSTOMER_RECEIPT',
   'STOCK_ADJUSTMENT',
   'LOT_DESTROYED',
@@ -467,6 +468,7 @@ export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRo
   SALES_RETURN_RECEIPT: ['INVENTORY', 'COGS'],
   SALES_INVOICE: ['ACCOUNTS_RECEIVABLE', 'SALES_REVENUE', 'OUTPUT_TAX'],
   TOLL_INVOICE: ['ACCOUNTS_RECEIVABLE', 'CONVERSION_REVENUE', 'OUTPUT_TAX'],
+  CREDIT_NOTE: ['ACCOUNTS_RECEIVABLE', 'SALES_REVENUE', 'CONVERSION_REVENUE', 'OUTPUT_TAX'],
   CUSTOMER_RECEIPT: ['BANK', 'WHT_RECEIVABLE', 'ACCOUNTS_RECEIVABLE'],
   STOCK_ADJUSTMENT: ['INVENTORY', 'INVENTORY_LOSS', 'INVENTORY_GAIN'],
   LOT_DESTROYED: ['REJECTION_WRITE_OFF', 'INVENTORY'],
@@ -477,3 +479,8 @@ export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRo
   PRODUCTION_VARIANCE: ['PRODUCTION_VARIANCE', 'WIP'],
   TOLL_BATCH_COST: ['TOLL_MANUFACTURING_COST', 'WIP'],
 };
+
+export const ArKind = ['SALES_INVOICE', 'TOLL_INVOICE', 'CREDIT_NOTE', 'CUSTOMER_RECEIPT'] as const;
+export type ArKind = typeof ArKind[number];
+export const ArStatus = ['DRAFT', 'PENDING_APPROVAL', 'POSTED', 'REVERSED', 'CANCELLED'] as const;
+export type ArStatus = typeof ArStatus[number];

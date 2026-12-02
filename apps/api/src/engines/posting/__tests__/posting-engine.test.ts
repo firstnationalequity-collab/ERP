@@ -308,14 +308,14 @@ describe('postJournal', () => {
     await expect(postAs('store', { ...base, lines: lines('1.005', '1.005') })).rejects.toThrow(/at most 2 decimals/);
   });
 
-  it('refuses a closed or undefined period (rule 11), an actor without the key, events without a key yet', async () => {
+  it('refuses a closed or undefined period (rule 11), an actor without the event key, and misuse of stock-sweep journals', async () => {
     await expect(postAs('store', { ...base, date: '2026-10-15', lines: lines() })).rejects.toMatchObject({ code: 'PERIOD_CLOSED' });
     await expect(postAs('store', { ...base, date: '2030-01-01', lines: lines() })).rejects.toMatchObject({ code: 'PERIOD_NOT_DEFINED' });
     await expect(postAs('fm', { ...base, lines: lines() })).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    // M3 task 5 gave VENDOR_INVOICE its key (fin.invoice.manage); customer receipts get theirs in M8.
+    // M8 receipts now require fin.receipt.manage. The Finance Manager may reverse them but cannot post them.
     await expect(
       postAs('fm', { ...base, event: 'CUSTOMER_RECEIPT', lines: [{ role: 'BANK', debit: '1' }, { role: 'ACCOUNTS_RECEIVABLE', credit: '1' }] }),
-    ).rejects.toThrow(/No posting key is defined for CUSTOMER_RECEIPT/);
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(
       postAs('store', { ...base, event: 'VENDOR_INVOICE', lines: [{ role: 'GRNI', debit: '1' }, { role: 'ACCOUNTS_PAYABLE', credit: '1' }] }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
