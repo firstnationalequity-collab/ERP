@@ -1,0 +1,10 @@
+# FBR go-live steps
+
+Use staging for sandbox testing. Follow the [official FBR Digital Invoicing manual](https://www.fbr.gov.pk/di-technical-assistance/173967/174202) and the [PRAL integration specification](https://www.fbr.gov.pk/technical-documentation-di/163085/173959) for the taxpayer's assigned sector.
+
+1. Apply migration 0065 and rerun the seed to grant `fin.fbr.retry` to Finance Managers. Obtain the taxpayer's sandbox token and assigned scenario from the FBR portal or PRAL.
+2. Set `FBR_MODE=sandbox`, the full HTTPS submission endpoint in `FBR_BASE_URL`, and the sandbox token in `FBR_TOKEN` using the deployment secret store. Set `FBR_TIMEOUT_MS`, `FBR_SANDBOX_SCENARIO_ID`, `FBR_SELLER_PROVINCE`, and the verified `FBR_SALE_TYPE`. Set `FBR_TOLL_SALE_TYPE` and `FBR_CREDIT_NOTE_TYPE` only after confirming the corresponding PRAL scenarios. The Finance queue should show SANDBOX and PRAL.
+3. Set company NTN, STRN and the registered address in Settings. Check customer billing address and province, NTN/STRN or CNIC, and product HS code and PRAL UoM. Use the PRAL UoM label that corresponds to the stock base unit.
+4. Resolve the TODOs in `buildFbrPayload` with PRAL. Confirm the ERP invoice reference, separate STRN and buyer-registration fields, retail price/SRO/additional taxes, credit-note type and price-only adjustments, and toll conversion/material grouping. Use staging evidence for each approved scenario.
+5. Post a staging invoice and credit note. Compare the posted amounts and tax with the sanitized authority evidence. Download the current PDF and scan the QR against the assigned number. Exercise missing HS code, a retryable rejection and an ambiguous response. Reconcile an ambiguous result in PRAL before arranging any resubmission. Review outstanding sandbox rows before changing modes.
+6. Obtain the production token and endpoint after sandbox acceptance. Switch the deployment to `FBR_MODE=production` and the corresponding production credentials, retaining the verified sale and document mappings. Confirm PRODUCTION and PRAL in the queue. Monitor the initial submissions and verify their documents and GL.

@@ -100,6 +100,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `fin.payment.manage` | action | Create payments | existing |
 | `fin.payment.approve` | action | Approve payments | existing |
 | `fin.invoice.match_release` | action | Release a vendor invoice held in MATCH_EXCEPTION, with an e-signature (owner Q5) | new (M3 task 5; Finance Manager only) |
+| `fin.fbr.retry` | action | Retry rejected FBR submissions | M8, Finance Manager |
 | `fin.invoice.reverse` | action | Reverse an unsettled posted sales or vendor invoice, e-signature + reason | existing (M3 task 5b, extended in M8 Part A; Finance Manager) |
 | `fin.receipt.reverse` | action | Reverse a posted customer receipt with an e-signature and reason | new (M8 Part A; Finance Manager) |
 | `fin.credit_note.approve` | action | Approve customer credit notes (Sales Manager, then Finance Manager above the configured threshold) | new (M8 Part A) |
@@ -129,7 +130,7 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 4 | Accountant | `fin.view`, `fin.report.view`, `purch.view`, `master.view` | `fin.journal.manage`, `fin.invoice.manage`, `fin.bank.reconcile`, `fin.debit_note.manage` |
 | 5 | AR Officer | `fin.view`, `sales.view`, `fg.view`, `master.view` | `fin.invoice.manage`, `fin.receipt.manage` |
 | 6 | AP Officer | `fin.view`, `purch.view`, `master.view` | `fin.payment.manage` |
-| 7 | Finance Manager | `fin.view`, `fin.report.view`, `fin.costing.view`, `sales.view`, `purch.view`, `inv.stock.view`, `master.view` | `fin.journal.approve`, `fin.journal.reverse`, `fin.payment.approve`, `sales.order.credit_override`, `sales.quotation.approve` (discount > 5% second step), `purch.po.approve`, `inv.adjustment.approve`, `core.period.manage`, `core.period.close`, `fin.approval_rules.countersign`, `fin.master.manage`, `fin.rate.manage`, `fin.cost_rate.manage`, `purch.landed_cost.correct`, `fin.invoice.match_release`, `fin.invoice.reverse`, `fin.receipt.reverse`, `fin.credit_note.approve`, `fin.credit_note.reverse`, `fin.payment.reverse`, `fin.debit_note.approve`, `fin.debit_note.reverse` |
+| 7 | Finance Manager | `fin.view`, `fin.report.view`, `fin.costing.view`, `sales.view`, `purch.view`, `inv.stock.view`, `master.view` | `fin.journal.approve`, `fin.journal.reverse`, `fin.payment.approve`, `sales.order.credit_override`, `sales.quotation.approve` (discount > 5% second step), `purch.po.approve`, `inv.adjustment.approve`, `core.period.manage`, `core.period.close`, `fin.approval_rules.countersign`, `fin.master.manage`, `fin.rate.manage`, `fin.cost_rate.manage`, `purch.landed_cost.correct`, `fin.invoice.match_release`, `fin.fbr.retry`, `fin.invoice.reverse`, `fin.receipt.reverse`, `fin.credit_note.approve`, `fin.credit_note.reverse`, `fin.payment.reverse`, `fin.debit_note.approve`, `fin.debit_note.reverse` |
 | 8 | Purchase Officer | `purch.view`, `master.view`, `inv.stock.view` | `purch.pr.manage`, `purch.po.manage`, `master.vendor.manage`, `purch.landed_cost.manage` |
 | 9 | Purchase Manager | `purch.view`, `master.view`, `inv.stock.view` | `purch.po.approve`, `master.vendor.approve`, `master.item.manage` |
 | 10 | Storekeeper | `inv.stock.view`, `purch.view`, `prod.view`, `fg.view`, `master.view` | `purch.grn.post`, `inv.movement.post`, `inv.label.print`, `fg.delivery.manage`, `fg.dispatch.post` |

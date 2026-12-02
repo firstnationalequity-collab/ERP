@@ -56,6 +56,7 @@ export const MENU: MenuEntry[] = [
   { key: 'sales-invoices', label: 'Sales invoices', path: '/fin/sales-invoices', group: 'Finance', anyOf: ['fin.view'] },
   { key: 'credit-notes', label: 'Credit notes', path: '/fin/credit-notes', group: 'Finance', anyOf: ['fin.view'] },
   { key: 'customer-receipts', label: 'Customer receipts', path: '/fin/customer-receipts', group: 'Finance', anyOf: ['fin.view'] },
+  { key: 'fbr-submissions', label: 'FBR submissions', path: '/fin/fbr-submissions', group: 'Finance', anyOf: ['fin.view'] },
   { key: 'customer-ledger', label: 'Customer ledger', path: '/fin/customer-ledger', group: 'Finance', anyOf: ['fin.report.view'] },
   { key: 'ar-ageing', label: 'AR ageing', path: '/fin/ar-ageing', group: 'Finance', anyOf: ['fin.report.view'] },
   { key: 'fin-reports', label: 'Reports', path: '/fin/reports', group: 'Finance', anyOf: ['fin.report.view'] },

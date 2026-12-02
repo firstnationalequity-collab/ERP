@@ -1,6 +1,6 @@
-﻿import { date, jsonb, numeric, text } from 'drizzle-orm/pg-core';
-import type { ArKind, ArStatus } from '@albert/shared';
-import { auditColumns, bigintString, companyId, identityId } from './columns';
+import { boolean, date, integer, jsonb, numeric, text } from 'drizzle-orm/pg-core';
+import type { ArKind, ArStatus, ArPdfStatus, FbrStatus, FbrMode, FbrConnector } from '@albert/shared';
+import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 import { fin } from './fin';
 
 export type InvoiceBatch = { batchNo: string; lotNo: string; qty: string };
@@ -34,6 +34,27 @@ export const arCreditLines = fin.table('ar_credit_lines', {
   invoiceLineId: bigintString('invoice_line_id').notNull(), returnReceiptId: bigintString('return_receipt_id'),
   qty: numeric('qty', { precision: 18, scale: 4 }), net: numeric('net', { precision: 18, scale: 2 }).notNull(),
   tax: numeric('tax', { precision: 18, scale: 2 }).notNull(), ...auditColumns(),
+});
+
+export const fbrSubmissions = fin.table('fbr_submissions', {
+  id: identityId(), companyId: companyId(), documentId: bigintString('document_id').notNull(),
+  mode: text('mode').$type<Exclude<FbrMode, 'off'>>().notNull(),
+  connector: text('connector').$type<FbrConnector>().notNull(),
+  status: text('status').$type<FbrStatus>().notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  dispatchedAt: tstz('dispatched_at'), nextAttemptAt: tstz('next_attempt_at').defaultNow(),
+  request: jsonb('request'), response: jsonb('response'),
+  fbrInvoiceNo: text('fbr_invoice_no'), error: text('error'),
+  needsReconciliation: boolean('needs_reconciliation').notNull().default(false),
+  ...auditColumns(),
+});
+
+export const arPdfVersions = fin.table('ar_pdf_versions', {
+  id: identityId(), companyId: companyId(), documentId: bigintString('document_id').notNull(),
+  attachmentId: bigintString('attachment_id').notNull(), version: integer('version').notNull(),
+  status: text('status').$type<ArPdfStatus>().notNull(), fileName: text('file_name').notNull(),
+  sha256: text('sha256').notNull(), fbrInvoiceNo: text('fbr_invoice_no'),
+  ...auditColumns(),
 });
 
 export const arAllocations = fin.table('ar_allocations', {

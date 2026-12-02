@@ -3,6 +3,7 @@
 import PgBoss from 'pg-boss';
 import { databaseUrl, env } from '../config/env';
 import { logger } from '../core/logger';
+import { registerFbrJobs } from './fbr.job';
 import { runNightly } from './nightly';
 
 export const NIGHTLY_QUEUE = 'nightly-retest-expiry';
@@ -23,6 +24,7 @@ export async function startJobs(): Promise<void> {
   });
   // Catch up after downtime: the job is idempotent, so one run at start-up is harmless (once per hour at most).
   await b.send(NIGHTLY_QUEUE, {}, { singletonKey: 'startup', singletonSeconds: 3600 });
+  await registerFbrJobs(b);
   boss = b;
   logger.info({ queue: NIGHTLY_QUEUE, cron: NIGHTLY_CRON, tz: env.COMPANY_TIMEZONE }, 'Background jobs started');
 }

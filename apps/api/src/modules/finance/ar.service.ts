@@ -3,7 +3,7 @@ import { Decimal } from 'decimal.js';
 import { ArStatus, type ArKind, type CreateArCredit, type CreateArInvoice, type CreateArReceipt, type ESignRequest } from '@albert/shared';
 import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { registerApprovalHandler, startApproval } from '../../core/approvals/approvals.service';
-import { attachmentIdsOf, cleanFileName, download, registerAttachmentTarget, storeGeneratedFile } from '../../core/attachments/attachments.service';
+import { cleanFileName, registerAttachmentTarget, storeGeneratedFile } from '../../core/attachments/attachments.service';
 import { txContext, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
 import { addDays, companyToday } from '../../core/dates';
 import { AppError } from '../../core/errors';
@@ -19,7 +19,8 @@ import { matchingSalesCustomers, salesCustomers, salesProducts, type SalesCustom
 import { billableBatches } from '../production/ar-refs.service';
 import { invoiceDeliveryLines, invoicePicks, invoiceReturns, lockCustomerCredit } from '../sales/ar-refs.service';
 import type { InvoiceBatch, TollMaterial } from '../../db/schema/ar';
-import { renderInvoice } from './ar.pdf';
+import { downloadArPdf, pdfManifest, recordInitialPdf, renderArDocument } from './ar-pdf-versions.service';
+import { documentSubmission, enqueueFbr } from './fbr.service';
 import * as repo from './ar.repo';
 import { CREDIT_THRESHOLD, TOLL_MARGIN } from './ar.settings';
 
@@ -107,6 +108,8 @@ export async function detail(auth: AuthContext, id: string, kinds: readonly ArKi
   const allocations = doc.kind === 'CUSTOMER_RECEIPT' ? await repo.allocations(db, id) : [];
   return {
     ...doc, customerName: (await customerOf(db, auth, doc.customerId)).name,
+    fbr: doc.kind === 'CUSTOMER_RECEIPT' ? null : await documentSubmission(db, auth.companyId, id),
+    pdfVersions: doc.kind === 'CUSTOMER_RECEIPT' ? [] : await pdfManifest(auth, id),
     invoiceLines: invoices.map((line) => ({ ...line, product: products.get(line.itemId)?.name, returns: returns.filter((r) => r.deliveryLineId === line.deliveryLineId) })),
     creditLines: doc.kind === 'CREDIT_NOTE' ? await repo.creditLines(db, id) : [],
     allocations,
@@ -228,24 +231,24 @@ export async function postInvoice(auth: AuthContext, id: string) {
     }
     const journal = await postJournal(tx, auth, { event: doc.kind, sourceType: doc.kind, sourceId: id,
       date: doc.docDate, narration: doc.docNo, lines: journalLines });
-    const pdf = await renderInvoice(tx, doc, await customerOf(tx, auth, doc.customerId), lines);
+    const pdf = await renderArDocument(tx, doc, null);
     const name = cleanFileName(`${doc.docNo}.pdf`);
     const checksum = createHash('sha256').update(pdf).digest('hex');
     await transition(tx, invoiceMoves, { entityId: id, actor: auth, to: 'POSTED',
       alsoSet: { journal_id: journal.id, file_name: name, checksum } });
-    await storeGeneratedFile(tx, { recordTable: TABLE, recordId: id, fileName: name, bytes: pdf, contentType: 'application/pdf', description: doc.docNo });
+    const attachment = await storeGeneratedFile(tx, { recordTable: TABLE, recordId: id, fileName: name, bytes: pdf, contentType: 'application/pdf', description: doc.docNo });
+    await recordInitialPdf(tx, auth, doc, { fileName: name, attachmentId: attachment.id, sha256: attachment.sha256 });
+    await enqueueFbr(tx, auth, id);
   });
   return detail(auth, id, invoiceKinds);
 }
 
-export async function invoicePdf(auth: AuthContext, id: string) {
-  const doc = await docOf(db, auth, id, invoiceKinds);
-  if (!doc.fileName || !doc.checksum) throw new AppError('NOT_FOUND', 'Post the invoice to issue its PDF');
-  const attached = (await attachmentIdsOf(db, auth.companyId, TABLE, [id])).get(id);
-  if (!attached) throw new AppError('FILE_INTEGRITY_FAILED', 'The stored invoice PDF is missing');
-  const { meta, bytes } = await download(auth, attached);
-  if (meta.sha256 !== doc.checksum) throw new AppError('FILE_INTEGRITY_FAILED', 'The invoice PDF does not match its checksum');
-  return { bytes, fileName: doc.fileName };
+export function invoicePdf(auth: AuthContext, id: string, versionId?: string) {
+  return downloadArPdf(auth, id, invoiceKinds, versionId);
+}
+
+export function creditPdf(auth: AuthContext, id: string, versionId?: string) {
+  return downloadArPdf(auth, id, ['CREDIT_NOTE'], versionId);
 }
 
 export async function createCredit(auth: AuthContext, input: CreateArCredit) {
@@ -328,6 +331,12 @@ registerApprovalHandler('CREDIT_NOTE', {
     const journal = await postJournal(tx, actor, { event: doc.kind, sourceType: doc.kind, sourceId: doc.id,
       date: companyToday(), narration: doc.docNo, lines });
     await transition(tx, creditMoves, { entityId: doc.id, actor, to: 'POSTED', alsoSet: { journal_id: journal.id } });
+    const bytes = await renderArDocument(tx, doc, null);
+    const fileName = cleanFileName(`${doc.docNo}.pdf`);
+    const attachment = await storeGeneratedFile(tx, { recordTable: TABLE, recordId: doc.id, fileName, bytes,
+      contentType: 'application/pdf', description: doc.docNo });
+    await recordInitialPdf(tx, actor, doc, { fileName, attachmentId: attachment.id, sha256: attachment.sha256 });
+    await enqueueFbr(tx, actor, doc.id, true);
   },
   async onRejected(tx, approval, actor, reason) {
     const doc = await lockDoc(tx, actor, approval.docId, ['CREDIT_NOTE']);

@@ -6,6 +6,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
   ArCancel,
+  FbrListQuery,
   ArReportQuery,
   ArReverse,
   CreateArCredit,
@@ -47,6 +48,9 @@ import * as svc from './masters.service';
 import * as rates from './rates.service';
 import * as costRates from './cost-rates.service';
 import * as ar from './ar.service';
+import { fbrRuntime } from './fbr-client';
+import { listFbr, retryFbr } from './fbr.service';
+import { ensureCurrentPdf, pdfManifest } from './ar-pdf-versions.service';
 import * as arReports from './ar-reports.service';
 import { idempotent } from '../../core/idempotency/idempotency';
 
@@ -233,9 +237,27 @@ r.post('/sales-invoices', INVOICE, asyncHandler(async (req, res) => {
 r.post('/sales-invoices/:id/post', INVOICE, once, asyncHandler(async (req, res) => {
   res.json(await ar.postInvoice(authOf(req), idOf(req)));
 }));
-r.get('/sales-invoices/:id/pdf', AR_VIEW, asyncHandler(async (req, res) => {
-  const { bytes, fileName } = await ar.invoicePdf(authOf(req), idOf(req));
-  res.attachment(fileName).type('application/pdf').send(bytes);
+const pdfVersion = z.object({ versionId: z.string().regex(/^[1-9]\d{0,17}$/).optional() }).strict();
+for (const [resource, loadPdf] of [['sales-invoices', ar.invoicePdf], ['credit-notes', ar.creditPdf]] as const) {
+  r.get(`/${resource}/:id/pdf`, AR_VIEW, asyncHandler(async (req, res) => {
+    const { bytes, fileName } = await loadPdf(authOf(req), idOf(req), pdfVersion.parse(req.query).versionId);
+    res.attachment(fileName).type('application/pdf').send(bytes);
+  }));
+}
+r.post('/credit-notes/:id/pdf', requireAnyPermission('fin.invoice.manage', 'fin.fbr.retry'), asyncHandler(async (req, res) => {
+  const auth = authOf(req);
+  const id = idOf(req);
+  const credit = await ar.detail(auth, id, ['CREDIT_NOTE']);
+  if (credit.status !== 'POSTED' && credit.status !== 'REVERSED') throw new AppError('INVALID_TRANSITION', 'Post the credit note to issue a PDF');
+  await ensureCurrentPdf(auth.companyId, id, auth);
+  res.json(await pdfManifest(auth, id));
+}));
+r.get('/fbr-submissions', AR_VIEW, asyncHandler(async (req, res) => {
+  res.json({ ...await listFbr(authOf(req), FbrListQuery.parse(req.query)),
+    mode: fbrRuntime.mode, connector: fbrRuntime.mode === 'off' ? null : fbrRuntime.client?.connector ?? null });
+}));
+r.post('/fbr-submissions/:id/retry', requirePermission('fin.fbr.retry'), asyncHandler(async (req, res) => {
+  res.json(await retryFbr(authOf(req), idOf(req)));
 }));
 r.post('/credit-notes', INVOICE, asyncHandler(async (req, res) => {
   res.status(201).json(await ar.createCredit(authOf(req), CreateArCredit.parse(req.body)));

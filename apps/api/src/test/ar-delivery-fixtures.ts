@@ -38,6 +38,15 @@ export async function arGet(role: Role, path: string) {
   return request(app).get(`/api/v1${path}`).set('Authorization', `Bearer ${(await user(role)).token}`);
 }
 
+export async function arGetPdf(role: Role, path: string) {
+  return request(app).get(`/api/v1${path}`).set('Authorization', `Bearer ${(await user(role)).token}`)
+    .buffer(true).parse((stream, callback) => {
+      const chunks: Buffer[] = [];
+      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      stream.on('end', () => callback(null, Buffer.concat(chunks)));
+    });
+}
+
 export async function arPost(role: Role, path: string, body: object = {}, idempotent = false) {
   const req = request(app).post(`/api/v1${path}`).set('Authorization', `Bearer ${(await user(role)).token}`).send(body);
   if (idempotent) req.set('Idempotency-Key', `ar-flow-${++requestId}`);

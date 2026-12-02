@@ -3,7 +3,7 @@ import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Drawer, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CreateArCredit, CreateArInvoice, CreateArReceipt, type ArKind, type ArStatus, type PermissionKey } from '@albert/shared';
+import { CreateArCredit, CreateArInvoice, CreateArReceipt, type ArKind, type ArStatus, type ArPdfVersionDto, type FbrSubmissionDto, type PermissionKey } from '@albert/shared';
 import { api, apiBlob, errorText, newIdempotencyKey } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { ESignModal } from '../../components/ESignModal';
@@ -31,6 +31,8 @@ interface InvoiceLine {
   returns: { id: string; docNo: string; qty: string }[];
 }
 interface Detail extends Document {
+  fbr: FbrSubmissionDto | null;
+  pdfVersions: ArPdfVersionDto[];
   invoiceLines: InvoiceLine[];
   creditLines: { id: string; net: string; tax: string; qty: string | null }[];
   allocations: { id: string; invoiceId: string; amount: string }[];
@@ -206,7 +208,8 @@ export function ArDocumentsPage({ resource }: { resource: Resource }) {
   const [search, setSearch] = useState('');
   const rows = useQuery({ queryKey: ['ar', resource, 'list', search],
     queryFn: () => api<Document[]>(`${path}?search=${encodeURIComponent(search)}`) });
-  const detail = useQuery({ queryKey: ['ar', resource, active], enabled: !!active, queryFn: () => api<Detail>(`${path}/${active}`) });
+  const detail = useQuery({ queryKey: ['ar', resource, active], enabled: !!active, queryFn: () => api<Detail>(`${path}/${active}`),
+    refetchInterval: ({ state }) => state.data?.fbr?.nextAttemptAt ? 10_000 : false });
   const row = detail.data;
   const save = async (body: CreateArInvoice | CreateArCredit | CreateArReceipt) => {
     setBusy(true);
@@ -251,6 +254,17 @@ export function ArDocumentsPage({ resource }: { resource: Resource }) {
       {detail.isError && <Alert type="error" message={errorText(detail.error)} />}
       {row && <>
         <DocumentDetails data={row} />
+        {resource !== 'customer-receipts' && (row.status === 'POSTED' || row.status === 'REVERSED') && (
+          <Space wrap style={{ marginBlock: 12 }}>
+            <Typography.Text strong>FBR</Typography.Text>
+            {row.fbr ? <>
+              <StatusTag status={row.fbr.status} />
+              {row.fbr.fbrInvoiceNo && <Typography.Text copyable>{row.fbr.fbrInvoiceNo}</Typography.Text>}
+              {row.fbr.error && <Typography.Text type="danger">{row.fbr.error}</Typography.Text>}
+              <Link to="/fin/fbr-submissions">Open submissions</Link>
+            </> : <Typography.Text type="secondary">No submission recorded</Typography.Text>}
+          </Space>
+        )}
         <Space wrap>
           {row.status === 'DRAFT' && can(config.manage) && <>
             <Button type="primary" onClick={() => { setError(undefined); setConfirm(post); }}>{post === 'submit' ? 'Submit for approval' : 'Post'}</Button>
@@ -258,9 +272,32 @@ export function ArDocumentsPage({ resource }: { resource: Resource }) {
           </>}
           {row.status === 'PENDING_APPROVAL' && can('core.approval.inbox') && <Link to="/approvals">Open approval inbox</Link>}
           {row.status === 'POSTED' && can(config.reverse) && <Button danger onClick={() => setConfirm('reverse')}>Reverse</Button>}
-          {row.fileName && <Button onClick={async () => {
-            try { saveBlob(await apiBlob(`${path}/${row.id}/pdf`), row.fileName!); } catch (err) { void message.error(errorText(err)); }
-          }}>Download invoice PDF</Button>}
+          {(row.fileName || row.pdfVersions.length > 0) && (
+            <Button onClick={async () => {
+              try {
+                const blob = await apiBlob(`${path}/${row.id}/pdf`);
+                const latest = await detail.refetch();
+                saveBlob(blob, latest.data?.pdfVersions[0]?.fileName ?? row.fileName ?? `${row.docNo}.pdf`);
+              } catch (err) { void message.error(errorText(err)); }
+            }}>Download current PDF</Button>
+          )}
+          {resource === 'credit-notes' && !row.pdfVersions.length && (row.status === 'POSTED' || row.status === 'REVERSED') &&
+            (can('fin.invoice.manage') || can('fin.fbr.retry')) && (
+              <Button loading={busy} onClick={async () => {
+                setBusy(true);
+                try {
+                  await api(`${path}/${row.id}/pdf`, { method: 'POST' });
+                  await detail.refetch();
+                } catch (err) { void message.error(errorText(err)); }
+                finally { setBusy(false); }
+              }}>Issue credit note PDF</Button>
+            )}
+          {row.pdfVersions.filter((version) => version.status === 'SUPERSEDED').map((version) => (
+            <Button key={version.id} onClick={async () => {
+              try { saveBlob(await apiBlob(`${path}/${row.id}/pdf?versionId=${version.id}`), version.fileName); }
+              catch (err) { void message.error(errorText(err)); }
+            }}>Download PDF v{version.version} (superseded)</Button>
+          ))}
         </Space>
       </>}
     </Drawer>

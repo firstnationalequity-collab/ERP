@@ -414,6 +414,8 @@ export const ProductRegulatedFields = ['registrationNo', 'artworkVersion', 'qual
 const productFields = {
   customerId: id.nullable().optional(),
   registrationNo: optText(50),
+  hsCode: z.string().trim().regex(/^\d{4}\.\d{4}$/).nullable().optional(),
+  fbrUom: optText(100),
   artworkVersion: optText(50),
   qualityAgreementSignedOn: date.nullable().optional(),
   countersign: WitnessSignRequest.optional(),
@@ -428,6 +430,8 @@ export interface ProductDto extends Stamped {
   itemName: string;
   customerId: string | null;
   registrationNo: string | null;
+  hsCode: string | null;
+  fbrUom: string | null;
   artworkVersion: string | null;
   qualityAgreementSignedOn: string | null;
   isActive: boolean;

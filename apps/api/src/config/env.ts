@@ -15,9 +15,15 @@ const EnvSchema = z.object({
   DEV_DEMO_PASSWORD: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(10).optional()),
   /** Root folder for the local-disk attachment storage driver. */
   STORAGE_DIR: z.string().min(1).default('./storage'),
-  FBR_MODE: z.enum(['sandbox', 'production']).default('sandbox'),
-  FBR_API_URL: z.string().optional(),
-  FBR_API_TOKEN: z.string().optional(),
+  FBR_MODE: z.enum(['off', 'sandbox', 'production']).optional(),
+  FBR_BASE_URL: z.preprocess((v) => v === '' ? undefined : v, z.string().url().optional()),
+  FBR_TOKEN: z.preprocess((v) => v === '' ? undefined : v, z.string().trim().min(1).optional()),
+  FBR_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(10_000),
+  FBR_SANDBOX_SCENARIO_ID: z.string().trim().optional(),
+  FBR_SELLER_PROVINCE: z.string().trim().optional(),
+  FBR_SALE_TYPE: z.string().trim().optional(),
+  FBR_TOLL_SALE_TYPE: z.string().trim().optional(),
+  FBR_CREDIT_NOTE_TYPE: z.enum(['', 'Debit Note', 'Credit Note']).optional(),
 });
 
 const parsed = EnvSchema.safeParse(process.env);
@@ -26,7 +32,24 @@ if (!parsed.success) {
   process.exit(1);
 }
 
-export const env = parsed.data;
+export const env = {
+  ...parsed.data,
+  FBR_MODE: parsed.data.FBR_MODE ?? (parsed.data.NODE_ENV === 'production' ? 'off' : 'sandbox'),
+} as const;
+
+if (env.FBR_MODE !== 'off') {
+  const credentialsRequired = env.NODE_ENV === 'production' || env.FBR_MODE === 'production' ||
+    Boolean(env.FBR_BASE_URL || env.FBR_TOKEN);
+  if (credentialsRequired && (!env.FBR_BASE_URL || !env.FBR_TOKEN)) {
+    throw new Error('FBR_BASE_URL and FBR_TOKEN are required for the PRAL connector');
+  }
+  if (env.FBR_BASE_URL) {
+    const endpoint = new URL(env.FBR_BASE_URL);
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error('FBR_BASE_URL must be an HTTPS submission endpoint without credentials, query, or fragment');
+    }
+  }
+}
 
 if (env.NODE_ENV === 'production' && env.JWT_ACCESS_SECRET.startsWith('dev-only')) {
   throw new Error('Set real JWT secrets in production');

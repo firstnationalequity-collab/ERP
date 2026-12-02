@@ -17,6 +17,7 @@ export interface SalesCustomerRef {
   isTollCustomer: boolean;
   ntn: string | null;
   strn: string | null;
+  cnic: string | null;
 }
 
 export async function salesCustomers(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, SalesCustomerRef>> {
@@ -33,6 +34,7 @@ export async function salesCustomers(q: Queryable, companyId: string, ids: strin
       isTollCustomer: customers.isTollCustomer,
       ntn: customers.ntn,
       strn: customers.strn,
+      cnic: customers.cnic,
     })
     .from(customers)
     .where(and(eq(customers.companyId, companyId), inArray(customers.id, unique)));
@@ -58,6 +60,8 @@ export interface SalesProductRef {
   /** A contract (toll) product belongs to this customer; null = own product. */
   customerId: string | null;
   qualityAgreementSignedOn: string | null;
+  hsCode: string | null;
+  fbrUom: string | null;
 }
 
 /** Products (FG items with a product record) by item id. */
@@ -75,6 +79,8 @@ export async function salesProducts(q: Queryable, companyId: string, itemIds: st
       productActive: products.isActive,
       customerId: products.customerId,
       qualityAgreementSignedOn: products.qualityAgreementSignedOn,
+      hsCode: products.hsCode,
+      fbrUom: products.fbrUom,
     })
     .from(products)
     .innerJoin(items, eq(items.id, products.itemId))
@@ -91,6 +97,8 @@ export async function salesProducts(q: Queryable, companyId: string, itemIds: st
         active: r.itemStatus === 'ACTIVE' && r.productActive,
         customerId: r.customerId,
         qualityAgreementSignedOn: r.qualityAgreementSignedOn,
+        hsCode: r.hsCode,
+        fbrUom: r.fbrUom,
       },
     ]),
   );
@@ -190,10 +198,20 @@ export async function priceListCodes(q: Queryable, companyId: string, ids: strin
   return new Map(rows.map((r) => [r.id, r.code]));
 }
 
-export async function deliveryAddress(q: Queryable, companyId: string, customerId: string): Promise<string | null> {
-  const rows = await q.select().from(customerAddresses)
+async function activeAddresses(q: Queryable, companyId: string, customerId: string) {
+  return q.select().from(customerAddresses)
     .where(and(eq(customerAddresses.companyId, companyId), eq(customerAddresses.customerId, customerId), eq(customerAddresses.isActive, true)))
     .orderBy(desc(customerAddresses.isDefault), asc(customerAddresses.id));
+}
+
+export async function billingAddress(q: Queryable, companyId: string, customerId: string) {
+  const rows = await activeAddresses(q, companyId, customerId);
+  const row = rows.find((address) => address.type === 'BILLING') ?? rows.find((address) => address.type === 'SHIPPING');
+  return row ? { province: row.province, address: [row.line1, row.line2, row.city, row.province].filter(Boolean).join(', ') } : null;
+}
+
+export async function deliveryAddress(q: Queryable, companyId: string, customerId: string): Promise<string | null> {
+  const rows = await activeAddresses(q, companyId, customerId);
   const address = rows.find((row) => row.type === 'SHIPPING') ?? rows.find((row) => row.type === 'BILLING');
   return address ? [address.line1, address.line2, address.city, address.province].filter(Boolean).join(', ') : null;
 }

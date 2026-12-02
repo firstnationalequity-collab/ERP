@@ -130,6 +130,7 @@ export const Permissions = {
   'fin.payment.manage': action('Create payments'),
   'fin.payment.approve': action('Approve payments'),
   'fin.invoice.match_release': action('Release a vendor invoice held in MATCH_EXCEPTION, with an e-signature (Finance Manager; owner Q5)'),
+  'fin.fbr.retry': action('Retry rejected FBR submissions'),
   'fin.invoice.reverse': action('Reverse an unsettled posted sales or vendor invoice with an e-signature (Finance Manager)'),
   'fin.payment.reverse': action('Reverse a posted vendor payment (bounced cheque, wrong payment), with an e-signature (Finance Manager; owner 2026-11-26)'),
   'fin.debit_note.manage': action('Enter vendor debit notes; post price-claim and short-supply notes (owner 2026-11-26)'),
