@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+import { useState } from 'react';
 import { Alert, App, Button, Drawer, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -71,10 +71,12 @@ const newCredit = (key: number): CreditLineForm => ({ key, kind: 'RETURN', value
 
 function CreditForm({ save, busy }: { save: (prepare: () => CreateArCredit) => Promise<void>; busy: boolean }) {
   const [invoice, setInvoice] = useState<string>();
+  const [search, setSearch] = useState('');
   const [date, setDate] = useState(companyToday);
   const [reason, setReason] = useState('');
   const [rows, setRows] = useState([newCredit(0)]);
-  const invoices = useQuery({ queryKey: ['ar', 'sales-invoices'], queryFn: () => api<Document[]>('/fin/sales-invoices') });
+  const invoices = useQuery({ queryKey: ['ar', 'sales-invoices', 'posted', search],
+    queryFn: () => api<Document[]>(`/fin/sales-invoices?postedOnly=true&search=${encodeURIComponent(search)}`) });
   const detail = useQuery({ queryKey: ['ar', 'sales-invoices', invoice], enabled: !!invoice, queryFn: () => api<Detail>(`/fin/sales-invoices/${invoice}`) });
   const edit = (key: number, update: Partial<CreditLineForm>) => setRows((all) => all.map((row) => row.key === key ? { ...row, ...update } : row));
   return <Form layout="vertical" onFinish={() => save(() => CreateArCredit.parse({
@@ -82,7 +84,7 @@ function CreditForm({ save, busy }: { save: (prepare: () => CreateArCredit) => P
       ? { kind: row.kind, invoiceLineId: row.invoiceLineId, returnReceiptId: row.returnReceiptId, qty: row.value }
       : { kind: row.kind, invoiceLineId: row.invoiceLineId, amount: row.value }),
   }))}>
-    <Form.Item label="Posted invoice"><Select aria-label="Posted invoice" value={invoice} showSearch optionFilterProp="label" loading={invoices.isFetching}
+    <Form.Item label="Posted invoice"><Select aria-label="Posted invoice" value={invoice} showSearch filterOption={false} onSearch={(value) => setSearch(value.slice(0, 80))} loading={invoices.isFetching}
       options={invoices.data?.filter((row) => row.status === 'POSTED').map((row) => ({ value: row.id, label: `${row.docNo} · ${row.customerName}` }))}
       onChange={(id: string) => { setInvoice(id); setRows([newCredit(0)]); }} /></Form.Item>
     <DateInput date={date} setDate={setDate} />
@@ -201,7 +203,8 @@ export function ArDocumentsPage({ resource }: { resource: Resource }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [search, setSearch] = useState('');
-  const rows = useQuery({ queryKey: ['ar', resource], queryFn: () => api<Document[]>(path) });
+  const rows = useQuery({ queryKey: ['ar', resource, 'list', search],
+    queryFn: () => api<Document[]>(`${path}?search=${encodeURIComponent(search)}`) });
   const detail = useQuery({ queryKey: ['ar', resource, active], enabled: !!active, queryFn: () => api<Detail>(`${path}/${active}`) });
   const row = detail.data;
   const save = async (body: CreateArInvoice | CreateArCredit | CreateArReceipt) => {
@@ -228,10 +231,10 @@ export function ArDocumentsPage({ resource }: { resource: Resource }) {
     <PageHeader title={config.title} />
     <Space wrap>
       {can(config.manage) && <Button type="primary" onClick={() => { setError(undefined); setCreating(true); }}>Create draft</Button>}
-      <Input aria-label="Find by number or customer" placeholder="Find by number or customer" allowClear value={search} onChange={(e) => setSearch(e.target.value)} />
+      <Input aria-label="Find by number or customer" placeholder="Find by number or customer" maxLength={80} allowClear value={search} onChange={(e) => setSearch(e.target.value)} />
     </Space>
     {rows.isError && <Alert type="error" message={errorText(rows.error)} />}
-    <Table<Document> rowKey="id" loading={rows.isFetching} dataSource={rows.data?.filter((entry) => `${entry.docNo} ${entry.customerName}`.toLowerCase().includes(search.trim().toLowerCase()))} columns={[
+    <Table<Document> rowKey="id" loading={rows.isFetching} dataSource={rows.data} columns={[
       { title: 'Number', render: (_, entry) => <Button type="link" onClick={() => setActive(entry.id)}>{entry.docNo}</Button> },
       { title: 'Customer', dataIndex: 'customerName' }, { title: 'Date', render: (_, entry) => formatDate(entry.docDate) },
       { title: 'Total', render: (_, entry) => formatPKR(entry.total) },

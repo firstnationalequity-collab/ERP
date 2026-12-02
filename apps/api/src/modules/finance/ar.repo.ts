@@ -1,4 +1,4 @@
-﻿import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import type { ArKind } from '@albert/shared';
 import type { Queryable, Tx } from '../../db/client';
 import { arAllocations, arCreditLines, arDocuments, arInvoiceLines } from '../../db/schema/ar';
@@ -11,9 +11,14 @@ export async function document(q: Queryable, companyId: string, id: string, lock
   const query = q.select().from(arDocuments).where(and(eq(arDocuments.companyId, companyId), eq(arDocuments.id, id)));
   return (await (lock ? query.for('update') : query))[0];
 }
-export async function documents(q: Queryable, companyId: string, kinds: ArKind[]) {
-  return q.select().from(arDocuments).where(and(eq(arDocuments.companyId, companyId), inArray(arDocuments.kind, kinds)))
-    .orderBy(desc(arDocuments.id)).limit(250);
+export async function documents(q: Queryable, companyId: string, kinds: ArKind[], query: { search?: string; postedOnly?: boolean; customerIds: string[] }) {
+  const search = query.search ? `%${query.search}%` : undefined;
+  return q.select().from(arDocuments).where(and(
+    eq(arDocuments.companyId, companyId), inArray(arDocuments.kind, kinds),
+    query.postedOnly ? eq(arDocuments.status, 'POSTED') : undefined,
+    search ? or(ilike(arDocuments.docNo, search),
+      query.customerIds.length ? inArray(arDocuments.customerId, query.customerIds) : undefined) : undefined,
+  )).orderBy(desc(arDocuments.id)).limit(250);
 }
 export async function exists(q: Queryable, id: string) {
   if (!/^\d+$/.test(id)) return false;

@@ -132,6 +132,7 @@ r.patch('/cost-rates/:id', requirePermission('fin.cost_rate.manage'), asyncHandl
   res.json(await costRates.updateCostRate(authOf(req), idOf(req), UpdateCostRateRequest.parse(req.body)));
 }));
 
+const arListQuery = z.object({ search: z.string().trim().max(80).optional(), postedOnly: z.literal('true').optional() });
 const AR_VIEW = requirePermission('fin.view');
 const AR_REPORT = requirePermission('fin.report.view');
 const INVOICE = requirePermission(ar.INVOICE);
@@ -160,7 +161,7 @@ for (const { resource, kinds, manage, reverse } of [
   { resource: 'credit-notes', kinds: ['CREDIT_NOTE'] as ArKind[], manage: INVOICE, reverse: requirePermission('fin.credit_note.reverse') },
   { resource: 'customer-receipts', kinds: ['CUSTOMER_RECEIPT'] as ArKind[], manage: RECEIPT, reverse: requirePermission('fin.receipt.reverse') },
 ]) {
-  r.get(`/${resource}`, AR_VIEW, asyncHandler(async (req, res) => { res.json(await ar.list(authOf(req), kinds)); }));
+  r.get(`/${resource}`, AR_VIEW, asyncHandler(async (req, res) => { const query = arListQuery.parse(req.query); res.json(await ar.list(authOf(req), kinds, { search: query.search, postedOnly: query.postedOnly === 'true' })); }));
   r.get(`/${resource}/:id`, AR_VIEW, asyncHandler(async (req, res) => { res.json(await ar.detail(authOf(req), idOf(req), kinds)); }));
   r.post(`/${resource}/:id/cancel`, manage, asyncHandler(async (req, res) => {
     res.json(await ar.cancel(authOf(req), idOf(req), kinds, ArCancel.parse(req.body).reason));

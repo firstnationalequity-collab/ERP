@@ -1,7 +1,7 @@
 // Master data the sales module needs, exported so modules/sales never reads master tables itself
 // (CLAUDE.md "Modules talk to each other only through exported service functions"). Run inside the caller's
 // query or transaction; no permission checks here (the calling module's route did them).
-import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, isNull, or } from 'drizzle-orm';
 import type { PartyStatus } from '@albert/shared';
 import type { Queryable } from '../../db/client';
 import { AppError } from '../../core/errors';
@@ -201,4 +201,11 @@ export async function deliveryAddress(q: Queryable, companyId: string, customerI
 export async function activeDeliveryLocations(q: Queryable, companyId: string) {
   return q.select({ id: locations.id, code: locations.code, name: locations.name, isReturnsArea: locations.isReturnsArea })
     .from(locations).where(and(eq(locations.companyId, companyId), eq(locations.isActive, true))).orderBy(asc(locations.code));
+}
+
+export async function matchingSalesCustomers(q: Queryable, companyId: string, search: string): Promise<string[]> {
+  const pattern = `%${search}%`;
+  const rows = await q.select({ id: customers.id }).from(customers)
+    .where(and(eq(customers.companyId, companyId), or(ilike(customers.name, pattern), ilike(customers.code, pattern))));
+  return rows.map((row) => row.id);
 }

@@ -15,7 +15,7 @@ import { lotsByIds, money } from '../../engines/inventory';
 import { postJournal, reverseJournal, type JournalLineInput } from '../../engines/posting';
 import { checkMrp } from '../masters/catalog.service';
 import { purchTaxCodes } from '../masters/purch-refs.service';
-import { salesCustomers, salesProducts, type SalesCustomerRef } from '../masters/sales-refs.service';
+import { matchingSalesCustomers, salesCustomers, salesProducts, type SalesCustomerRef } from '../masters/sales-refs.service';
 import { billableBatches } from '../production/ar-refs.service';
 import { invoiceDeliveryLines, invoicePicks, invoiceReturns, lockCustomerCredit } from '../sales/ar-refs.service';
 import type { InvoiceBatch, TollMaterial } from '../../db/schema/ar';
@@ -92,8 +92,9 @@ function documentDate(date: string) {
   if (date > companyToday()) throw new AppError('VALIDATION_FAILED', 'Document date cannot be in the future');
 }
 
-export async function list(auth: AuthContext, kinds: ArKind[]) {
-  const rows = await repo.documents(db, auth.companyId, kinds);
+export async function list(auth: AuthContext, kinds: ArKind[], query: { search?: string; postedOnly?: boolean }) {
+  const customerIds = query.search ? await matchingSalesCustomers(db, auth.companyId, query.search) : [];
+  const rows = await repo.documents(db, auth.companyId, kinds, { ...query, customerIds });
   const customers = await salesCustomers(db, auth.companyId, rows.map((d) => d.customerId));
   return rows.map((row) => ({ ...row, customerName: customers.get(row.customerId)?.name }));
 }
