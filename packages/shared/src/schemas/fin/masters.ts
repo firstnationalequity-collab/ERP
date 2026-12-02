@@ -31,6 +31,7 @@ export const FinListQuery = z.object({
   active: z.enum(['active', 'inactive', 'all']).default('all'),
   /** Accounts: filter by type. */
   accountType: z.enum(AccountType).optional(),
+  manualPosting: z.literal('true').optional(),
   /** Posting rules: filter by event. */
   event: z.enum(PostingEvent).optional(),
 });

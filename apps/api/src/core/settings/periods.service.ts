@@ -2,14 +2,16 @@
 // Status OPEN ⇄ CLOSED only through core/transition, with a reason; reopening also needs an e-signature,
 // and periods close / reopen in order (owner Q2, Q3; 0022). Posting services call
 // assertPeriodOpen inside their transaction; posting tables also attach core.require_open_period.
+import { createHash } from 'node:crypto';
 import {
   FiscalPeriodStatus,
+  type PeriodCloseChecklist,
   fiscalYearStarting,
   monthlyPeriods,
   type FiscalPeriodDto,
   type PeriodReopenRequest,
 } from '@albert/shared';
-import { db, withTransaction, type Tx } from '../../db/client';
+import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { AppError } from '../errors';
 import { txContext, type AuthContext, type RequestMeta } from '../auth/auth.service';
 import { recordSignature, verifySignature } from '../esign/esign.service';
@@ -88,18 +90,37 @@ async function periodDto(auth: AuthContext, id: string): Promise<FiscalPeriodDto
   return toDto(row);
 }
 
-async function loadPeriod(tx: Tx, companyId: string, id: string): Promise<repo.FiscalPeriodRow> {
-  const period = await repo.findPeriod(tx, companyId, id);
+async function loadPeriod(q: Queryable, companyId: string, id: string, lock = false): Promise<repo.FiscalPeriodRow> {
+  const period = await repo.findPeriod(q, companyId, id, lock);
   if (!period) throw new AppError('NOT_FOUND', 'Fiscal period not found');
   return period;
 }
 
-export async function closePeriod(auth: AuthContext, id: string, reason: string): Promise<FiscalPeriodDto> {
+async function checklist(q: Queryable, period: repo.FiscalPeriodRow): Promise<PeriodCloseChecklist> {
+  const blockers = await repo.periodCloseBlockers(q, period.companyId, period.startDate, period.endDate);
+  const version = createHash('sha256').update(JSON.stringify([period.id, blockers])).digest('hex');
+  return { blockers, version };
+}
+
+export async function getCloseChecklist(auth: AuthContext, id: string): Promise<PeriodCloseChecklist> {
+  if (!auth.permissions.has('core.period.close')) throw new AppError('FORBIDDEN', 'Period close permission required');
+  return checklist(db, await loadPeriod(db, auth.companyId, id));
+}
+
+export async function closePeriod(auth: AuthContext, id: string, reason: string, acknowledged = false, checklistVersion?: string): Promise<FiscalPeriodDto> {
+  if (!auth.permissions.has('core.period.close')) throw new AppError('FORBIDDEN', 'Period close permission required');
   await withTransaction(txContext(auth, reason), async (tx) => {
-    const period = await loadPeriod(tx, auth.companyId, id);
+    // Postings hold a share lock until commit. Read the checklist after those transactions finish.
+    const period = await loadPeriod(tx, auth.companyId, id, true);
     await assertInOrder(tx, auth.companyId, period, 'CLOSED');
-    // M8 adds: closing refuses while DRAFT documents are dated in the period (architecture §7.10).
-    await transition(tx, FiscalPeriodMoves, { entityId: id, to: 'CLOSED', actor: auth, reason });
+    if (period.status !== 'OPEN') throw new AppError('INVALID_TRANSITION', 'Only an open period can be closed');
+    const current = await checklist(tx, period);
+    if (current.blockers.length && (!acknowledged || (checklistVersion && checklistVersion !== current.version))) {
+      throw new AppError('ACKNOWLEDGEMENT_REQUIRED', 'Review and acknowledge the current period close blockers', current);
+    }
+    const auditReason = current.blockers.length ? `${reason}\nAcknowledged blockers: ${JSON.stringify(current.blockers)}` : reason;
+    if (auditReason !== reason) await repo.setCloseAuditReason(tx, auditReason);
+    await transition(tx, FiscalPeriodMoves, { entityId: id, to: 'CLOSED', actor: auth, reason: auditReason });
   });
   return periodDto(auth, id);
 }

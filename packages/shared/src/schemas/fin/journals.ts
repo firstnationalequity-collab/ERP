@@ -69,7 +69,7 @@ export const CreateManualJournal = z.object({
     accountId: id, debit: money, credit: money,
     costCenterId: id.optional(), customerId: id.optional(), vendorId: id.optional(),
     narration: z.string().trim().max(500).optional(),
-  }).strict()).min(2).max(250),
+  }).strict().refine((line) => !line.customerId || !line.vendorId, 'Choose a customer or a vendor per line')).min(2).max(250),
 }).strict();
 export type CreateManualJournal = z.infer<typeof CreateManualJournal>;
 export const ReverseManualJournal = z.object({ date: isoDate, signature: ESignRequest }).strict();

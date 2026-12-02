@@ -66,12 +66,22 @@ settingsRouter.post(
 );
 
 // The per-move permission (core.period.close) is enforced by core/transition; the route checks it too.
+settingsRouter.get(
+  '/fiscal-periods/:id/checklist',
+  requirePermission('core.period.close'),
+  asyncHandler(async (req, res) => {
+    const { id } = IdParam.parse(req.params);
+    res.json(await periods.getCloseChecklist(authOf(req), id));
+  }),
+);
+
 settingsRouter.post(
   '/fiscal-periods/:id/close',
   requirePermission('core.period.close'),
   asyncHandler(async (req, res) => {
     const { id } = IdParam.parse(req.params);
-    res.json(await periods.closePeriod(authOf(req), id, PeriodActionRequest.parse(req.body).reason));
+    const { reason, acknowledged, checklistVersion } = PeriodActionRequest.parse(req.body);
+    res.json(await periods.closePeriod(authOf(req), id, reason, acknowledged, checklistVersion));
   }),
 );
 

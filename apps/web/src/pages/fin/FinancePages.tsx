@@ -92,6 +92,7 @@ export function AccountsPage() {
           { key: 'code', title: 'Code' },
           { key: 'name', title: 'Name' },
           { key: 'type', title: 'Type' },
+          { key: 'isControl', title: 'Control account', render: (r) => r.isControl ? <Tag>Module posting only</Tag> : '', exportValue: (r) => yesNo(r.isControl) },
           { key: 'parentId', title: 'Parent', render: (r) => (r.parentId ? <RefLabel path="/fin/accounts" id={r.parentId} /> : '') },
           { key: 'isPostable', title: 'Postable', render: (r) => (r.isPostable ? 'Yes' : <Tag>HEADER</Tag>), exportValue: (r) => yesNo(r.isPostable) },
           placeholderCol<AccountDto>(),
@@ -280,6 +281,10 @@ function JournalDrawer({ id, onOpen, onClose }: { id: string; onOpen(id: string)
               { title: 'Account', render: (_, l) => `${l.accountCode} — ${l.accountName}` },
               { title: 'Debit', align: 'right', render: (_, l) => (l.debit !== '0.00' && l.debit !== '0' ? formatDecimal(l.debit, 2) : '') },
               { title: 'Credit', align: 'right', render: (_, l) => (l.credit !== '0.00' && l.credit !== '0' ? formatDecimal(l.credit, 2) : '') },
+              { title: 'Cost centre', render: (_, l) => <RefLabel path="/fin/cost-centers" id={l.costCenterId} /> },
+              { title: 'Party', render: (_, l) => l.customerId
+                ? <RefLabel path="/master/customers" id={l.customerId} />
+                : <RefLabel path="/master/vendors" id={l.vendorId} /> },
               { title: 'Narration', dataIndex: 'narration' },
             ]}
             summary={() => j.status === 'DRAFT' ? null : (
@@ -288,7 +293,7 @@ function JournalDrawer({ id, onOpen, onClose }: { id: string; onOpen(id: string)
                 <Table.Summary.Cell index={1}><b>Total</b></Table.Summary.Cell>
                 <Table.Summary.Cell index={2} align="right"><b>{formatDecimal(j.total, 2)}</b></Table.Summary.Cell>
                 <Table.Summary.Cell index={3} align="right"><b>{formatDecimal(j.total, 2)}</b></Table.Summary.Cell>
-                <Table.Summary.Cell index={4} />
+                <Table.Summary.Cell index={4} colSpan={3} />
               </Table.Summary.Row>
             )}
           />

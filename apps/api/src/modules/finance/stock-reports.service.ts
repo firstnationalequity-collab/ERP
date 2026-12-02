@@ -1,11 +1,10 @@
-import { Decimal } from 'decimal.js';
 import type { FinanceReportQuery, FinanceReportResult } from '@albert/shared';
 import { db, type Queryable } from '../../db/client';
 import type { AuthContext } from '../../core/auth/auth.service';
 import { AppError } from '../../core/errors';
 import { inventoryValue, stockLedger, stockValuation, productionMaterialCosts } from '../../engines/inventory';
 import { batchCosts } from '../production/batch-costs.service';
-import { amount, col, detail, limitRows, reportDates, subtotal } from './reports.service';
+import { ReportDecimal, amount, col, detail, limitRows, reportDates, subtotal } from './reports.service';
 import { inventoryGlBalance } from './reports.repo';
 
 const itemColumns = [col('itemCode', 'Item code'), col('item', 'Item'), col('lot', 'Lot')];
@@ -39,9 +38,9 @@ export async function stockReport(auth: AuthContext, report: StockReport, filter
 
 async function valuation(q: Queryable, companyId: string, to: string, filters: FinanceReportQuery): Promise<FinanceReportResult> {
   const values = limitRows(await stockValuation(q, companyId, to, filters));
-  const total = new Decimal(await inventoryValue(q, companyId, to));
-  const gl = new Decimal(await inventoryGlBalance(q, companyId, to));
-  const visible = values.reduce((acc, row) => acc.plus(row.value), new Decimal(0));
+  const total = new ReportDecimal(await inventoryValue(q, companyId, to));
+  const gl = new ReportDecimal(await inventoryGlBalance(q, companyId, to));
+  const visible = values.reduce((acc, row) => acc.plus(row.value), new ReportDecimal(0));
   return {
     columns: [...itemColumns, col('location', 'Location'), col('owner', 'Ownership'),
       col('quantity', 'Quantity', 'quantity'), col('value', 'Value (PKR)', 'money')],
@@ -76,7 +75,7 @@ async function batchReport(q: Queryable, auth: AuthContext, from: string, to: st
           issued: amount(materialsForBatch?.issued ?? 0), returned: amount(materialsForBatch?.returned ?? 0),
           conversion: b.conversion ?? '', adjustment: b.adjustment ?? '', variance: b.variance ?? '',
           cost: b.cost ?? '', outputQty: outputQty ?? '', yieldPct: outputQty ? b.yieldPct ?? '' : '',
-          unitCost: b.cost !== null && outputQty ? new Decimal(b.cost).div(outputQty).toFixed(6) : '' },
+          unitCost: b.cost !== null && outputQty ? new ReportDecimal(b.cost).div(outputQty).toFixed(6) : '' },
       };
     }),
   };

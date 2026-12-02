@@ -8,12 +8,13 @@ import * as repo from './reports.repo';
 
 type LedgerReport = Extract<FinanceReport, 'trial-balance' | 'profit-loss' | 'balance-sheet' | 'general-ledger'>;
 export const col = (key: string, title: string, format?: ReportColumn['format']): ReportColumn => ({ key, title, format });
-export const amount = (value: Decimal.Value): string => new Decimal(value).toFixed(2);
-const sum = (values: Decimal.Value[]) => values.reduce<Decimal>((acc, value) => acc.plus(value), new Decimal(0));
+export const ReportDecimal = Decimal.clone({ precision: 40 });
+export const amount = (value: Decimal.Value): string => new ReportDecimal(value).toFixed(2);
+const sum = (values: Decimal.Value[]) => values.reduce<Decimal>((acc, value) => acc.plus(value), new ReportDecimal(0));
 export const detail = (key: string, cells: ReportRow['cells']): ReportRow => ({ key, cells });
 export const subtotal = (key: string, cells: ReportRow['cells']): ReportRow => ({ key, cells, summary: true });
 const accountColumns = [col('code', 'Account'), col('name', 'Name')];
-const closing = (a: repo.AccountBalance) => new Decimal(a.opening).plus(a.debit).minus(a.credit);
+const closing = (a: repo.AccountBalance) => new ReportDecimal(a.opening).plus(a.debit).minus(a.credit);
 
 export function reportDates(query: FinanceReportQuery) {
   const to = query.to ?? companyToday();
@@ -90,7 +91,7 @@ function profitLoss(accounts: repo.AccountBalance[], compared: boolean): Finance
   function totals(accounts: repo.AccountBalance[], creditNormal: boolean) {
     const side = creditNormal ? -1 : 1;
     return {
-      period: amount(sum(accounts.map((a) => new Decimal(a.debit).minus(a.credit))).mul(side)),
+      period: amount(sum(accounts.map((a) => new ReportDecimal(a.debit).minus(a.credit))).mul(side)),
       ytd: amount(sum(accounts.map((a) => a.ytd)).mul(side)),
       ...(compared ? { comparison: amount(sum(accounts.map((a) => a.other)).mul(side)) } : {}),
     };

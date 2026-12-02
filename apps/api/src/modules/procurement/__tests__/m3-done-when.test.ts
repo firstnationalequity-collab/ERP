@@ -10,12 +10,14 @@ import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Decimal } from 'decimal.js';
-import type { AccountRole, PostingEvent } from '@albert/shared';
+import type { AccountRole, PostingEvent, FinanceReportResult } from '@albert/shared';
 import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { companyToday } from '../../../core/dates';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+
+import { arCustomer, arGet, arPost, arProductFixture, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -471,3 +473,33 @@ describe('M3 segregation of duties (rule 9; build-plan M3): PO creator ≠ appro
     expect((await act('ap', `/purch/vendor-payments/${p.body.id}/post`)).body.status).toBe('POSTED');
   });
 });
+
+it('balances the trial balance and inventory reconciliation after the full M3 to M8 workflow', async () => {
+  const product = await arProductFixture({ price: '10', taxRate: '18' });
+  const customerId = await arCustomer('1000');
+  const invoice = await postArFixtureInvoice(customerId, product, '20');
+  const banks = await arGet('ar', '/fin/receipt-banks');
+  assertArOk(banks);
+  const receipt = await arPost('ar', '/fin/customer-receipts', {
+    customerId, bankAccountId: banks.body[0].id, bankReference: 'M3-M8-COLLECTION', date: TODAY,
+    amount: '226', whtAmount: '10', allocations: [{ invoiceId: invoice.id, amount: '236' }],
+  });
+  assertArOk(receipt, 201);
+  assertArOk(await arPost('ar', `/fin/customer-receipts/${receipt.body.id}/post`, {}, true));
+  const ledger = await arGet('fm', `/fin/customer-ledger?customerId=${customerId}`);
+  expect(ledger.body.total).toBe('0.00');
+
+  const trialBalance = await call('fm', 'get', `/fin/reports/trial-balance?from=2026-07-01&to=${TODAY}`);
+  expect(trialBalance.status).toBe(200);
+  const rows = (trialBalance.body as FinanceReportResult).rows;
+  const total = rows.find((row) => row.key === 'total')!.cells;
+  expect(total).toMatchObject({ opening: '0.00', closing: '0.00' });
+  expect(new Decimal(total.debit!).eq(total.credit!)).toBe(true);
+  expect(new Decimal(rows.find((row) => row.cells.code === '2110')!.cells.credit!).gt(0)).toBe(true);
+  expect(rows.find((row) => row.cells.code === '1210')!.cells).toMatchObject({ debit: '236.00', credit: '236.00' });
+  const inventory = await call('fm', 'get', `/fin/reports/inventory-valuation?to=${TODAY}`);
+  expect(inventory.status).toBe(200);
+  const balances = new Map((inventory.body as FinanceReportResult).rows.map((row) => [row.key, row.cells.value]));
+  expect(balances.get('difference')).toBe('0.00');
+  expect(balances.get('stock')).toBe(balances.get('gl'));
+}, 60_000);

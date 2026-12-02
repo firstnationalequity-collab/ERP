@@ -44,7 +44,7 @@ export function ManualJournalForm({ onClose, onCreated }: { onClose(): void; onC
             {fields.map(({ key, name }) => (
               <Row key={key} gutter={10} align="top">
                 <Col xs={24} md={10}><Form.Item name={[name, 'accountId']} label={`Line ${name + 1} account`} rules={[{ required: true }]}>
-                  <RefSelect path="/fin/accounts" params={{ isActive: 'true' }} onChange={() => {}} />
+                  <RefSelect path="/fin/accounts" params={{ manualPosting: 'true' }} onChange={() => {}} />
                 </Form.Item></Col>
                 <Col xs={12} md={5}><Form.Item name={[name, 'debit']} label="Debit (PKR)"><Input inputMode="decimal" /></Form.Item></Col>
                 <Col xs={12} md={5}><Form.Item name={[name, 'credit']} label="Credit (PKR)"><Input inputMode="decimal" /></Form.Item></Col>

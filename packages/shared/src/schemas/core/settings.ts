@@ -56,8 +56,24 @@ export const CreateFiscalYearRequest = z
   .strict();
 export type CreateFiscalYearRequest = z.infer<typeof CreateFiscalYearRequest>;
 
-export const PeriodActionRequest = z.object({ reason }).strict();
+export const PeriodActionRequest = z.object({
+  reason,
+  acknowledged: z.boolean().optional(),
+  checklistVersion: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+}).strict();
 export type PeriodActionRequest = z.infer<typeof PeriodActionRequest>;
+export type PeriodCloseBlocker = {
+  kind: string;
+  id: string;
+  docNo: string;
+  date: string;
+  status: string;
+  wip: string | null;
+};
+export interface PeriodCloseChecklist {
+  blockers: PeriodCloseBlocker[];
+  version: string;
+}
 
 /** Reopening a period: the Finance Manager's own e-signature (meaning APPROVED) carries the reason (owner Q2, 2026-11-19). */
 export const PeriodReopenRequest = z.object({ signature: ESignRequest }).strict();
