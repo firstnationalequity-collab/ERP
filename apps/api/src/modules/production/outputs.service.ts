@@ -309,6 +309,7 @@ async function toDtos(companyId: string, rows: repo.ProductionOutputRow[]): Prom
       checkedAt: r.checkedAt ? r.checkedAt.toISOString() : null,
       rejectReason: r.rejectReason,
       lotId: r.lotId,
+      movementId: r.movementId,
       lotNo: lot?.lotNo ?? null,
       lotStatus: lot?.status ?? null,
       outputValue: values.get(r.id) ?? null,

@@ -248,6 +248,7 @@ async function toDtos(companyId: string, rows: repo.MaterialIssueRow[]): Promise
       doneBy: r.createdBy,
       doneByName: users.get(r.createdBy) ?? null,
       doneAt: r.createdAt.toISOString(),
+      movementId: r.movementId,
       verifiedBy: r.verifiedBy,
       verifiedByName: r.verifiedBy ? (users.get(r.verifiedBy) ?? null) : null,
       verifiedAt: r.verifiedAt ? r.verifiedAt.toISOString() : null,

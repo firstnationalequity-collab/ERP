@@ -1,5 +1,5 @@
 // Finance repository: queries only (no business rules). Tables in schema `fin` (0012_finance_masters.sql).
-import { and, asc, count, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Queryable, Tx } from '../../db/client';
 import type { Paging } from '../../db/list';
 import { accounts, costCenters, journalEntries, journalLines, postingRules } from '../../db/schema/fin';
@@ -154,11 +154,16 @@ export async function findJournalEntry(q: Queryable, companyId: string, id: stri
   return row ? { ...row.entry, total: row.total } : undefined;
 }
 export async function journalLinesOf(q: Queryable, entryId: string): Promise<JournalLineRow[]> {
+  return journalLinesOfEntries(q, [entryId]);
+}
+
+export async function journalLinesOfEntries(q: Queryable, entryIds: string[]): Promise<JournalLineRow[]> {
+  if (!entryIds.length) return [];
   const rows = await q
     .select({ line: journalLines, accountCode: accounts.code, accountName: accounts.name })
     .from(journalLines)
     .innerJoin(accounts, eq(accounts.id, journalLines.accountId))
-    .where(eq(journalLines.entryId, entryId))
-    .orderBy(asc(journalLines.lineNo));
+    .where(inArray(journalLines.entryId, entryIds))
+    .orderBy(asc(journalLines.entryId), asc(journalLines.lineNo));
   return rows.map((r) => ({ ...r.line, accountCode: r.accountCode, accountName: r.accountName }));
 }

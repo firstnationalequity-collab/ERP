@@ -5,6 +5,7 @@
 // the lot leaves the location and is RETURNED when empty. The note reduces what is open on the invoice.
 // A Finance Manager reverses a posted note with an e-signature (owner 2026-11-27); reversing a return puts the stock
 // back into the lot (QA witness at the same terminal) and is refused once the lot is RETURNED.
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
@@ -290,6 +291,7 @@ function NoteDrawer({ id, onClose, onChanged }: { id: string; onClose(): void; o
             <Descriptions.Item label="Drafted by">{n.createdByName}</Descriptions.Item>
             {n.notes && <Descriptions.Item label="Notes" span={2}>{n.notes}</Descriptions.Item>}
           </Descriptions>
+          {['POSTED', 'REVERSED'].includes(n.status) && <FinancialImpact sourceType="DEBIT_NOTE" sourceId={n.id} />}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Lines</Typography.Title>
           <Table rowKey="id" size="small" pagination={false} dataSource={n.lines} columns={lineCols} />
         </>

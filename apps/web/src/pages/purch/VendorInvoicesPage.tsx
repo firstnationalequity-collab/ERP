@@ -2,6 +2,7 @@
 // lines of one PO (3-way match), or CHARGES against posted landed costs (customs, forwarder, clearing agent). Posting
 // inside the match tolerances posts it; outside, it is held in MATCH_EXCEPTION for a Finance Manager, who releases it
 // with an e-signature and a reason (or returns it). Foreign bills convert at the invoice-date rate.
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
@@ -374,6 +375,7 @@ function InvoiceDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
             <Descriptions.Item label="Entered by">{inv.createdByName}</Descriptions.Item>
             {inv.notes && <Descriptions.Item label="Notes">{inv.notes}</Descriptions.Item>}
           </Descriptions>
+          {['POSTED', 'REVERSED'].includes(inv.status) && <FinancialImpact sourceType="VENDOR_INVOICE" sourceId={inv.id} />}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Lines</Typography.Title>
           <Table rowKey="id" size="small" pagination={false} dataSource={inv.lines} columns={lineCols} />
         </>

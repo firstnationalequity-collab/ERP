@@ -4,6 +4,7 @@
 // Owner 2026-11-25 (0028): an item that needs no QC is received APPROVED without a sample request; a DRAFT is
 // cancelled with a reason; a POSTED GRN whose lots are untouched is reversed by the Warehouse Manager (e-signature).
 // M3 task 4: the drawer lists the GRN's landed costs; the Purchase Officer adds charges (posted with a DRAFT GRN).
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { useEffect, useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
@@ -384,6 +385,7 @@ function GrnDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): 
             {g.reversalJournalDocNo && <Descriptions.Item label="Reversed" span={2}>Reversal journal {g.reversalJournalDocNo}; the lots are kept at zero stock</Descriptions.Item>}
             {g.notes && <Descriptions.Item label="Notes" span={2}>{g.notes}</Descriptions.Item>}
           </Descriptions>
+          {['POSTED', 'REVERSED'].includes(g.status) && <FinancialImpact sourceType="GRN" sourceId={g.id} />}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Lines</Typography.Title>
           <Table<GrnLineDto>
             rowKey="id"

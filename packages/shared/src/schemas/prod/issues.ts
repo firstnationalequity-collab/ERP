@@ -38,6 +38,7 @@ export type ReturnMaterialRequest = z.infer<typeof ReturnMaterialRequest>;
 
 export interface MaterialIssueDto {
   id: string;
+  movementId: string;
   kind: MaterialIssueKind;
   status: MaterialIssueStatus;
   materialLineNo: number;

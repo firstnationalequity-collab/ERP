@@ -654,6 +654,35 @@ it('matches current assets, liabilities and equity to the Finance balance sheet'
   expect(Object.values(d.balanceSheet!).some((value) => !new Decimal(value).isZero())).toBe(true);
 });
 
+it('loads a posted document’s voucher lines and selects the exact posting for a batch issue', async () => {
+  const { rows: [grn] } = await client.query<{ id: string }>(
+    "SELECT id FROM purch.grns WHERE status = 'POSTED' ORDER BY id LIMIT 1",
+  );
+  const url = `/fin/journals/impact?sourceType=GRN&sourceId=${grn!.id}`;
+  const impact = await call('fm', 'get', url);
+  expect(impact.status).toBe(200);
+  expect(impact.body.items).toEqual(expect.arrayContaining([expect.objectContaining({
+    event: 'GRN_RECEIPT', sourceId: grn!.id,
+    lines: expect.arrayContaining([expect.objectContaining({ accountCode: expect.any(String),
+      debit: expect.any(String), credit: expect.any(String), costCenterId: null })]),
+  })]));
+  const journal = impact.body.items.find((entry: { event: string }) => entry.event === 'GRN_RECEIPT');
+  const detail = await call('fm', 'get', `/fin/journals/${journal.id}`);
+  expect(detail.status).toBe(200);
+  expect(journal.lines).toEqual(detail.body.lines);
+  expect((await call('buyer', 'get', url)).status).toBe(403);
+
+  const { rows: [issue] } = await client.query<{ id: string; source_id: string }>(
+    "SELECT id, ref_doc_id AS source_id FROM inv.stock_movements WHERE movement_type = 'ISSUE' AND value <> 0 ORDER BY id LIMIT 1",
+  );
+  const byMovement = await call('fm', 'get',
+    `/fin/journals/impact?sourceType=PROD_ORDER&sourceId=${issue!.source_id}&movementId=${issue!.id}&events=MATERIAL_ISSUE`);
+  expect(byMovement.status).toBe(200);
+  expect(byMovement.body.items).toHaveLength(1);
+  expect(byMovement.body.items[0]).toMatchObject({ event: 'MATERIAL_ISSUE', sourceId: issue!.source_id });
+  expect((await call('fm', 'get', `${url}&movementId=${issue!.id}`)).status).toBe(404);
+});
+
 it('ranks net expense accounts in the period from the trial balance and hides them from QA', async () => {
   const [accounts, tb] = await Promise.all([call('fm', 'get', '/fin/accounts?pageSize=200'),
     call('fm', 'get', `/fin/reports/trial-balance?from=${TODAY}&to=${TODAY}`)]);

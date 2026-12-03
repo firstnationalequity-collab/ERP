@@ -11,6 +11,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { ReasonModal } from '../../components/ReasonModal';
 import { RefSelect } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { saveBlob } from '../../lib/excel';
 import { companyToday, formatDate, formatPKR } from '../../lib/format';
 
@@ -186,6 +187,7 @@ function DocumentDetails({ data }: { data: Detail }) {
     ]} />}
     {data.allocations.length > 0 && <Table<Detail['allocations'][number]> size="small" rowKey="id" dataSource={data.allocations}
       columns={[{ title: 'Invoice', render: (_, row) => <AllocationInvoice id={row.invoiceId} /> }, { title: 'Allocation', render: (_, row) => formatPKR(row.amount) }]} />}
+    {['POSTED', 'REVERSED'].includes(data.status) && <FinancialImpact sourceType={data.kind} sourceId={data.id} />}
   </>;
 }
 

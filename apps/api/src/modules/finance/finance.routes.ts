@@ -22,6 +22,7 @@ import {
   ExchangeRateQuery,
   FinListQuery,
   JournalListQuery,
+  JournalImpactQuery,
   FinanceReport,
   FinanceReportQuery,
   CreateManualJournal,
@@ -122,6 +123,9 @@ activeFlagRoutes('posting-rules');
 const VIEW_JOURNALS = requirePermission('fin.view');
 r.get('/journals', VIEW_JOURNALS, asyncHandler(async (req, res) => {
   res.json(await journals.listJournals(authOf(req), JournalListQuery.parse(req.query)));
+}));
+r.get('/journals/impact', VIEW_JOURNALS, asyncHandler(async (req, res) => {
+  res.json(await journals.documentImpact(authOf(req), JournalImpactQuery.parse(req.query)));
 }));
 r.get('/journals/:id', VIEW_JOURNALS, asyncHandler(async (req, res) => { res.json(await journals.getJournal(authOf(req), idOf(req))); }));
 r.get('/reports/:report', requirePermission('fin.report.view'), asyncHandler(async (req, res) => {

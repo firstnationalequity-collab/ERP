@@ -22,6 +22,15 @@ export const JournalListQuery = z.object({
 });
 export type JournalListQuery = z.infer<typeof JournalListQuery>;
 
+export const JournalImpactQuery = z.object({
+  sourceType: z.string().regex(/^[A-Z][A-Z_]{1,29}$/),
+  sourceId: z.string().regex(/^[1-9]\d{0,17}$/),
+  movementId: z.string().regex(/^[1-9]\d{0,17}$/).optional(),
+  events: z.string().max(250).transform((value) => value.split(',')).pipe(z.array(z.enum(PostingEvent)).min(1).max(10)).optional(),
+  page: z.coerce.number().int().positive().max(100_000).default(1),
+}).strict();
+export type JournalImpactQuery = z.infer<typeof JournalImpactQuery>;
+
 export interface JournalLineDto {
   id: string;
   lineNo: number;

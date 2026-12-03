@@ -4,6 +4,7 @@
 // verified (owner 2026-12-01).
 import { useState } from 'react';
 import { Alert, Button, Descriptions, Input, Modal, Space, Table, Tag, Typography } from 'antd';
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ProductionOrderDto, ProductionOutputDto, ProductionOutputsDto } from '@albert/shared';
 import { api, newIdempotencyKey } from '../../api/client';
@@ -70,12 +71,14 @@ export function OutputPanel({ order, onChanged }: { order: ProductionOrderDto; o
         dataSource={d?.outputs ?? []}
         locale={{ emptyText: 'No output recorded' }}
         expandable={{
-          rowExpandable: (o) => Boolean(o.notes || o.rejectReason),
+          rowExpandable: (o) => Boolean(o.notes || o.rejectReason || (o.movementId && can('fin.view'))),
           expandedRowRender: (o) => (
-            <Descriptions size="small" column={1}>
+            <><Descriptions size="small" column={1}>
               {o.notes && <Descriptions.Item label="Notes">{o.notes}</Descriptions.Item>}
               {o.rejectReason && <Descriptions.Item label="Rejected because">{o.rejectReason}</Descriptions.Item>}
             </Descriptions>
+            {o.movementId && <FinancialImpact sourceType="PROD_ORDER" sourceId={order.id} movementId={o.movementId}
+              events={['FG_OUTPUT', 'ROUNDING_DIFFERENCE']} />}</>
           ),
         }}
         columns={[

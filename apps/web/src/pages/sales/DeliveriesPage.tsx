@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Drawer, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CreateDeliveryRequest, DeliveryStatus, PickDeliveryRequest, ReceiveReturnRequest } from '@albert/shared';
 import { api, apiBlob, errorText, newIdempotencyKey } from '../../api/client';
@@ -190,6 +191,7 @@ export function DeliveriesPage() {
           { title: 'Picked lot', dataIndex: 'lotNo' }, { title: 'Stock quantity', dataIndex: 'qty' }, { title: 'Override reason', dataIndex: 'overrideReason' },
         ]} />}
         {row.status === 'DRAFT' && can('fg.delivery.manage') && <PickForm key={row.id} delivery={row} saved={refresh} />}
+        {row.status === 'DISPATCHED' && <FinancialImpact sourceType="DELIVERY_ORDER" sourceId={row.id} />}
         <Space wrap>
           {(row.status === 'DRAFT' || row.status === 'PICKED') && can('fg.delivery.manage') && <Button danger onClick={() => setAction('cancel')}>Cancel delivery</Button>}
           {row.status === 'PICKED' && can('fg.gatepass.approve') && <Button type="primary" onClick={() => setAction('dispatch')}>Dispatch</Button>}
@@ -263,6 +265,8 @@ export function CustomerReturnsPage() {
       <Button type="primary" htmlType="submit" disabled={!deliveryId} loading={busy}>Receive return</Button>
     </Form>}
     <Table<Receipt> rowKey={(row) => row.receipt.id} loading={returns.isLoading}
+      expandable={can('fin.view') ? { expandedRowRender: (row) =>
+        <FinancialImpact sourceType="RETURN_RECEIPT" sourceId={row.receipt.lotId} /> } : undefined}
       dataSource={(returns.data ?? []).filter((row) => !returnLotId || row.receipt.lotId === returnLotId)} columns={[
       { title: 'Receipt', dataIndex: ['receipt', 'docNo'] }, { title: 'Delivery', dataIndex: 'deliveryNo' },
       { title: 'Return lot', dataIndex: 'lotNo' }, { title: 'Stock quantity', dataIndex: ['receipt', 'qty'] },
