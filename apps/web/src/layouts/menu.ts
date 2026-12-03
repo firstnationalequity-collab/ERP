@@ -6,7 +6,7 @@ export interface MenuEntry {
   key: string;
   label: string;
   path: string;
-  group?: 'Sales' | 'Procurement' | 'Production' | 'Quality control' | 'Quality assurance' | 'Masters' | 'Finance' | 'Compliance' | 'Administration';
+  group?: 'Sales' | 'Procurement' | 'Production' | 'Quality' | 'Quality control' | 'Quality assurance' | 'Masters' | 'Finance' | 'Compliance' | 'Administration';
   /** Visible when the user holds ANY of these; omitted = everyone signed in. */
   anyOf?: PermissionKey[];
 }
@@ -38,6 +38,7 @@ export const MENU: MenuEntry[] = [
   { key: 'qc-lots', label: 'Lot disposition', path: '/qc/lots', group: 'Quality control', anyOf: ['qc.view'] },
   { key: 'qc-oos', label: 'OOS investigations', path: '/qc/oos', group: 'Quality control', anyOf: ['qc.view'] },
   { key: 'qc-coas', label: 'Certificates of analysis', path: '/qc/coas', group: 'Quality control', anyOf: ['qc.view'] },
+  { key: 'traceability', label: 'Traceability', path: '/quality/traceability', group: 'Quality', anyOf: ['qa.trace.view'] },
   { key: 'qa-expired', label: 'Expired lots', path: '/qa/expired-lots', group: 'Quality assurance', anyOf: ['qa.view'] },
   { key: 'qa-deviations', label: 'Deviations', path: '/qa/deviations', group: 'Quality assurance', anyOf: ['qa.view'] },
   { key: 'qa-batch-release', label: 'Batch release queue', path: '/qa/batches', group: 'Quality assurance', anyOf: ['qa.view'] },

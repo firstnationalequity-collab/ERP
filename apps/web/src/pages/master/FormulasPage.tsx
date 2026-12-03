@@ -3,6 +3,7 @@
 // makes the previous APPROVED one OBSOLETE. A submitted or approved version is locked.
 // Each version also carries its routing (stages, 0056), signed in order on every batch.
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Checkbox, Descriptions, Drawer, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -34,7 +35,7 @@ export function FormulasPage() {
   const { message } = App.useApp();
   const qc = useQueryClient();
   const [creating, setCreating] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   const refresh = () => qc.invalidateQueries({ queryKey });
 
   return (

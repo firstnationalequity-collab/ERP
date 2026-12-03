@@ -5,6 +5,7 @@ import { LoginPage } from './auth/LoginPage';
 import { ChangePasswordPage } from './auth/ChangePasswordPage';
 import { AppLayout } from './layouts/AppLayout';
 import { RequirePermission } from './components/RequirePermission';
+import { TraceabilityPage, LotSummaryPage } from './pages/TraceabilityPage';
 import { HomePage } from './pages/HomePage';
 import { InboxPage } from './pages/core/InboxPage';
 import { UsersPage } from './pages/core/UsersPage';
@@ -98,6 +99,8 @@ export function App() {
         <Route path="/purch/debit-notes" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><DebitNotesPage /></RequirePermission>} />
         <Route path="/purch/vendor-ledger" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorLedgerPage /></RequirePermission>} />
         <Route path="/purch/ap-ageing" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><ApAgeingPage /></RequirePermission>} />
+        <Route path="/quality/traceability" element={<RequirePermission anyOf={['qa.trace.view']}><TraceabilityPage /></RequirePermission>} />
+        <Route path="/quality/lots" element={<RequirePermission anyOf={['inv.stock.view','qa.trace.view']}><LotSummaryPage /></RequirePermission>} />
         <Route path="/qc/specs" element={<RequirePermission anyOf={['qc.view']}><SpecsPage /></RequirePermission>} />
         <Route path="/qc/samples" element={<RequirePermission anyOf={['qc.view']}><SamplesPage /></RequirePermission>} />
         <Route path="/qc/review" element={<RequirePermission anyOf={['qc.view']}><SamplesPage reviewQueue /></RequirePermission>} />

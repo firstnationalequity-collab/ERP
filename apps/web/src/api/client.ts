@@ -91,11 +91,28 @@ export async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
 }
 
 /** File download as a Blob, with the same auth handling. */
-export async function apiBlob(path: string): Promise<Blob> {
+async function fileResponse(path: string): Promise<Response> {
   let res = await send(path, {});
   if (res.status === 401 && accessToken !== null && (await refreshSession())) res = await send(path, {});
   if (!res.ok) throw await parseError(res);
-  return res.blob();
+  return res;
+}
+
+export async function apiBlob(path: string): Promise<Blob> {
+  return (await fileResponse(path)).blob();
+}
+
+export async function verifiedPdf(path: string): Promise<Blob> {
+  const response = await fileResponse(path);
+  const expected = response.headers.get('X-Content-SHA256');
+  if (!expected || !/^[a-f0-9]{64}$/.test(expected) || !globalThis.crypto?.subtle) {
+    throw new Error('The PDF checksum cannot be verified on this connection.');
+  }
+  const file = await response.blob();
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  if (actual !== expected) throw new Error('The PDF checksum does not match. Download refused.');
+  return file;
 }
 
 /** A new key for one user action (e.g. one click of "Approve"). */
