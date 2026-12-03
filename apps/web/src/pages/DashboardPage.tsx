@@ -1,16 +1,30 @@
-import { Alert, Button, Card, Col, Descriptions, Empty, Row, Space, Spin, Table, Typography } from 'antd';
+import { Alert, Button, Card, Col, DatePicker, Descriptions, Empty, Row, Segmented, Space, Spin, Table, Typography } from 'antd';
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { DashboardLot, ManagementDashboard, Page, PermissionKey } from '@albert/shared';
+import dayjs from 'dayjs';
+import { DashboardQuery, type DashboardAmount, type DashboardLot, type ManagementDashboard, type Page, type PermissionKey } from '@albert/shared';
 import { api, errorText } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { PageHeader } from '../components/PageHeader';
 import { formatDate, formatDateTime, formatDecimal, formatPKR } from '../lib/format';
+import { buildQuery } from '../lib/query';
 
 interface Panel { key: string; title: string; primary: ReactNode; detail: ReactNode }
 const stats = (rows: readonly (readonly [string, ReactNode])[]) =>
   <Descriptions size="small" column={1} items={rows.map(([label, children]) => ({ key: label, label, children }))} />;
+
+function SegmentTable({ segments }: { segments: NonNullable<ManagementDashboard['salesSegments']> }) {
+  const [segment, setSegment] = useState<keyof typeof segments>('category');
+  return <Space direction="vertical" style={{ width: '100%' }}>
+    <Segmented value={segment} onChange={setSegment} options={[
+      { label: 'Product category', value: 'category' }, { label: 'Product', value: 'product' }, { label: 'Customer', value: 'customer' },
+    ]} />
+    <Table<DashboardAmount> key={segment} rowKey="id" size="small" dataSource={segments[segment]} pagination={{ pageSize: 10 }} columns={[
+      { title: 'Segment', dataIndex: 'name' }, { title: 'Net sales', render: (_, row) => formatPKR(row.amount) },
+    ]} />
+  </Space>;
+}
 
 function LotTable({ kind }: { kind: 'expiry' | 'retest' }) {
   const { user } = useAuth();
@@ -44,6 +58,27 @@ function dashboardPanels(d: ManagementDashboard, can: (key: PermissionKey) => bo
     <>{stats(d.creditHold.map((r) => [r.name, `${r.count} open orders`]))}<Link to="/sales/credit-hold">Credit-hold orders</Link></>);
   if (d.payables) add('ap','Payables',stats([['Total',formatPKR(d.payables.total)],['Due in the next 7 days',formatPKR(d.payables.dueSoon)],['Overdue',formatPKR(d.payables.overdue)]]),
     <Link to="/purch/ap-ageing">AP ageing report</Link>);
+  const periodQuery = new URLSearchParams(d.period).toString();
+  const ranked = (rows: DashboardAmount[]) => rows.length ? stats(rows.map((r) => [r.name, formatPKR(r.amount)]))
+    : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No posted activity in this period" />;
+  if (d.topVendors) add('vendors', 'Top 5 vendors by purchase value', ranked(d.topVendors),
+    <Space wrap><Link to="/purch/vendor-invoices">Vendor invoices</Link><Link to="/purch/debit-notes">Vendor debit notes</Link></Space>);
+  if (d.minimumStock) add('minimum-stock', 'Items at or below minimum stock', d.minimumStock.length,
+    <><Table size="small" rowKey="id" dataSource={d.minimumStock} pagination={{ pageSize: 10 }} columns={[
+      { title: 'Item', render: (_, row) => can('fin.report.view') ?
+        <Link to={`/fin/reports?report=inventory-valuation&itemId=${row.id}&to=${d.asOf}`}>{row.code} {row.name}</Link> : `${row.code} ${row.name}` },
+      { title: 'On hand', render: (_, row) => `${formatDecimal(row.qty, 4)} ${row.unit}` },
+      { title: 'Minimum', render: (_, row) => `${formatDecimal(row.minimum, 4)} ${row.unit}` },
+    ]} />{link('master.view', '/master/items', 'Item master')}</>);
+  if (d.salesSegments) add('segments', 'Sales by segment', ranked(d.salesSegments.category.slice(0, 5)),
+    <SegmentTable segments={d.salesSegments} />);
+  if (d.balanceSheet) add('balance-sheet', 'Current balance sheet', stats([
+    ['Total assets', formatPKR(d.balanceSheet.assets)], ['Total liabilities', formatPKR(d.balanceSheet.liabilities)], ['Total equity', formatPKR(d.balanceSheet.equity)],
+  ]), <Link to={`/fin/reports?report=balance-sheet&to=${d.asOf}`}>Balance sheet report</Link>);
+  if (d.topExpenses) add('expenses', 'Top 5 expenses', ranked(d.topExpenses),
+    <Space wrap><Link to={`/fin/reports?report=profit-loss&${periodQuery}`}>Profit &amp; loss report</Link>
+      {d.topExpenses.map((r) => <Link key={r.id} to={`/fin/reports?report=general-ledger&accountId=${r.id}&${periodQuery}`}>{r.code} {r.name} ledger</Link>)}
+    </Space>);
   if (d.inventory) {
     const inventory = d.inventory;
     if (inventory.categories) add('inventory','Inventory value',stats([['Stock ledger',formatPKR(inventory.total)],['Inventory GL',formatPKR(inventory.gl)]]),
@@ -77,19 +112,43 @@ function dashboardPanels(d: ManagementDashboard, can: (key: PermissionKey) => bo
 
 export function DashboardPage() {
   const { can, user } = useAuth();
-  const [search] = useSearchParams();
-  const q = useQuery({ queryKey: ['dashboard',user?.id], queryFn: () => api<ManagementDashboard>('/dashboard'), refetchOnMount: 'always' });
+  const [search, setSearch] = useSearchParams();
+  const filters = DashboardQuery.safeParse({ from: search.get('from') ?? undefined, to: search.get('to') ?? undefined });
+  const period = buildQuery(filters.success ? filters.data : {});
+  const q = useQuery({ queryKey: ['dashboard', user?.id, period], queryFn: () => api<ManagementDashboard>(`/dashboard${period}`), refetchOnMount: 'always' });
   if (q.isPending) return <Spin />;
   if (q.isError) return <Alert type="error" showIcon message={errorText(q.error)} />;
   const panels = dashboardPanels(q.data, can);
   const selected = panels.find((p) => p.key === search.get('panel'));
+  const panelPath = (key?: string) => {
+    const next = new URLSearchParams(search);
+    if (key) next.set('panel', key);
+    else next.delete('panel');
+    return `/?${next}`;
+  };
   return <>
-    <PageHeader title={selected?.title ?? 'Dashboard'} extra={selected ? <Link to="/">Back to dashboard</Link> : <Button loading={q.isFetching} onClick={() => void q.refetch()}>Refresh</Button>}>
+    <PageHeader title={selected?.title ?? 'Dashboard'} extra={selected ? <Link to={panelPath()}>Back to dashboard</Link> : <Button loading={q.isFetching} onClick={() => void q.refetch()}>Refresh</Button>}>
       As of {formatDate(q.data.asOf)}
     </PageHeader>
+    {(q.data.topVendors || q.data.salesSegments || q.data.topExpenses) && <Space wrap style={{ marginBottom: 16 }}>
+      <Typography.Text id="dashboard-period-label">Purchase, sales segments and expense period</Typography.Text>
+      <DatePicker.RangePicker aria-labelledby="dashboard-period-label" format="DD-MM-YYYY"
+        value={[dayjs(q.data.period.from), dayjs(q.data.period.to)]}
+        onChange={(range) => {
+          const next = new URLSearchParams(search);
+          if (range?.[0] && range[1]) {
+            next.set('from', range[0].format('YYYY-MM-DD'));
+            next.set('to', range[1].format('YYYY-MM-DD'));
+          } else {
+            next.delete('from');
+            next.delete('to');
+          }
+          setSearch(next);
+        }} />
+    </Space>}
     {selected ? <Card>{selected.primary}{selected.detail}</Card> : panels.length ? (
       <Row gutter={[16,16]}>{panels.map((p) => <Col xs={24} md={12} xl={8} key={p.key}>
-        <Card title={<Link to={`/?panel=${p.key}`}>{p.title}</Link>} style={{height:'100%'}}>
+        <Card title={<Link to={panelPath(p.key)}>{p.title}</Link>} style={{height:'100%'}}>
           {typeof p.primary === 'number' ? <Typography.Title level={3}>{p.primary}</Typography.Title> : p.primary}
         </Card>
       </Col>)}</Row>

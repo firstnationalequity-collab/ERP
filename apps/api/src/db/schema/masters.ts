@@ -62,6 +62,7 @@ export const items = master.table('items', {
   categoryId: bigintString('category_id').notNull(),
   baseUomId: bigintString('base_uom_id').notNull(),
   taxCodeId: bigintString('tax_code_id'),
+  minStockQty: numeric('min_stock_qty', { precision: 18, scale: 4 }),
   shelfLifeDays: integer('shelf_life_days'),
   /** FG items only: shelf life in months; expiry = last day of (mfg month + months − 1) (owner 2026-12-01; 0058). */
   shelfLifeMonths: integer('shelf_life_months'),

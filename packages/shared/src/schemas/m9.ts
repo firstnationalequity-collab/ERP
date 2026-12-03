@@ -25,9 +25,19 @@ export const DashboardLotsQuery = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(25),
 }).strict();
 export type DashboardLotsQuery = z.infer<typeof DashboardLotsQuery>;
+export const DashboardQuery = z.object({ from: z.string().date().optional(), to: z.string().date().optional() }).strict();
+export type DashboardQuery = z.infer<typeof DashboardQuery>;
+export interface DashboardAmount { id: string; name: string; amount: string }
+export interface MinimumStockItem { id: string; code: string; name: string; unit: string; minimum: string; qty: string }
 export interface DashboardLot { id: string; number: string; date: string | null; name?: string; qty?: string; unit?: string; value?: string }
 export interface ManagementDashboard {
   asOf: string;
+  period: { from: string; to: string };
+  topVendors?: DashboardAmount[];
+  minimumStock?: MinimumStockItem[];
+  salesSegments?: Record<'category' | 'product' | 'customer', DashboardAmount[]>;
+  balanceSheet?: { assets: string; liabilities: string; equity: string };
+  topExpenses?: (DashboardAmount & { code: string })[];
   sales?: { today: string; month: string; year: string; top: { id: string; name: string; amount: string }[] };
   cash?: { id: string; code: string; name: string; amount: string }[];
   receivables?: { total: string; overdue: string; buckets: string[] };

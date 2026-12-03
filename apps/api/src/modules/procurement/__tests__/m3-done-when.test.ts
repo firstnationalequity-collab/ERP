@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
 import { Decimal } from 'decimal.js';
-import type { AccountRole, PostingEvent, FinanceReportResult, ManagementDashboard, TraceGraph, NumberMatch } from '@albert/shared';
+import type { AccountDto, AccountRole, PostingEvent, FinanceReportResult, ManagementDashboard, TraceGraph, NumberMatch, VendorInvoiceDto } from '@albert/shared';
 import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
@@ -561,6 +561,99 @@ it('reconciles dashboard sales, receivables, payables, bank and stock with M3–
 }, 60_000);
 
 let traceBatch: { id: string; number: string; lotId: string; materials: string[]; invoices: string[] };
+
+async function dashboardFor(from: string, to: string): Promise<ManagementDashboard> {
+  const response = await call('fm', 'get', `/dashboard?from=${from}&to=${to}`);
+  assertArOk(response);
+  return response.body as ManagementDashboard;
+}
+
+it('ranks the top vendors by tax-exclusive posted purchases at the booked exchange rate', async () => {
+  const invoices = await call('fm', 'get', '/purch/vendor-invoices?status=POSTED&pageSize=100');
+  assertArOk(invoices);
+  const totals = new Map<string, Decimal>();
+  for (const row of invoices.body.items as VendorInvoiceDto[]) {
+    expect(row.invoiceDate).toBe(INV_DATE);
+    const value = new Decimal(row.goodsAmount).mul(row.exchangeRate).toDecimalPlaces(2);
+    totals.set(row.vendorId, (totals.get(row.vendorId) ?? new Decimal(0)).plus(value));
+  }
+  const d = await dashboardFor(INV_DATE, INV_DATE);
+  expect(d.topVendors?.map(({ id, amount }) => ({ id, amount }))).toEqual(
+    [...totals].sort((a, b) => b[1].cmp(a[1])).slice(0, 5).map(([id, amount]) => ({ id, amount: amount.toFixed(2) })),
+  );
+  expect(d.topVendors?.[0]).toMatchObject({ id: ids.supplier, amount: '284820.00' });
+  expect((await dashboardFor(PO_DATE, PO_DATE)).topVendors).toEqual([]);
+});
+
+it('compares minimum stock with the recorded valuation quantity, including equality and zero-stock items', async () => {
+  const valuation = await call('fm', 'get', `/fin/reports/inventory-valuation?to=${TODAY}&itemId=${ids.api}`);
+  assertArOk(valuation);
+  const qty = (valuation.body as FinanceReportResult).rows.reduce((sum, row) =>
+    sum.plus(row.cells.quantity ?? 0), new Decimal(0));
+  expect(qty.gt(0)).toBe(true);
+  const itemUrl = `/master/items/${ids.api}`;
+  const rejected = await call('wm', 'patch', itemUrl, { minStockQty: '-1' });
+  expect(rejected.status).toBe(400);
+  await expect(inTx(users.wm!, () => client.query('UPDATE master.items SET min_stock_qty = -1 WHERE id = $1', [ids.api])))
+    .rejects.toMatchObject({ code: '23514' });
+  assertArOk(await call('wm', 'patch', itemUrl, { minStockQty: qty.minus('0.0001').toFixed(4) }));
+  expect((await dashboardFor(TODAY, TODAY)).minimumStock).toEqual([]);
+  assertArOk(await call('wm', 'patch', itemUrl, { minStockQty: qty.toFixed(4) }));
+  const spare = await item('E2E-NO-STOCK', 'SPARE');
+  assertArOk(await call('wm', 'patch', `/master/items/${spare}`, { minStockQty: '0' }));
+  expect((await dashboardFor(TODAY, TODAY)).minimumStock).toEqual([
+    expect.objectContaining({ id: ids.api, qty: qty.toFixed(4), minimum: qty.toFixed(4), unit: 'KG' }),
+    expect.objectContaining({ id: spare, qty: '0.0000', minimum: '0.0000' }),
+  ]);
+  assertArOk(await call('wm', 'patch', itemUrl, { minStockQty: null }));
+  expect((await dashboardFor(TODAY, TODAY)).minimumStock?.map((row) => row.id)).toEqual([spare]);
+});
+
+it('reconciles each sales segment grouping to posted revenue net of credit and honours the period', async () => {
+  const d = await dashboardFor(TODAY, TODAY);
+  expect(d.period).toEqual({ from: TODAY, to: TODAY });
+  const tb = await call('fm', 'get', `/fin/reports/trial-balance?from=${TODAY}&to=${TODAY}`);
+  assertArOk(tb);
+  const account = (tb.body as FinanceReportResult).rows.find((row) => row.cells.code === '4100')!.cells;
+  const net = new Decimal(account.credit!).minus(account.debit!).toFixed(2);
+  expect(net).toBe('230.00');
+  for (const kind of ['category', 'product', 'customer'] as const) {
+    const rows = d.salesSegments?.[kind] ?? [];
+    expect(Decimal.sum(0, ...rows.map((row) => row.amount)).toFixed(2)).toBe(net);
+    if (kind !== 'category') expect(rows.map((row) => row.amount)).toEqual(['200.00', '30.00']);
+  }
+  expect((await dashboardFor(INV_DATE, INV_DATE)).salesSegments).toEqual({ category: [], product: [], customer: [] });
+  expect((await call('fm', 'get', `/dashboard?from=${TODAY}&to=${INV_DATE}`)).status).toBe(400);
+});
+
+it('matches current assets, liabilities and equity to the Finance balance sheet', async () => {
+  const d = await dashboardFor(INV_DATE, INV_DATE);
+  const balanceSheet = await call('fm', 'get', `/fin/reports/balance-sheet?to=${d.asOf}`);
+  assertArOk(balanceSheet);
+  const sections = new Map((balanceSheet.body as FinanceReportResult).rows.map((row) => [row.key, row.cells.balance]));
+  expect(d.balanceSheet).toEqual({ assets: sections.get('assets'), liabilities: sections.get('liabilities'), equity: sections.get('equity') });
+  expect(sections.get('difference')).toBe('0.00');
+  expect(Object.values(d.balanceSheet!).some((value) => !new Decimal(value).isZero())).toBe(true);
+});
+
+it('ranks net expense accounts in the period from the trial balance and hides them from QA', async () => {
+  const [accounts, tb] = await Promise.all([call('fm', 'get', '/fin/accounts?pageSize=200'),
+    call('fm', 'get', `/fin/reports/trial-balance?from=${TODAY}&to=${TODAY}`)]);
+  assertArOk(accounts);
+  assertArOk(tb);
+  const expenseCodes = new Set((accounts.body.items as AccountDto[]).filter((row) => row.type === 'EXPENSE').map((row) => row.code));
+  const ranking = (tb.body as FinanceReportResult).rows.filter((row) => expenseCodes.has(row.cells.code!))
+    .map((row) => ({ id: row.key, amount: new Decimal(row.cells.debit!).minus(row.cells.credit!) }))
+    .filter((row) => row.amount.gt(0))
+    .sort((a, b) => b.amount.cmp(a.amount) || new Decimal(a.id).cmp(b.id)).slice(0, 5);
+  expect(ranking.length).toBeGreaterThan(0);
+  expect((await dashboardFor(TODAY, TODAY)).topExpenses?.map(({ id, amount }) => ({ id, amount }))).toEqual(
+    ranking.map(({ id, amount }) => ({ id, amount: amount.toFixed(2) })),
+  );
+  const qa = await arGet('qa', '/dashboard');
+  assertArOk(qa);
+  for (const key of ['topVendors', 'salesSegments', 'balanceSheet', 'topExpenses']) expect(qa.body).not.toHaveProperty(key);
+});
 
 it('traces two actual GRN lots through a batch and two customers in both directions', async () => {
   const materials: string[] = [];

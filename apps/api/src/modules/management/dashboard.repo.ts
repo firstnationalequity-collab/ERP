@@ -2,10 +2,11 @@ import { sql } from 'drizzle-orm';
 import { db } from '../../db/client';
 import type { DashboardLot, DashboardLotsQuery, ManagementDashboard, Page } from '@albert/shared';
 
-export async function dashboard(companyId: string, userId: string, date: string, panels: string[]): Promise<ManagementDashboard> {
+export async function dashboard(companyId: string, userId: string, date: string, panels: string[], from: string, to: string): Promise<ManagementDashboard> {
   const allowed = sql.join(panels.map((panel) => sql`${panel}`), sql`,`);
   const { rows } = await db.execute<{ result: ManagementDashboard }>(sql`
-    SELECT core.management_dashboard(${companyId}::bigint,${userId}::bigint,${date}::date,ARRAY[${allowed}]::text[]) AS result`);
+    SELECT core.management_dashboard(${companyId}::bigint,${userId}::bigint,${date}::date,ARRAY[${allowed}]::text[],
+      ${from}::date,${to}::date) AS result`);
   return rows[0]!.result;
 }
 

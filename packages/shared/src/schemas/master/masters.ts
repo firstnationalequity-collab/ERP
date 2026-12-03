@@ -154,6 +154,7 @@ const itemFields = {
   name,
   categoryId: id,
   taxCodeId: id.nullable().optional(),
+  minStockQty: decimalString(14, 4, 'Minimum stock').nullable().optional(),
   shelfLifeDays: days.nullable().optional(),
   /** FG items only (owner 2026-12-01; 0058): whole months; FG expiry = last day of (mfg month + months − 1). */
   shelfLifeMonths: z.number().int().min(1).max(120).nullable().optional(),
@@ -191,6 +192,7 @@ export interface ItemDto extends Stamped {
   categoryId: string;
   baseUomId: string;
   taxCodeId: string | null;
+  minStockQty: string | null;
   shelfLifeDays: number | null;
   /** FG items only (0058). */
   shelfLifeMonths: number | null;

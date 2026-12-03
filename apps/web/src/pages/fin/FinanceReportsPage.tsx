@@ -71,8 +71,14 @@ export function FinanceReportsPage() {
 function ReportView({ report, title, showPeriods }: { report: FinanceReport; title: string; showPeriods: boolean }) {
   const today = companyToday();
   const [params] = useSearchParams();
+  const dateParam = (key: string) => {
+    const value = params.get(key) ?? undefined;
+    return /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value : undefined;
+  };
+  const endDate = dateParam('to') ?? today;
   const [filters, setFilters] = useState<FinanceReportQuery>({
-    from: `${today.slice(0, 7)}-01`, to: today, accountId: params.get('accountId') ?? undefined,
+    from: dateParam('from') ?? `${endDate.slice(0, 7)}-01`, to: endDate, accountId: params.get('accountId') ?? undefined,
+    itemId: params.get('itemId') ?? undefined,
   });
   const [exporting, setExporting] = useState(false);
   const { message } = App.useApp();

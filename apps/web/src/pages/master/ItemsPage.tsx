@@ -21,6 +21,7 @@ const commonFields: FieldDef[] = [
   { name: 'name', label: 'Name', kind: 'text' },
   { name: 'categoryId', label: 'Category', kind: 'ref', path: '/master/item-categories', params: { active: 'active' } },
   { name: 'taxCodeId', label: 'Tax code', kind: 'ref', path: '/master/tax-codes', params: { active: 'active' }, nullable: true },
+  { name: 'minStockQty', label: 'Minimum stock (base unit)', kind: 'decimal', nullable: true },
   { name: 'shelfLifeDays', label: 'Shelf life (days; materials)', kind: 'int', nullable: true },
   // Owner 2026-12-01 (0058): FG expiry = last day of (mfg month + months − 1).
   { name: 'shelfLifeMonths', label: 'Shelf life (months; FG only)', kind: 'int', nullable: true },
@@ -47,6 +48,7 @@ export function ItemsPage() {
           { key: 'type', title: 'Type', render: (r) => <>{r.type} {GmpItemTypes.includes(r.type) && <Tag>GMP</Tag>}</> },
           { key: 'categoryId', title: 'Category', render: (r) => <RefLabel path="/master/item-categories" id={r.categoryId} /> },
           { key: 'baseUomId', title: 'Base UoM', render: (r) => <RefLabel path="/master/uoms" id={r.baseUomId} /> },
+          { key: 'minStockQty', title: 'Minimum stock' },
           { key: 'shelfLifeDays', title: 'Shelf life (d)' },
           { key: 'shelfLifeMonths', title: 'Shelf life (m)' },
           { key: 'retestDays', title: 'Retest (d)' },
@@ -79,6 +81,7 @@ export function ItemsPage() {
             name: r.name,
             categoryId: r.categoryId,
             taxCodeId: r.taxCodeId ?? '',
+            minStockQty: r.minStockQty,
             shelfLifeDays: r.shelfLifeDays,
             shelfLifeMonths: r.shelfLifeMonths,
             retestDays: r.retestDays,

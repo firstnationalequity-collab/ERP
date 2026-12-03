@@ -1,4 +1,4 @@
-import { DashboardLotsQuery, NumberLookup } from '@albert/shared';
+import { DashboardLotsQuery, DashboardQuery, NumberLookup } from '@albert/shared';
 import { findNumbers } from './trace.service';
 import { Router } from 'express';
 import { asyncHandler, authOf } from '../../core/auth/middleware';
@@ -14,5 +14,5 @@ dashboardRouter.get('/lots', DASHBOARD, requirePermission('inv.stock.view'), asy
   res.json(await dashboardLots(authOf(req), DashboardLotsQuery.parse(req.query)));
 }));
 dashboardRouter.get('/', DASHBOARD, asyncHandler(async (req, res) => {
-  res.json(await managementDashboard(authOf(req)));
+  res.json(await managementDashboard(authOf(req), DashboardQuery.parse(req.query)));
 }));
