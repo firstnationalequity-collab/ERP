@@ -8,7 +8,7 @@ import { createApp } from '../app';
 import { databaseUrl, env } from '../config/env';
 import { errorHandler } from '../core/errors';
 import { authenticate, requireCurrentPassword } from '../core/auth/middleware';
-import { unlockUser, type AuthContext } from '../core/auth/auth.service';
+import { unlockUser, unlockUserFromServer, type AuthContext } from '../core/auth/auth.service';
 import { REFRESH_COOKIE } from '../core/auth/auth.routes';
 import { runSeed } from '../db/seed/run';
 import { createTestUser, setUserFields, TEST_PASSWORD } from '../test/factories';
@@ -190,6 +190,42 @@ describe('lockout (5 failures, until an admin unlocks — Q5)', () => {
     expect((await login('emp302')).status).toBe(200);
 
     await expect(unlockUser(actor, id, meta)).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+  });
+});
+
+describe('server-side unlock command (owner 03-12, scripts/unlock-user.sh)', () => {
+  it('unlocks one locked user as SYSTEM, with the reason in the audit trail and the authentication log', async () => {
+    const id = await createTestUser({ username: 'emp303' });
+    for (let i = 0; i < 5; i += 1) await login('emp303', 'Wrong-Password-1');
+    expect((await login('emp303')).body.error.code).toBe('ACCOUNT_LOCKED');
+
+    const result = await unlockUserFromServer({ username: 'EMP303', reason: 'Admin locked out, ticket 17' });
+    expect(result).toEqual({ userId: id, username: 'emp303', isActive: true });
+    expect(await userRow(id)).toMatchObject({ failed_attempts: 0, locked_at: null });
+
+    const ev = await client.query(
+      `SELECT actor_id, details FROM core.auth_events WHERE user_id = $1 AND event = 'UNLOCK'`,
+      [id],
+    );
+    expect(ev.rows).toEqual([{ actor_id: null, details: { via: 'server-command', reason: 'Admin locked out, ticket 17' } }]);
+    const audit = await client.query(
+      `SELECT changed_by::text, reason, new_data->>'locked_at' AS locked_at FROM core.audit_log
+        WHERE table_name = 'core.users' AND record_id = $1 AND action = 'UPDATE' ORDER BY id DESC LIMIT 1`,
+      [id],
+    );
+    expect(audit.rows[0]).toMatchObject({ changed_by: '1', reason: 'SERVER_UNLOCK: Admin locked out, ticket 17', locked_at: null });
+    expect((await login('emp303')).status).toBe(200);
+  });
+
+  it('refuses an unknown user, the SYSTEM user, a user who is not locked, and a missing or short reason', async () => {
+    await createTestUser({ username: 'emp304' });
+    await expect(unlockUserFromServer({ username: 'nobody-here', reason: 'Long enough reason' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(unlockUserFromServer({ username: 'system', reason: 'Long enough reason' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(unlockUserFromServer({ username: 'emp304', reason: 'Long enough reason' })).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+    await expect(unlockUserFromServer({ username: 'emp304', reason: 'short' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    await expect(unlockUserFromServer({ username: undefined, reason: 'Long enough reason' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    const ev = await client.query(`SELECT count(*)::int AS n FROM core.auth_events WHERE username = 'emp304' AND event = 'UNLOCK'`);
+    expect(ev.rows[0].n).toBe(0);
   });
 });
 

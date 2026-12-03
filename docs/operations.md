@@ -112,6 +112,7 @@ The database user needs `CREATEDB` for this. Keep the output as the evidence for
 - **Locked accounts:** 5 wrong passwords (sign-in or e-signature) lock an account until an admin unlocks it: Admin → Users → Unlock. Every unlock is in the authentication log.
 - **Forgotten password:** Admin → Users → Reset password (forced change at next sign-in). Admins cannot reset their own.
 - Keep **at least two** active admins, so a locked admin can be unlocked by the other.
+- **Every admin locked (server access only):** `ENV_FILE=/path/to/albert.env scripts/unlock-user.sh <username> "<reason, at least 10 characters>"` from the folder holding `docker-compose.prod.yml`. It unlocks that one user and resets the failure count, as SYSTEM, with the reason in the audit trail (Admin → Audit, table core.users) and the authentication log (UNLOCK, `via: server-command`). It refuses a user that does not exist or is not locked and prints nothing secret. It does not change a password: use Reset password in the app afterwards if needed. Record each use in the IT log.
 - "Too many attempts" (HTTP 429) is the rate limit: wait 15 minutes. It does not lock the account.
 - Leavers: Admin → Users → Deactivate (never delete: their signatures stay on the records).
 

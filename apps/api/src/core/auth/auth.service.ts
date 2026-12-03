@@ -327,6 +327,37 @@ export async function changePassword(auth: AuthContext, input: ChangePasswordReq
 
 // ---------------------------------------------------------------- admin unlock (Q5)
 
+/**
+ * Server-side unlock (owner 03-12, M10): `scripts/unlock-user.sh` → dist/unlock-user.js, for when no admin can
+ * sign in. Needs shell access to the server, so no permission key; acts as SYSTEM with the reason in the audit
+ * trail (core.users row) and an UNLOCK authentication event carrying the reason. Refuses an unknown user, the
+ * SYSTEM user, a user who is not locked, and a missing / short reason. Returns no secret.
+ */
+export async function unlockUserFromServer(input: {
+  username: string | undefined;
+  reason: string | undefined;
+}): Promise<{ userId: string; username: string; isActive: boolean }> {
+  const username = (input.username ?? '').trim();
+  const reason = (input.reason ?? '').trim();
+  if (!username) throw new AppError('VALIDATION_FAILED', 'Give the username to unlock');
+  if (reason.length < 10) throw new AppError('VALIDATION_FAILED', 'Give a reason of at least 10 characters (it goes into the audit trail)');
+  return withTransaction(systemContext(`SERVER_UNLOCK: ${reason}`), async (tx) => {
+    const user = await repo.findUserByUsername(tx, COMPANY_ID, username);
+    if (!user || user.isSystem) throw new AppError('NOT_FOUND', `No user "${username}"`);
+    if (!user.lockedAt) throw new AppError('INVALID_TRANSITION', `User "${user.username}" is not locked`);
+    await repo.updateUser(tx, user.id, { lockedAt: null, failedAttempts: 0 });
+    await repo.insertAuthEvent(tx, {
+      companyId: user.companyId,
+      userId: user.id,
+      username: user.username,
+      event: 'UNLOCK',
+      actorId: null,
+      details: { via: 'server-command', reason },
+    });
+    return { userId: user.id, username: user.username, isActive: user.isActive };
+  });
+}
+
 /** Permission (core.user.manage) is checked by the route. */
 export async function unlockUser(actor: AuthContext, userId: string, meta: RequestMeta): Promise<void> {
   await withTransaction(txContext(actor, 'unlock account'), async (tx) => {

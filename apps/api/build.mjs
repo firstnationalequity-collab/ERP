@@ -13,6 +13,7 @@ const entries = {
   'seed-reference': 'src/db/seed-reference.ts',
   'bootstrap-admin': 'src/db/bootstrap-admin.ts',
   'bootstrap-qa-manager': 'src/db/bootstrap-qa-manager.ts',
+  'unlock-user': 'src/db/unlock-user.ts',
 };
 
 await rm('dist', { recursive: true, force: true });
