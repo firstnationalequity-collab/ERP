@@ -150,6 +150,8 @@ export const ErrorCodes = [
   'TOLL_SUPPLIER_REQUIRED',
   /** A CUSTOMER-supplied line of a toll batch is short of the customer's approved stock: release is blocked (422). */
   'TOLL_MATERIAL_SHORT',
+  /** Owner 2026-12-03 (0070): a toll (contract) product is quoted per 1,000 units; the order line takes price ÷ 1000 (422). */
+  'TOLL_PRICE_PER_1000_REQUIRED',
   /** Release check (M6 task 2): a material is short of APPROVED stock, or only held in lots that are not approved (422). */
   'MATERIAL_NOT_AVAILABLE',
   /** Issue by scan (M6 task 3; 0055): the scanned lot is not in the batch's lot plan (422). */

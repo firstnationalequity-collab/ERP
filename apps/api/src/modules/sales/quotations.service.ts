@@ -172,6 +172,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.QuotationRow[]
         priceListCode: l.priceListId ? (lists.get(l.priceListId) ?? null) : null,
         referencePrice: l.referencePrice,
         unitPrice: l.unitPrice,
+        pricePer1000: l.pricePer1000,
         discountPercent: l.discountPercent,
         lineAmount: l.lineAmount,
         belowCost: pricing.belowCost,
@@ -238,7 +239,9 @@ interface LineInput {
   itemId: string;
   uomId: string;
   qty: string;
-  unitPrice: string;
+  /** Own products: price per unit. Toll products: pricePer1000 instead (owner 03-12, 0070). */
+  unitPrice?: string | undefined;
+  pricePer1000?: string | null | undefined;
   costSheet: CostSheet;
   notes?: string | null;
 }
@@ -277,7 +280,20 @@ async function prepare(q: Queryable, auth: AuthContext, header: HeaderInput, lin
     const product = products.get(l.itemId);
     if (!product) throw new AppError('VALIDATION_FAILED', 'The item is not a product', { field: `lines.${i}.itemId` });
     await assertSalesUnit(q, auth.companyId, product, l.uomId);
-    const unitPrice = fixed(D(l.unitPrice), 6);
+    // Owner 03-12-2026 (0070): a toll product is quoted per 1,000 units; its unit price is that ÷ 1000.
+    const isToll = product.customerId !== null;
+    const per1000 = l.pricePer1000 ?? null;
+    if (isToll && per1000 === null) {
+      throw new AppError('TOLL_PRICE_PER_1000_REQUIRED', `Line ${i + 1}: ${product.code} is a toll product; quote its price per 1,000 units`, { field: `lines.${i}.pricePer1000` });
+    }
+    if (!isToll && per1000 !== null) {
+      throw new AppError('VALIDATION_FAILED', `Line ${i + 1}: only toll products are quoted per 1,000; give the unit price`, { field: `lines.${i}.unitPrice` });
+    }
+    if (per1000 === null && l.unitPrice === undefined) {
+      throw new AppError('VALIDATION_FAILED', `Line ${i + 1}: give the unit price`, { field: `lines.${i}.unitPrice` });
+    }
+    const pricePer1000 = per1000 === null ? null : fixed(D(per1000), 3);
+    const unitPrice = pricePer1000 === null ? fixed(D(l.unitPrice!), 6) : fixed(D(pricePer1000).div(1000), 6);
     await checkMrp(q, { itemId: l.itemId, uomId: l.uomId, currency: header.currency, unitPrice, from: today, to: header.validUntil });
     const { listPrice, priceListId } = await listPriceOn(q, auth, { customerId: header.customerId, itemId: l.itemId, uomId: l.uomId, currency: header.currency, on: today });
     // RM / PM from the formula (FORMULA_COST) or as sent (MANUAL); the computed value is kept either way (0048).
@@ -327,6 +343,7 @@ async function prepare(q: Queryable, auth: AuthContext, header: HeaderInput, lin
       listPrice,
       referencePrice: pricing.referencePrice,
       unitPrice,
+      pricePer1000,
       discountPercent: pricing.discountPercent,
       lineAmount: pricing.lineAmount,
       notes: l.notes?.trim() || null,
@@ -417,7 +434,7 @@ export async function submitQuotation(auth: AuthContext, id: string): Promise<Qu
       tx,
       auth,
       { customerId: row.customerId, validUntil: row.validUntil, currency: row.currency, notes: row.notes },
-      current.map((l) => ({ itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.unitPrice, costSheet: sheetOf(l), notes: l.notes })),
+      current.map((l) => ({ itemId: l.itemId, uomId: l.uomId, qty: l.qty, ...(l.pricePer1000 === null ? { unitPrice: l.unitPrice } : { pricePer1000: l.pricePer1000 }), costSheet: sheetOf(l), notes: l.notes })),
     );
     await repo.updateQuotationHeader(tx, id, values);
     await repo.replaceQuotationLines(tx, id, rows);
@@ -543,6 +560,7 @@ export async function reviseQuotation(auth: AuthContext, id: string, reason: str
         listPrice: l.listPrice,
         referencePrice: l.referencePrice,
         unitPrice: l.unitPrice,
+        pricePer1000: l.pricePer1000,
         discountPercent: l.discountPercent,
         lineAmount: l.lineAmount,
         notes: l.notes,

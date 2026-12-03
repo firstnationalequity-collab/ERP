@@ -758,3 +758,33 @@ it('finds exact and prefix document numbers without leaking unauthorized records
   expect(await find('qa', traceBatch.number)).toContainEqual({ kind:'LOT', id:traceBatch.lotId, number:traceBatch.number });
   expect(await find('wm','%_')).toEqual([]);
 });
+
+it('review of PR #8: sales include toll conversion and material charges; receivables = ageing and GL AR less advances', async () => {
+  const tollCustomer = await arCustomer('100000', true);
+  const toll = await arProductFixture({ price: '1', taxRate: '18', qty: '1000', tollCustomerId: tollCustomer, albertMaterialCost: '101' });
+  const tollInvoice = await postArFixtureInvoice(tollCustomer, toll, '1000');
+  expect(tollInvoice.posted.body.kind).toBe('TOLL_INVOICE');
+  const banks = await arGet('ar', '/fin/receipt-banks');
+  assertArOk(banks);
+  // Part paid with customer WHT, plus an advance (receipt above the allocation).
+  const receipt = await arPost('ar', '/fin/customer-receipts', {
+    customerId: tollCustomer, bankAccountId: String(banks.body[0].id), bankReference: 'DASH-REVIEW', date: TODAY,
+    amount: '500', whtAmount: '20', allocations: [{ invoiceId: tollInvoice.id, amount: '400' }],
+  });
+  assertArOk(receipt, 201);
+  assertArOk(await arPost('ar', `/fin/customer-receipts/${receipt.body.id}/post`, {}, true));
+
+  const d = (await arGet('fm', '/dashboard')).body as ManagementDashboard;
+  const tb = await arGet('fm', `/fin/reports/trial-balance?from=2026-07-01&to=${TODAY}`);
+  assertArOk(tb);
+  const closing = (code: string) => new Decimal((tb.body as FinanceReportResult).rows.find((r) => r.cells.code === code)?.cells.closing ?? '0');
+  expect(d.sales?.year).toBe(closing('4100').plus(closing('4200')).negated().toFixed(2));
+  const ageing = await arGet('fm', '/fin/ar-ageing');
+  assertArOk(ageing);
+  const buckets = Decimal.sum(0, ...ageing.body.totals.map((row: { amount: string }) => row.amount));
+  const advances = Decimal.sum(0, ...ageing.body.advances.map((row: { amount: string }) => row.amount));
+  expect(advances.toFixed(2)).not.toBe('0.00');
+  expect(d.receivables?.total).toBe(buckets.toFixed(2));
+  expect(d.receivables?.buckets).toEqual(ageing.body.totals.map((row: { amount: string }) => row.amount));
+  expect(new Decimal(d.receivables!.total).minus(advances).toFixed(2)).toBe(closing('1210').toFixed(2));
+}, 60_000);

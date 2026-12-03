@@ -66,7 +66,8 @@ async function signAgreement(on: string | null): Promise<void> {
 }
 
 const sheet = { rmCost: '2000', pmCost: '1000', conversionCost: '1000', overheadCost: '500', margin: '500' };
-const tollLine = (over: Body = {}) => ({ itemId: ids.fgToll, uomId: ids.tab, qty: '1000', unitPrice: '5', costSheet: sheet, ...over });
+// Owner 03-12 (0070): toll products are quoted per 1,000 units (5,000 per 1,000 = 5.00 a tablet).
+const tollLine = (over: Body = {}) => ({ itemId: ids.fgToll, uomId: ids.tab, qty: '1000', pricePer1000: '5000', costSheet: sheet, ...over });
 const quote = (over: Body = {}) => ({ customerId: ids.toll, validUntil: day(20), lines: [tollLine()], ...over });
 const order = (over: Body = {}) => ({ customerId: ids.toll, lines: [{ itemId: ids.fgToll, uomId: ids.tab, qty: '1000' }], ...over });
 
@@ -137,7 +138,7 @@ describe('no signed quality agreement: a contract product is neither quoted nor 
     expect(q.body.error.details).toMatchObject({ itemCode: 'FG-TOLL', qualityAgreementSignedOn: null, on: TODAY });
     expectError(await post('se', '/sales/orders', order()), 422, 'QUALITY_AGREEMENT_REQUIRED');
     // The same customer may still buy own products.
-    expectOk(await post('se', '/sales/quotations', quote({ lines: [tollLine({ itemId: ids.fgOwn, unitPrice: '10' })] })), 201);
+    expectOk(await post('se', '/sales/quotations', quote({ lines: [tollLine({ itemId: ids.fgOwn, pricePer1000: undefined, unitPrice: '10' })] })), 201);
     expectOk(await post('se', '/sales/orders', order({ lines: [{ itemId: ids.fgOwn, uomId: ids.tab, qty: '10' }] })), 201);
   });
 
@@ -158,9 +159,13 @@ describe('signed agreement: quoted and ordered as usual', () => {
     expectOk(await approve(sub.body.approvalId, 'sm'));
     expectOk(await post('se', `/sales/quotations/${q.body.id}/send`));
     expectOk(await post('se', `/sales/quotations/${q.body.id}/accept`));
-    const lineId = (await get('se', `/sales/quotations/${q.body.id}`)).body.lines[0].id as string;
+    const quoted = (await get('se', `/sales/quotations/${q.body.id}`)).body.lines[0];
+    expect(quoted).toMatchObject({ pricePer1000: '5000.000000', unitPrice: '5.000000', lineAmount: '5000.00' });
+    const lineId = quoted.id as string;
     const o = await post('se', '/sales/orders', order({ quotationId: q.body.id, lines: [{ itemId: ids.fgToll, uomId: ids.tab, qty: '1000', quotationLineId: lineId }] }));
     expectOk(o, 201);
+    // Owner 03-12: the order line takes the per-1,000 price ÷ 1000; the toll invoice bills qty × this (0068, ar.test).
+    expect(o.body.lines[0]).toMatchObject({ unitPrice: '5.000000', priceSource: 'QUOTATION', lineAmount: '5000.00' });
     const c = await post('se', `/sales/orders/${o.body.id}/confirm`);
     expectOk(c);
     expect(c.body.status).toBe('CONFIRMED');
@@ -203,6 +208,46 @@ describe('an agreement withdrawn while documents wait stops their next step', ()
     // Re-signed: the waiting quotation is approved.
     await signAgreement(TODAY);
     expectOk(await approve(pendingSub.approvalId, 'sm'));
+  });
+});
+
+describe('owner 03-12 (0070): toll products are quoted per 1,000 units', () => {
+  it('refuses a per-unit toll price, a per-1,000 own price, both or neither, and more than 3 decimals', async () => {
+    await signAgreement(TODAY);
+    expectError(await post('se', '/sales/quotations', quote({ lines: [tollLine({ pricePer1000: undefined, unitPrice: '5' })] })), 422, 'TOLL_PRICE_PER_1000_REQUIRED');
+    expectError(await post('se', '/sales/quotations', quote({ lines: [tollLine({ itemId: ids.fgOwn })] })), 400, 'VALIDATION_FAILED');
+    expectError(await post('se', '/sales/quotations', quote({ lines: [tollLine({ unitPrice: '5' })] })), 400, 'VALIDATION_FAILED');
+    expectError(await post('se', '/sales/quotations', quote({ lines: [tollLine({ pricePer1000: undefined })] })), 400, 'VALIDATION_FAILED');
+    expectError(await post('se', '/sales/quotations', quote({ lines: [tollLine({ pricePer1000: '5000.1234' })] })), 400, 'VALIDATION_FAILED');
+    const ok = await post('se', '/sales/quotations', quote({ lines: [tollLine({ pricePer1000: '4999.995' })] }));
+    expectOk(ok, 201);
+    expect(ok.body.lines[0]).toMatchObject({ pricePer1000: '4999.995000', unitPrice: '4.999995', lineAmount: '5000.00' });
+  });
+
+  it('the database keeps unit price = price per 1,000 ÷ 1000 and refuses an order line not converted', async () => {
+    await signAgreement(TODAY);
+    const q = (await post('se', '/sales/quotations', quote())).body as Body;
+    const lineId = ((q.lines as Body[])[0]!).id as string;
+    // A toll line without its per-1,000 price, or with a unit price that is not that ÷ 1000.
+    await expect(inTx('1', () => client.query('UPDATE sales.quotation_lines SET price_per_1000 = NULL WHERE id = $1', [lineId]))).rejects.toThrow(
+      /TOLL_PRICE_PER_1000_REQUIRED/,
+    );
+    await expect(inTx('1', () => client.query('UPDATE sales.quotation_lines SET price_per_1000 = 6000 WHERE id = $1', [lineId]))).rejects.toThrow(
+      /quotation_lines_price_per_1000_check/,
+    );
+    // An order line priced at the per-1,000 figure itself (the 1,000-fold mistake) is not the quotation price.
+    const sub = await post('se', `/sales/quotations/${q.id as string}/submit`);
+    expectOk(await approve(sub.body.approvalId, 'sm'));
+    expectOk(await post('se', `/sales/quotations/${q.id as string}/send`));
+    expectOk(await post('se', `/sales/quotations/${q.id as string}/accept`));
+    const quotedLine = (await get('se', `/sales/quotations/${q.id as string}`)).body.lines[0].id as string;
+    const o = await post('se', '/sales/orders', order({ quotationId: q.id, lines: [{ itemId: ids.fgToll, uomId: ids.tab, qty: '1000', quotationLineId: quotedLine }] }));
+    expectOk(o, 201);
+    await expect(inTx('1', async () => {
+      await client.query('UPDATE sales.sales_order_lines SET unit_price = 5000, line_amount = 5000000 WHERE order_id = $1', [o.body.id]);
+      await client.query('SELECT sales.assert_order_prices($1)', [o.body.id]);
+    })).rejects.toThrow(/PRICE_MISMATCH/);
+    expectOk(await post('se', `/sales/orders/${o.body.id as string}/confirm`));
   });
 });
 

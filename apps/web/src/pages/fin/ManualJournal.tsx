@@ -6,6 +6,7 @@ import { CreateManualJournal, type JournalEntryDetailDto } from '@albert/shared'
 import { api, errorText, newIdempotencyKey } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { ESignModal } from '../../components/ESignModal';
+import { ReasonModal } from '../../components/ReasonModal';
 import { RefSelect } from '../../components/RefSelect';
 import { companyToday } from '../../lib/format';
 
@@ -69,6 +70,7 @@ export function JournalActions({ journal }: { journal: JournalEntryDetailDto }) 
   const { message } = App.useApp();
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState<'approve' | 'reject' | 'reverse'>();
+  const [cancelling, setCancelling] = useState(false);
   const [reverseDate, setReverseDate] = useState<Dayjs | null>(dayjs(companyToday()));
   async function request(path: string, body?: unknown) {
     await api(path, { method: 'POST', body, idempotencyKey: newIdempotencyKey() });
@@ -86,6 +88,8 @@ export function JournalActions({ journal }: { journal: JournalEntryDetailDto }) 
   }
   const draft = journal.status === 'DRAFT';
   const review = draft && journal.approvalStatus === 'PENDING' && journal.createdBy !== user?.id && can('fin.journal.approve');
+  // Owner 03-12 (0071): the creator or the Finance Manager cancels a DRAFT voucher with a reason.
+  const cancellable = draft && !journal.reversalOf && (can('fin.journal.approve') || (journal.createdBy === user?.id && can('fin.journal.manage')));
   const reverse = journal.status === 'POSTED' && !journal.reversalOf && can('fin.journal.reverse');
   return (
     <Space wrap style={{ marginTop: 16 }}>
@@ -94,6 +98,12 @@ export function JournalActions({ journal }: { journal: JournalEntryDetailDto }) 
           ? <Button loading={busy} onClick={() => void change('post')}>Post</Button>
           : <Button loading={busy} onClick={() => void change('submit')}>Submit for approval</Button>
       )}
+      {cancellable && <Button danger onClick={() => setCancelling(true)}>Cancel voucher</Button>}
+      <ReasonModal open={cancelling} title={`Cancel ${journal.docNo}`} text="A cancelled voucher never posts." reasonRequired danger okText="Cancel voucher"
+        onCancel={() => setCancelling(false)} onSubmit={async (reason) => {
+          await request(`/fin/manual-journals/${journal.id}/cancel`, { reason });
+          setCancelling(false);
+        }} />
       {review && <><Button onClick={() => setAction('approve')}>Approve</Button><Button danger onClick={() => setAction('reject')}>Reject</Button></>}
       {reverse && <>
         <DatePicker aria-label="Reversal date" format="DD-MM-YYYY" value={reverseDate} onChange={setReverseDate} />

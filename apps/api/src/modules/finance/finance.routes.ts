@@ -26,6 +26,8 @@ import {
   FinanceReportQuery,
   CreateManualJournal,
   ReverseManualJournal,
+  CancelManualJournal,
+  ReconcileFbrRequest,
   MasterActionRequest,
   SetExchangeRateRequest,
   UpdateAccountRequest,
@@ -49,7 +51,7 @@ import * as rates from './rates.service';
 import * as costRates from './cost-rates.service';
 import * as ar from './ar.service';
 import { fbrRuntime } from './fbr-client';
-import { listFbr, retryFbr } from './fbr.service';
+import { listFbr, reconcileFbr, retryFbr } from './fbr.service';
 import { ensureCurrentPdf, pdfManifest } from './ar-pdf-versions.service';
 import * as arReports from './ar-reports.service';
 import { idempotent } from '../../core/idempotency/idempotency';
@@ -168,7 +170,11 @@ r.post('/manual-journals/:id/submit', MANAGE_JOURNALS, asyncHandler(async (req, 
 r.post('/manual-journals/:id/post', MANAGE_JOURNALS, idempotent(), asyncHandler(async (req, res) => {
   res.json(await journals.post(authOf(req), idOf(req)));
 }));
-r.post('/manual-journals/:id/reverse', requirePermission('fin.journal.reverse'), idempotent(), asyncHandler(async (req, res) => {
+// Owner 03-12-2026 (0071): the creator (fin.journal.manage) or the Finance Manager (fin.journal.approve) cancels a DRAFT.
+r.post('/manual-journals/:id/cancel', requireAnyPermission('fin.journal.manage', 'fin.journal.approve'), asyncHandler(async (req, res) => {
+  res.json(await journals.cancel(authOf(req), idOf(req), CancelManualJournal.parse(req.body)));
+}));
+r.post('/manual-journals/:id/reverse',requirePermission('fin.journal.reverse'), idempotent(), asyncHandler(async (req, res) => {
   res.json(await journals.reverse(authOf(req), idOf(req), ReverseManualJournal.parse(req.body), signMeta(req)));
 }));
 
@@ -258,6 +264,10 @@ r.get('/fbr-submissions', AR_VIEW, asyncHandler(async (req, res) => {
 }));
 r.post('/fbr-submissions/:id/retry', requirePermission('fin.fbr.retry'), asyncHandler(async (req, res) => {
   res.json(await retryFbr(authOf(req), idOf(req)));
+}));
+// Review of PR #7 (0072): resolve an outcome PRAL never confirmed (e-signed, Finance Manager).
+r.post('/fbr-submissions/:id/reconcile', requirePermission('fin.fbr.retry'), idempotent(), asyncHandler(async (req, res) => {
+  res.json(await reconcileFbr(authOf(req), idOf(req), ReconcileFbrRequest.parse(req.body), signMeta(req)));
 }));
 r.post('/credit-notes', INVOICE, asyncHandler(async (req, res) => {
   res.status(201).json(await ar.createCredit(authOf(req), CreateArCredit.parse(req.body)));

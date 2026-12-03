@@ -94,7 +94,8 @@ export function QuotationsPage() {
   );
 }
 
-type EditLine = { key: number; itemId?: string; uomId?: string; qty: string; unitPrice: string; costSheet: CostSheet; gaps?: CostGap[]; notes?: string | null };
+// Owner 03-12 (0070): toll products are quoted per 1,000 units (the order takes price ÷ 1000); own products per unit.
+type EditLine = { key: number; itemId?: string; uomId?: string; qty: string; unitPrice: string; per1000: boolean; costSheet: CostSheet; gaps?: CostGap[]; notes?: string | null };
 const emptySheet = (): CostSheet => ({ rmCost: '0', pmCost: '0', conversionCost: '0', overheadCost: '0', margin: '0', rmSource: 'MANUAL', pmSource: 'MANUAL' });
 
 const GAP_TEXT: Record<CostGap['code'], string> = {
@@ -117,7 +118,7 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
   const [currency, setCurrency] = useState<string>(quote?.currency ?? 'PKR');
   const [notes, setNotes] = useState<string>(quote?.notes ?? '');
   const [lines, setLines] = useState<EditLine[]>(() =>
-    (quote?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.unitPrice, costSheet: l.costSheet, gaps: l.costGaps, notes: l.notes })),
+    (quote?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.pricePer1000 ?? l.unitPrice, per1000: l.pricePer1000 !== null, costSheet: l.costSheet, gaps: l.costGaps, notes: l.notes })),
   );
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -150,7 +151,7 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
       validUntil,
       currency,
       notes: notes || null,
-      lines: lines.map(({ key: _k, gaps: _g, ...l }) => ({ ...l, notes: l.notes || null })),
+      lines: lines.map(({ key: _k, gaps: _g, per1000, unitPrice, ...l }) => ({ ...l, ...(per1000 ? { pricePer1000: unitPrice } : { unitPrice }), notes: l.notes || null })),
     };
     const parsed = quote ? UpdateQuotationRequest.safeParse(body) : CreateQuotationRequest.safeParse(body);
     if (!parsed.success) return setErrors(issues(parsed.error));
@@ -248,14 +249,24 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
               },
             };
           }),
-          { title: 'Quoted unit price', width: 120, render: (_, l) => <Input aria-label="Unit price" inputMode="decimal" value={l.unitPrice} onChange={(e) => update(l.key, { unitPrice: e.target.value.trim() })} /> },
+          {
+            title: 'Quoted price',
+            width: 170,
+            render: (_, l) => (
+              <Space.Compact>
+                <Input aria-label={l.per1000 ? 'Price per 1,000' : 'Unit price'} inputMode="decimal" value={l.unitPrice} onChange={(e) => update(l.key, { unitPrice: e.target.value.trim() })} />
+                <Select aria-label="Price basis" style={{ width: 90 }} value={l.per1000 ? 'K' : 'U'} onChange={(v) => update(l.key, { per1000: v === 'K' })}
+                  options={[{ value: 'U', label: '/unit' }, { value: 'K', label: '/1,000' }]} />
+              </Space.Compact>
+            ),
+          },
           { title: '', width: 40, render: (_, l) => <Button type="text" danger aria-label="Remove line" icon={<DeleteOutlined />} onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))} /> },
         ]}
       />
       <Button
         icon={<PlusOutlined />}
         style={{ marginTop: 8 }}
-        onClick={() => setLines((cur) => [...cur, { key: Math.max(0, ...cur.map((l) => l.key)) + 1, qty: '', unitPrice: '', costSheet: emptySheet() }])}
+        onClick={() => setLines((cur) => [...cur, { key: Math.max(0, ...cur.map((l) => l.key)) + 1, qty: '', unitPrice: '', per1000: false, costSheet: emptySheet() }])}
       >
         Add line
       </Button>
@@ -402,6 +413,7 @@ function QuotationDrawer({
                 render: (_, l) => (
                   <Space size={4}>
                     {formatRate(l.unitPrice)}
+                    {l.pricePer1000 !== null && <Tag>{formatDecimal(l.pricePer1000, 3)} /1,000</Tag>}
                     {l.belowCost && <Tag color="red">Below cost</Tag>}
                   </Space>
                 ),

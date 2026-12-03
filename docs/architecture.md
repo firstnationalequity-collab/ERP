@@ -337,6 +337,7 @@ Each module below lists its screens and the rules its services must enforce; end
 
 ### 7.4 Sales
 
+- Toll pricing (owner 2026-12-03; 0070): a toll (contract) product is quoted per 1,000 units; the sales-order line takes that price ÷ 1000 as its unit price (service and database), and the toll invoice bills dispatched quantity × the sales-order unit price (plus Albert-supplied material charges).
 - Screens: customers, quotations (with cost sheet: materials, conversion, overhead, margin per 1,000 units), sales orders, credit-hold queue, order book, delivery requests, customer ledger and ageing.
 - Rules: price comes from the approved quotation or price list; credit check on confirm = open AR + unbilled confirmed orders + this order vs credit limit; over limit → ON\_CREDIT\_HOLD for the Finance Manager.
 
@@ -377,7 +378,7 @@ Each module below lists its screens and the rules its services must enforce; end
 ### 7.10 Finance
 
 - Screens: chart of accounts, journal vouchers, sales invoices, receipts, vendor invoices, payments, bank reconciliation, period close, batch cost sheet, trial balance, P&L, balance sheet, AR/AP ageing, customer margin, sales-tax register.
-- Rules: invoice only for dispatched quantity; an invoice is final only after FBR returns an invoice number (stored and printed with the FBR QR code). Period close (owner 2026-12-03; 0069): refused with `PERIOD_HAS_UNPOSTED` (service and database, no acknowledgement overrides it) while any document dated in the period is DRAFT or pending approval (GRN, landed cost, vendor invoice, vendor payment, debit note, sales / toll invoice, credit note, customer receipt, journal voucher) or a vendor invoice is in MATCH_EXCEPTION; open batches with WIP at the period end are shown as a warning the closer must acknowledge (the acknowledged list is kept in the close audit).
+- Rules: invoice only for dispatched quantity; an invoice is final only after FBR returns an invoice number (stored and printed with the FBR QR code). Period close (owner 2026-12-03; 0069): refused with `PERIOD_HAS_UNPOSTED` (service and database, no acknowledgement overrides it) while any document dated in the period is DRAFT or pending approval (GRN, landed cost, vendor invoice, vendor payment, debit note, sales / toll invoice, credit note, customer receipt, journal voucher) or a vendor invoice is in MATCH_EXCEPTION (a CANCELLED journal voucher does not block: owner 2026-12-03, 0071, a manual JV moves DRAFT → CANCELLED by its creator or the Finance Manager with a reason and never posts); open batches with WIP at the period end are shown as a warning the closer must acknowledge (the acknowledged list is kept in the close audit).
 
 ### 7.11 FBR integration
 

@@ -143,8 +143,8 @@ export type PurchaseOrderType = (typeof PurchaseOrderType)[number];
 export const Incoterm = ['EXW', 'FCA', 'FAS', 'FOB', 'CFR', 'CIF', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP'] as const;
 export type Incoterm = (typeof Incoterm)[number];
 
-/** GRN, issue, delivery, invoice, receipt, payment, journal. */
-export const PostingStatus = ['DRAFT', 'POSTED', 'REVERSED'] as const;
+/** Journal entries. CANCELLED: a DRAFT manual voucher withdrawn by its creator or the Finance Manager (owner 03-12, 0071). */
+export const PostingStatus = ['DRAFT', 'POSTED', 'REVERSED', 'CANCELLED'] as const;
 export type PostingStatus = (typeof PostingStatus)[number];
 
 /** GRN (0027, 0028): DRAFT → POSTED; DRAFT → CANCELLED (reason); POSTED → REVERSED (lots untouched; owner 2026-11-25). */

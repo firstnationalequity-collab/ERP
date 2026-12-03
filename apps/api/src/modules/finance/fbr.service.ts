@@ -1,4 +1,6 @@
-import { FbrStatus, type FbrListQuery, type FbrQueueRow, type FbrSubmissionDto, type Page } from '@albert/shared';
+import { FbrStatus, type FbrListQuery, type FbrQueueRow, type FbrSubmissionDto, type Page, type ReconcileFbrRequest } from '@albert/shared';
+import type { RequestMeta } from '../../core/auth/auth.service';
+import { recordSignature, verifySignature } from '../../core/esign/esign.service';
 import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import type { AuthContext } from '../../core/auth/auth.service';
 import { txContext } from '../../core/auth/auth.service';
@@ -23,6 +25,11 @@ const invoiceQueueMoves = defineTransitions<FbrStatus>({ ...moves, moves: [{ fro
 const creditQueueMoves = defineTransitions<FbrStatus>({ ...moves, moves: [{ from: null, to: 'PENDING', permission: 'fin.credit_note.approve' }] });
 const manualMoves = defineTransitions<FbrStatus>({ entityTable: TABLE, statuses: FbrStatus, moves: [
   { from: 'FAILED', to: 'PENDING', permission: RETRY, reasonRequired: true },
+] });
+// Review of PR #7 (0072): an ambiguous outcome is reconciled against PRAL by the Finance Manager, e-signed.
+const reconcileMoves = defineTransitions<FbrStatus>({ entityTable: TABLE, statuses: FbrStatus, moves: [
+  { from: 'FAILED', to: 'SUBMITTED', permission: RETRY, esign: ['REVIEWED'], reasonRequired: true },
+  { from: 'FAILED', to: 'PENDING', permission: RETRY, esign: ['REVIEWED'], reasonRequired: true },
 ] });
 
 function channel(runtime: FbrRuntime) {
@@ -73,6 +80,37 @@ export async function retryFbr(auth: AuthContext, id: string, runtime = fbrRunti
     });
     return dto((await repo.findSubmission(tx, auth.companyId, id))!);
   });
+}
+
+/**
+ * Resolve a submission whose outcome PRAL never confirmed. ACCEPTED records the FBR number found in PRAL (no new
+ * HTTP call); NOT_RECEIVED sends it again once. Never touches the AR document or the GL.
+ */
+export async function reconcileFbr(auth: AuthContext, id: string, input: ReconcileFbrRequest, meta: RequestMeta, runtime = fbrRuntime) {
+  if (!auth.permissions.has(RETRY)) throw new AppError('FORBIDDEN', 'Finance Manager permission is required to reconcile');
+  if (input.signature.meaning !== 'REVIEWED') throw new AppError('VALIDATION_FAILED', 'Sign the reconciliation as REVIEWED');
+  const proof = await verifySignature(auth, input.signature, meta);
+  const documentId = await withTransaction(txContext(auth, proof.reason), async (tx) => {
+    const row = await repo.findSubmission(tx, auth.companyId, id, true);
+    if (!row) throw new AppError('NOT_FOUND', 'FBR submission not found');
+    if (row.status !== 'FAILED' || !row.needsReconciliation) {
+      throw new AppError('INVALID_TRANSITION', 'Only a submission whose outcome PRAL did not confirm is reconciled');
+    }
+    const active = channel(runtime);
+    if (input.outcome === 'NOT_RECEIVED' && (!active || active.mode !== row.mode || active.connector !== row.connector)) {
+      throw new AppError('INVALID_TRANSITION', 'Resending needs the FBR channel this submission was made on');
+    }
+    const signature = await recordSignature(tx, proof, { table: TABLE, id: row.id }, ['REVIEWED']);
+    await transition(tx, reconcileMoves, input.outcome === 'ACCEPTED'
+      ? { entityId: row.id, to: 'SUBMITTED', actor: auth, reason: proof.reason, signature, alsoSet: {
+        fbr_invoice_no: input.fbrInvoiceNo, error: null, needs_reconciliation: 'false', next_attempt_at: null, dispatched_at: null,
+        response: JSON.stringify({ reconciled: true, outcome: 'ACCEPTED', fbrInvoiceNo: input.fbrInvoiceNo }) } }
+      : { entityId: row.id, to: 'PENDING', actor: auth, reason: proof.reason, signature, alsoSet: {
+        error: null, needs_reconciliation: 'false', dispatched_at: null, next_attempt_at: new Date().toISOString() } });
+    return row.documentId;
+  });
+  if (input.outcome === 'ACCEPTED') await refreshPdf({ id, companyId: auth.companyId }, documentId);
+  return dto((await repo.findSubmission(db, auth.companyId, id))!);
 }
 
 export function dueFbr(runtime = fbrRuntime) {

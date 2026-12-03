@@ -727,6 +727,32 @@ export async function postManualJournal(tx: Tx, actor: Actor, id: string): Promi
   await guarded(() => transition(tx, journalMap(MANUAL_MANAGE), { entityId: id, to: 'POSTED', actor }));
 }
 
+// Owner 03-12-2026 (0071): DRAFT → CANCELLED for a manual voucher, by its creator (fin.journal.manage) or by the
+// Finance Manager (fin.journal.approve), with a reason. One map per key, so each move names exactly one key.
+const cancelMaps = new Map<PermissionKey, TransitionMap<PostingStatus>>(
+  (['fin.journal.manage', 'fin.journal.approve'] as const).map((key) => [key, defineTransitions<PostingStatus>({
+    entityTable: JOURNAL_TABLE,
+    statuses: PostingStatus,
+    moves: [{ from: 'DRAFT', to: 'CANCELLED', permission: key, reasonRequired: true }],
+  })]),
+);
+
+/** Cancel a DRAFT manual voucher. The caller withdraws any waiting approval first (the DB refuses otherwise). */
+export async function cancelManualJournal(tx: Tx, actor: Actor, id: string, reason: string): Promise<void> {
+  const entry = await repo.lockEntry(tx, actor.companyId, id);
+  if (!entry || entry.sourceType !== 'MANUAL' || entry.reversalOf) {
+    throw new AppError('NOT_FOUND', 'Manual journal voucher not found');
+  }
+  if (entry.status !== 'DRAFT') {
+    throw new AppError('INVALID_TRANSITION', `Journal ${entry.docNo} is ${entry.status}; only a DRAFT voucher is cancelled`);
+  }
+  const key: PermissionKey | undefined = actor.permissions.has('fin.journal.approve')
+    ? 'fin.journal.approve'
+    : entry.createdBy === actor.userId && actor.permissions.has(MANUAL_MANAGE) ? MANUAL_MANAGE : undefined;
+  if (!key) throw new AppError('FORBIDDEN', 'A journal voucher is cancelled by its creator or the Finance Manager');
+  await guarded(() => transition(tx, cancelMaps.get(key)!, { entityId: id, to: 'CANCELLED', actor, reason }));
+}
+
 async function createDraft(
   tx: Tx,
   actor: Actor,

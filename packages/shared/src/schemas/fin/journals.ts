@@ -75,6 +75,10 @@ export type CreateManualJournal = z.infer<typeof CreateManualJournal>;
 export const ReverseManualJournal = z.object({ date: isoDate, signature: ESignRequest }).strict();
 export type ReverseManualJournal = z.infer<typeof ReverseManualJournal>;
 
+/** Owner 03-12-2026 (0071): cancel a DRAFT voucher (creator or Finance Manager) with a reason; it never posts. */
+export const CancelManualJournal = z.object({ reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500) }).strict();
+export type CancelManualJournal = z.infer<typeof CancelManualJournal>;
+
 export interface JournalEntryDetailDto extends JournalEntryDto {
   approvalId?: string;
   approvalStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';

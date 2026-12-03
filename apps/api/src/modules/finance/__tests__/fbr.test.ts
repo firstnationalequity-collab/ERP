@@ -155,6 +155,46 @@ it('keeps ambiguous submissions out of automatic and manual retries', async () =
   expect((await arPost('fm', `${queuePath}/${id}/retry`)).status).toBe(409);
 });
 
+it('review of PR #7 (0072): the Finance Manager reconciles an unconfirmed outcome, e-signed; nothing else clears it', async () => {
+  const reconcile = (who: 'fm' | 'ar', id: string, body: object) => arPost(who, `${queuePath}/${id}/reconcile`, body, true);
+  // PRAL accepted it after all: the number found in PRAL is recorded, no second HTTP call, the GL is untouched.
+  const accepted = await postInvoice();
+  const a = (await submission(accepted.id))!;
+  mock.failNext(new FbrSubmissionError('Remote outcome unknown', 'unknown'));
+  await runFbrSubmission(job(a.id), runtime);
+  const glBefore = (await db.execute(sql`SELECT * FROM fin.journal_lines WHERE entry_id = ${accepted.posted.body.journalId} ORDER BY line_no`)).rows;
+  expect((await reconcile('ar', a.id, { outcome: 'ACCEPTED', fbrInvoiceNo: 'PRAL-123', ...arSign('REVIEWED') })).status).toBe(403);
+  expect((await reconcile('fm', a.id, { outcome: 'ACCEPTED', fbrInvoiceNo: 'PRAL-123', ...arSign('APPROVED') })).status).toBe(400);
+  expect((await reconcile('fm', a.id, { outcome: 'ACCEPTED', fbrInvoiceNo: 'bad number!', ...arSign('REVIEWED') })).status).toBe(400);
+  // The database refuses to clear the flag without the signature.
+  await expect(db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT set_config('app.user_id', '1', true), set_config('app.company_id', '1', true)`);
+    await tx.execute(sql`UPDATE fin.fbr_submissions SET needs_reconciliation = false WHERE id = ${a.id}`);
+  })).rejects.toThrow(/ESIGN_FAILED/);
+  const submit = vi.spyOn(mock, 'submitInvoice');
+  const done = await reconcile('fm', a.id, { outcome: 'ACCEPTED', fbrInvoiceNo: 'PRAL-123', ...arSign('REVIEWED') });
+  assertArOk(done);
+  expect(done.body).toMatchObject({ status: 'SUBMITTED', fbrInvoiceNo: 'PRAL-123', needsReconciliation: false });
+  await runFbrSubmission(job(a.id), runtime);
+  expect(submit).not.toHaveBeenCalled();
+  expect((await db.execute(sql`SELECT * FROM fin.journal_lines WHERE entry_id = ${accepted.posted.body.journalId} ORDER BY line_no`)).rows).toEqual(glBefore);
+  expect((await reconcile('fm', a.id, { outcome: 'NOT_RECEIVED', ...arSign('REVIEWED') })).status).toBe(409);
+  // PRAL has no record: it is sent once more.
+  const lost = await postInvoice();
+  const b = (await submission(lost.id))!;
+  mock.failNext(new FbrSubmissionError('Remote outcome unknown', 'unknown'));
+  await runFbrSubmission(job(b.id), runtime);
+  // The same FBR number is never recorded twice.
+  expect((await reconcile('fm', b.id, { outcome: 'ACCEPTED', fbrInvoiceNo: 'PRAL-123', ...arSign('REVIEWED') })).status).toBe(409);
+  const resend = await reconcile('fm', b.id, { outcome: 'NOT_RECEIVED', ...arSign('REVIEWED') });
+  expect(resend.body).toMatchObject({ status: 'PENDING', needsReconciliation: false });
+  submit.mockClear();
+  await runFbrSubmission(job(b.id), runtime);
+  await runFbrSubmission(job(b.id), runtime);
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(await submission(lost.id)).toMatchObject({ status: 'SUBMITTED', attempts: 2 });
+});
+
 it('queues approved credit notes and submits them against the original FBR number', async () => {
   const invoice = await postInvoice();
   const original = (await submission(invoice.id))!;
