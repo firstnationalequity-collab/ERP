@@ -9,15 +9,17 @@
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { inflateSync } from 'node:zlib';
 import { Decimal } from 'decimal.js';
-import type { AccountRole, PostingEvent, FinanceReportResult } from '@albert/shared';
+import type { AccountRole, PostingEvent, FinanceReportResult, ManagementDashboard, TraceGraph, NumberMatch } from '@albert/shared';
 import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { companyToday } from '../../../core/dates';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 
-import { arCustomer, arGet, arPost, arProductFixture, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
+import { arCustomer, arGet, arGetPdf, arPost, arProductFixture, arSign, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -503,3 +505,162 @@ it('balances the trial balance and inventory reconciliation after the full M3 to
   expect(balances.get('difference')).toBe('0.00');
   expect(balances.get('stock')).toBe(balances.get('gl'));
 }, 60_000);
+
+it('reconciles dashboard sales, receivables, payables, bank and stock with M3–M8 reports', async () => {
+  const customer = await arCustomer('1000');
+  const product = await arProductFixture({ price: '10', taxRate: '18', priceCustomerId: customer });
+  const invoice = await postArFixtureInvoice(customer, product, '4');
+  const credit = await arPost('ar', '/fin/credit-notes', {
+    invoiceId: invoice.id, date: TODAY, reason: 'Approved price correction',
+    lines: [{ kind: 'PRICE', invoiceLineId: invoice.posted.body.invoiceLines[0].id, amount: '10' }],
+  });
+  assertArOk(credit, 201);
+  const submitted = await arPost('ar', `/fin/credit-notes/${credit.body.id}/submit`, {}, true);
+  assertArOk(submitted);
+  const approval = `/core/approvals/${submitted.body.approvedRequestId}/approve`;
+  assertArOk(await arPost('sm', approval, arSign()));
+  assertArOk(await arPost('fm', approval, arSign()));
+
+  const response = await arGet('fm', '/dashboard');
+  assertArOk(response);
+  const d = response.body as ManagementDashboard;
+  const tb = await arGet('fm', `/fin/reports/trial-balance?from=2026-07-01&to=${TODAY}`);
+  assertArOk(tb);
+  const rows = (tb.body as FinanceReportResult).rows;
+  const revenue = rows.find((r) => r.cells.code === '4100')!;
+  expect(d.sales?.today).toBe('230.00');
+  expect(d.sales?.year).toBe(new Decimal(revenue.cells.closing!).negated().toFixed(2));
+  expect(d.sales?.top).toContainEqual(expect.objectContaining({ id: customer, amount: '30.00' }));
+  for (const bank of d.cash ?? []) expect(bank.amount).toBe(rows.find((r) => r.key === bank.id)?.cells.closing);
+  expect(d.cash?.length).toBeGreaterThan(0);
+  const ar = await arGet('fm', '/fin/ar-ageing');
+  assertArOk(ar);
+  expect(d.receivables?.buckets).toEqual(ar.body.totals.map((row: { amount: string }) => row.amount));
+  expect(d.receivables?.total).toBe('35.40');
+  const ap = await arGet('fm', '/purch/ap-ageing');
+  assertArOk(ap);
+  expect(d.payables?.total).toBe(ap.body.totals.total);
+  const inv = await arGet('fm', '/fin/reports/inventory-valuation');
+  assertArOk(inv);
+  const stock = (inv.body as FinanceReportResult).rows.find((row) => row.key === 'stock')?.cells.value;
+  expect(d.inventory?.total).toBe(stock);
+  expect(d.inventory?.gl).toBe(stock);
+  expect(Decimal.sum(0, ...Object.values(d.inventory?.categories ?? {})).toFixed(2)).toBe(stock);
+
+  const qc = await arGet('qa', '/dashboard');
+  assertArOk(qc);
+  expect(qc.body).toHaveProperty('qc');
+  expect(qc.body).not.toHaveProperty('cash');
+  expect(qc.body).not.toHaveProperty('inventory.categories');
+  const upcoming = await arGet('wm', '/dashboard/lots?kind=expiry&pageSize=1');
+  assertArOk(upcoming);
+  expect(upcoming.body).toMatchObject({ page: 1, pageSize: 1, total: expect.any(Number), items: expect.any(Array) });
+  if (upcoming.body.items[0]) expect(upcoming.body.items[0]).not.toHaveProperty('value');
+  expect((await arGet('ar', '/dashboard/lots?kind=expiry')).status).toBe(403);
+  expect((await arGet('admin', '/dashboard')).status).toBe(403);
+}, 60_000);
+
+let traceBatch: { id: string; number: string; lotId: string; materials: string[]; invoices: string[] };
+
+it('traces two actual GRN lots through a batch and two customers in both directions', async () => {
+  const materials: string[] = [];
+  const customers = [await arCustomer('1000'), await arCustomer('1000')];
+  const product = await arProductFixture({ price: '10', taxRate: '18', priceCustomerId: customers[0], receiveMaterials: async ({ itemId, locationId, prefix }) => {
+    const source = await approvedSource(ids.local!, itemId);
+    const lots = [];
+    for (const index of [1, 2]) {
+      const po = await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR',
+        lines: [{ itemId, qty: '0.5', unitPrice: '1010' }] });
+      expect(po.status).toBe(201);
+      expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).status).toBe(200);
+      expect((await approve('pm', 'purch.purchase_orders', po.body.id)).status).toBe(200);
+      const grn = await call('store', 'post', '/purch/grns', { poId: po.body.id, grnDate: GRN_DATE, locationId,
+        lines: [{ poLineId: po.body.lines[0].id, qty: '0.5', approvedSourceId: source, mfrBatchNo: `${prefix}-${index}`,
+          mfgDate: '2026-06-01', expiryDate: '2028-05-31', retestDate: '2027-05-31' }] });
+      assertArOk(grn, 201);
+      const posted = await act('store', `/purch/grns/${grn.body.id}/post`);
+      assertArOk(posted);
+      const lotId: string = posted.body.lines[0].lotId;
+      materials.push(lotId);
+      const summary = await arGet('wm', `/traceability/lots/${lotId}`);
+      assertArOk(summary);
+      lots.push({ lotNo: summary.body.number as string, qty: '0.5' });
+    }
+    return lots;
+  } });
+  const list = await arPost('sm', '/master/price-lists', {
+    code: 'TRACE-SECOND', name: 'Second recall customer', currency: 'PKR', validFrom: TODAY, customerId: customers[1],
+  });
+  assertArOk(list, 201);
+  const pricePath = `/master/price-lists/${list.body.id}`;
+  assertArOk(await arPost('sm', `${pricePath}/lines`, { itemId: product.itemId, uomId: product.uomId, unitPrice: '10' }), 201);
+  const submitted = await arPost('sm', `${pricePath}/submit`);
+  assertArOk(submitted);
+  assertArOk(await arPost('sm2', `/core/approvals/${submitted.body.approvalId}/approve`, arSign()));
+  const invoices = [];
+  for (const [index, qty] of ['12', '7'].entries()) {
+    const customer = customers[index]!;
+    const address = await arPost('se', `/master/customers/${customer}/addresses`,
+      { type: 'SHIPPING', line1: `Recall Avenue ${index+1}`, city: 'Lahore', province: 'Punjab', isDefault: true });
+    assertArOk(address, 201);
+    invoices.push(await postArFixtureInvoice(customer, product, qty));
+  }
+
+  const start = performance.now();
+  const backward = await arGet('qa', `/traceability/graph?kind=BATCH&id=${product.orderId}`);
+  assertArOk(backward);
+  expect(performance.now()-start).toBeLessThan(5000);
+  const batch = (backward.body as TraceGraph).batches[0]!;
+  expect(batch).toMatchObject({ number: product.lotNo, formulaVersion: 1, records: [{ version: 1, status: 'CURRENT' }] });
+  expect(batch.materials.map((m) => m.id)).toEqual(materials);
+  for (const [index, material] of batch.materials.entries()) {
+    expect(material).toMatchObject({ issued:'0.5000', receipt: { number: expect.stringMatching(/^GRN-/),
+      manufacturer:'Hebei Pharma', manufacturerBatch: expect.stringMatching(new RegExp(`-${index+1}$`)) } });
+  }
+  expect(batch.outputs[0]?.qc.results).toMatchObject([{ test: 'Identification', passed: true, reviewed: true }]);
+  for (const id of materials) {
+    const forward = await arGet('wm', `/traceability/graph?kind=LOT&id=${id}`);
+    assertArOk(forward);
+    expect((forward.body as TraceGraph).affectedLots.map((lot) => lot.id)).toEqual([product.lotId]);
+    expect(forward.body.deliveries.map((row: TraceGraph['deliveries'][number]) => [row.quantity, row.invoices[0]?.number]))
+      .toEqual([['12.0000', invoices[0]!.posted.body.docNo], ['7.0000', invoices[1]!.posted.body.docNo]]);
+  }
+  const fromFg = await arGet('qa', `/traceability/graph?kind=LOT&id=${product.lotId}`);
+  assertArOk(fromFg);
+  expect(fromFg.body.batches[0].id).toBe(product.orderId);
+  traceBatch = { id: product.orderId, number: product.lotNo, lotId: product.lotId, materials,
+    invoices: invoices.map((r) => String(r.posted.body.docNo)) };
+}, 60_000);
+
+it('renders recall lots, deliveries, quantities and recorded addresses with a verifiable SHA-256', async () => {
+  const path = `/traceability/recall.pdf?kind=LOT&id=${traceBatch.materials[0]}`;
+  const res = await arGetPdf('qa', path);
+  assertArOk(res);
+  const pdf = res.body as Buffer;
+  expect(res.headers['x-content-sha256']).toBe(createHash('sha256').update(pdf).digest('hex'));
+  const raw = pdf.toString('latin1');
+  const text = [...raw.matchAll(/stream\r?\n/g)].flatMap((stream) => {
+    const pos = stream.index + stream[0].length;
+    try { return [inflateSync(pdf.subarray(pos, raw.indexOf('endstream',pos))).toString('latin1')]; } catch { return []; }
+  }).flatMap((stream) => [...stream.matchAll(/\[(.*?)\]\s*TJ/gs)])
+    .flatMap((entry) => [...entry[1]!.matchAll(/<([0-9a-f]+)>/gi)])
+    .map((entry) => Buffer.from(entry[1]!,'hex').toString('latin1')).join('');
+  for (const word of ['Recall report',traceBatch.number,'Recall Avenue 1','Recall Avenue 2','12.0000','7.0000']) expect(text).toContain(word);
+  expect((await arGet('se', `/traceability/graph?kind=BATCH&id=${traceBatch.id}`)).status).toBe(403);
+  expect((await arGet('se', path)).status).toBe(403);
+});
+
+it('finds exact and prefix document numbers without leaking unauthorized records', async () => {
+  const find = async (actor: 'qa' | 'ar' | 'wm' | 'admin', query: string) => {
+    const response = await arGet(actor, `/dashboard/search?q=${encodeURIComponent(query)}`);
+    assertArOk(response);
+    return response.body as NumberMatch[];
+  };
+  const invoice = traceBatch.invoices[0]!;
+  expect(await find('ar', invoice.toLowerCase())).toContainEqual(expect.objectContaining({ kind:'SI',number:invoice }));
+  expect(await find('qa', invoice)).toEqual([]);
+  expect(await find('admin', traceBatch.number)).toEqual([]);
+  expect(await find('wm', traceBatch.number.slice(0,-1))).toContainEqual({ kind:'BATCH', id:traceBatch.id, number:traceBatch.number });
+  expect(await find('qa', traceBatch.number)).toContainEqual({ kind:'LOT', id:traceBatch.lotId, number:traceBatch.number });
+  expect(await find('wm','%_')).toEqual([]);
+});

@@ -74,6 +74,7 @@ export async function batchReleaseFixture(o: {
   shelfLifeMonths?: number;
   batchSequence?: number;
   afterMaterialIssue?: (orderId: string) => Promise<void>;
+  receiveMaterials?: (source: { itemId: string; locationId: string; prefix: string }) => Promise<{ lotNo: string; qty: string }[]>;
   state?: 'IN_PROCESS' | 'AWAITING_QA' | 'RELEASED';
 }): Promise<ReleaseFixture> {
   const serial = ++sequence;
@@ -114,7 +115,9 @@ export async function batchReleaseFixture(o: {
     await tx.execute<{ id: string }>(sql`INSERT INTO master.products (item_id,customer_id) VALUES (${fgId},${o.customerId ?? null}) RETURNING id`)
   ).rows[0]!.id);
   const store = await person('store');
-  const rawLot = await withTransaction(actorTx(store.id), async (tx) => {
+  const rawLots = o.receiveMaterials
+    ? await o.receiveMaterials({ itemId: rawId, locationId: o.locationId, prefix: `TRACE-RM-${serial}` })
+    : [await withTransaction(actorTx(store.id), async (tx) => {
     const actor = { userId: store.id, companyId: '1', permissions: new Set(await permissionKeysForUser(tx, store.id)) };
     const lot = await createLot(tx, actor, {
       itemId: rawId, source: 'GRN', lotNo: `QA-RM-LOT-${serial}`, unitCost: o.albertMaterialCost ?? outputValue,
@@ -124,8 +127,8 @@ export async function batchReleaseFixture(o: {
       type: 'RECEIPT', lotId: lot.id, locationId: o.locationId, qty: '1', date: today, refDocType: 'GRN', refDocId: String(serial),
     });
     await postStockJournal(tx, actor, { movements: [receipt], narration: 'QA release fixture receipt' });
-    return lot;
-  });
+    return { lotNo: lot.lotNo, qty: '1' };
+  })];
   const line = await call<{ id: string }>('production', 'post', '/master/production-lines', { code: `QAL${serial}`, name: 'QA fixture line' });
   await call('finance', 'post', '/fin/cost-rates', { productionLineId: line.id, effectiveFrom: today, machineRate: '0', labourRate: '0', overheadPct: '0' });
   const formula = await call<{ id: string }>('production', 'post', '/master/formulas', {
@@ -153,8 +156,10 @@ export async function batchReleaseFixture(o: {
   const order = await call<{ id: string; batchNo: string }>('planner', 'post', '/prod/orders', { productId, plannedDate: today });
   const path = `/prod/orders/${order.id}`;
   await call('planner', 'post', `${path}/release`);
-  const issue = await call<{ id: string }>('store', 'post', `${path}/issues`, { barcode: rawLot.lotNo, qty: '1', ...sign('PERFORMED') });
-  await call('operator', 'post', `${path}/issues/${issue.id}/verify`, sign('REVIEWED'));
+  for (const lot of rawLots) {
+    const issue = await call<{ id: string }>('store', 'post', `${path}/issues`, { barcode: lot.lotNo, qty: lot.qty, ...sign('PERFORMED') });
+    await call('operator', 'post', `${path}/issues/${issue.id}/verify`, sign('REVIEWED'));
+  }
   await o.afterMaterialIssue?.(order.id);
   const stages = await call<{ stages: { id: string }[] }>('operator', 'get', `${path}/stages`);
   await call('operator', 'post', `${path}/stages/${stages.stages[0]!.id}/sign`, {
