@@ -29,7 +29,7 @@ const roles: RoleSeed[] = [
   {
     code: 'SALES_MANAGER',
     name: 'Sales Manager',
-    keys: ['sales.view', 'master.view', 'inv.stock.view', 'fg.view', 'sales.quotation.approve', 'fin.credit_note.approve', 'master.customer.approve',
+    keys: ['dash.department.view', 'sales.view', 'master.view', 'inv.stock.view', 'fg.view', 'sales.quotation.approve', 'fin.credit_note.approve', 'master.customer.approve',
       'master.product.manage', 'master.price.manage', 'master.price.approve'],
   },
   {
@@ -51,7 +51,7 @@ const roles: RoleSeed[] = [
     code: 'FINANCE_MANAGER',
     name: 'Finance Manager',
     keys: [
-      'fin.view', 'fin.report.view', 'fin.costing.view', 'sales.view', 'purch.view', 'inv.stock.view', 'master.view',
+      'dash.department.view', 'fin.view', 'fin.report.view', 'fin.costing.view', 'sales.view', 'purch.view', 'inv.stock.view', 'master.view',
       'fin.journal.approve', 'fin.journal.reverse', 'fin.payment.approve', 'sales.order.credit_override', 'sales.quotation.approve', 'purch.po.approve',
       'inv.adjustment.approve', 'core.period.manage', 'core.period.close', 'fin.approval_rules.countersign',
       'fin.master.manage', 'fin.rate.manage', 'fin.cost_rate.manage', 'purch.landed_cost.correct', 'fin.invoice.match_release',
@@ -66,7 +66,7 @@ const roles: RoleSeed[] = [
   {
     code: 'PURCHASE_MANAGER',
     name: 'Purchase Manager',
-    keys: ['purch.view', 'master.view', 'inv.stock.view', 'purch.po.approve', 'master.vendor.approve', 'master.item.manage'],
+    keys: ['dash.department.view', 'purch.view', 'master.view', 'inv.stock.view', 'purch.po.approve', 'master.vendor.approve', 'master.item.manage'],
   },
   {
     code: 'STOREKEEPER',
@@ -80,7 +80,7 @@ const roles: RoleSeed[] = [
     code: 'WAREHOUSE_MANAGER',
     name: 'Warehouse Manager',
     keys: [
-      'inv.stock.view', 'purch.view', 'prod.view', 'fg.view', 'master.view',
+      'dash.department.view', 'qa.trace.view', 'inv.stock.view', 'purch.view', 'prod.view', 'fg.view', 'master.view',
       'inv.adjustment.request', 'purch.grn.reverse', 'fg.gatepass.approve', 'fg.delivery.manage', 'inv.lot.dispose', 'master.location.manage', 'master.item.manage',
     ],
   },
@@ -102,28 +102,28 @@ const roles: RoleSeed[] = [
   {
     code: 'PRODUCTION_MANAGER',
     name: 'Production Manager',
-    keys: ['prod.view', 'qa.view', 'inv.stock.view', 'master.view', 'prod.batch.approve_close', 'prod.order.cancel_released', 'qa.deviation.manage', 'master.formula.manage', 'master.production_line.manage'],
+    keys: ['dash.department.view', 'prod.view', 'qa.view', 'inv.stock.view', 'master.view', 'prod.batch.approve_close', 'prod.order.cancel_released', 'qa.deviation.manage', 'master.formula.manage', 'master.production_line.manage'],
   },
   {
     code: 'QC_ANALYST',
     name: 'QC Analyst',
-    keys: ['qc.view', 'inv.stock.view', 'master.view', 'qc.result.enter', 'qc.spec.manage'],
+    keys: ['qa.trace.view', 'qc.view', 'inv.stock.view', 'master.view', 'qc.result.enter', 'qc.spec.manage'],
   },
   {
     code: 'QC_MANAGER',
     name: 'QC Manager',
-    keys: ['qc.view', 'inv.stock.view', 'master.view', 'qc.result.review', 'qc.lot.change_status', 'qc.coa.issue', 'qc.spec.approve', 'qc.oos.close', 'qc.lot.correct_dates'],
+    keys: ['dash.department.view', 'qa.trace.view', 'qc.view', 'inv.stock.view', 'master.view', 'qc.result.review', 'qc.lot.change_status', 'qc.coa.issue', 'qc.spec.approve', 'qc.oos.close', 'qc.lot.correct_dates'],
   },
   {
     code: 'QA_OFFICER',
     name: 'QA Officer',
-    keys: ['qa.view', 'qc.view', 'prod.view', 'master.view', 'qa.deviation.manage', 'qa.line_clearance.verify'],
+    keys: ['qa.trace.view', 'qa.view', 'qc.view', 'prod.view', 'master.view', 'qa.deviation.manage', 'qa.line_clearance.verify'],
   },
   {
     code: 'QA_MANAGER',
     name: 'QA Manager',
     keys: [
-      'qa.view', 'qc.view', 'prod.view', 'inv.stock.view', 'master.view', 'core.audit.view',
+      'dash.department.view', 'qa.trace.view', 'qa.view', 'qc.view', 'prod.view', 'inv.stock.view', 'master.view', 'core.audit.view',
       'qa.deviation.manage', 'qa.deviation.close', 'qa.batch.release', 'qa.lot.hold', 'qa.lot.witness', 'qa.lot.reject_fg',
       'qa.access.countersign', 'master.avl.approve', 'master.formula.approve', 'inv.adjustment.approve',
       'qa.product.countersign', 'master.item.approve', 'qa.attachment.countersign',

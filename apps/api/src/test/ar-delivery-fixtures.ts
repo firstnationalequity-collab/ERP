@@ -72,6 +72,7 @@ export async function arCustomer(limit: string, toll = false) {
 
 export async function arProductFixture(options: { price: string; taxRate: string; placeholder?: boolean; qty?: string; tollCustomerId?: string; albertMaterialCost?: string; priceCustomerId?: string;
   afterMaterialIssue?: (orderId: string) => Promise<void>;
+  receiveMaterials?: Parameters<typeof batchReleaseFixture>[0]['receiveMaterials'];
 }) {
   const serial = ++sequence;
   const loc = await withTransaction(systemContext('AR test warehouse master'), async (tx) => {
@@ -90,7 +91,7 @@ export async function arProductFixture(options: { price: string; taxRate: string
   const batch = await batchReleaseFixture({
     locationId: loc.ready, quantity: options.qty ?? '5000', value: options.tollCustomerId ? '0' : '1000',
     customerId: options.tollCustomerId, fgTaxCodeId: String(tax.body.id), albertMaterialCost: options.albertMaterialCost,
-    afterMaterialIssue: options.afterMaterialIssue,
+    afterMaterialIssue: options.afterMaterialIssue, receiveMaterials: options.receiveMaterials,
   });
   const data = await withTransaction(systemContext('Read AR test product'), async (tx) => (
     await tx.execute<{ itemId: string; uomId: string; productId: string }>(sql`

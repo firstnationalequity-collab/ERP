@@ -35,6 +35,13 @@ export async function listDeviations(auth: AuthContext, orderId?: string): Promi
   return rows.map((row) => toDto(row, numbers.get(row.orderId) ?? row.orderId));
 }
 
+export async function getDeviation(auth: AuthContext, id: string): Promise<DeviationDto> {
+  const row = await repo.findDeviation(db, auth.companyId, id);
+  if (!row) throw new AppError('NOT_FOUND', 'Deviation not found');
+  const [order] = await qaBatchesByIds(db, auth.companyId, [row.orderId]);
+  return toDto(row, order?.batchNo ?? row.orderId);
+}
+
 export async function raiseDeviation(auth: AuthContext, input: RaiseDeviationRequest): Promise<DeviationDto> {
   return withTransaction(txContext(auth), async (tx) => {
     const batch = await lockBatchForQa(tx, auth.companyId, input.orderId);

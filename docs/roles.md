@@ -116,6 +116,8 @@ Design context: `docs/architecture.md` §3 and §4.
 | `fin.master.manage` | action | Chart of accounts, cost centres, tax codes, posting rules | new (M2) |
 | `fin.costing.view` | view | Batch cost and margin | existing |
 | `fin.report.view` | view | Financial statements and ledgers | existing |
+| `dash.department.view` | view | Department dashboard, scoped by source permissions | M9 |
+| `qa.trace.view` | view | Traceability and recall reports | M9 |
 | `dash.ceo.view` | view | Executive dashboard | existing |
 
 ## Role → keys
@@ -124,25 +126,25 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 
 | # | Role | View keys | Action / admin keys |
 | --- | --- | --- | --- |
-| 1 | CEO / Director | **all view keys**: `core.audit.view`, `master.view`, `inv.stock.view`, `sales.view`, `purch.view`, `qc.view`, `prod.view`, `qa.view`, `fg.view`, `fin.view`, `fin.costing.view`, `fin.report.view`, `dash.ceo.view` | none |
+| 1 | CEO / Director | **all view keys**: `core.audit.view`, `master.view`, `inv.stock.view`, `sales.view`, `purch.view`, `qc.view`, `prod.view`, `qa.view`, `fg.view`, `fin.view`, `fin.costing.view`, `fin.report.view`, `dash.ceo.view`, `dash.department.view`, `qa.trace.view` | none |
 | 2 | Sales Executive | `sales.view`, `master.view`, `inv.stock.view`, `fg.view` | `master.customer.manage`, `sales.quotation.manage`, `sales.order.manage` |
-| 3 | Sales Manager | `sales.view`, `master.view`, `inv.stock.view`, `fg.view` | `sales.quotation.approve`, `fin.credit_note.approve`, `master.customer.approve`, `master.product.manage`, `master.price.manage`, `master.price.approve` |
+| 3 | Sales Manager | `dash.department.view`, `sales.view`, `master.view`, `inv.stock.view`, `fg.view` | `sales.quotation.approve`, `fin.credit_note.approve`, `master.customer.approve`, `master.product.manage`, `master.price.manage`, `master.price.approve` |
 | 4 | Accountant | `fin.view`, `fin.report.view`, `purch.view`, `master.view` | `fin.journal.manage`, `fin.invoice.manage`, `fin.bank.reconcile`, `fin.debit_note.manage` |
 | 5 | AR Officer | `fin.view`, `sales.view`, `fg.view`, `master.view` | `fin.invoice.manage`, `fin.receipt.manage` |
 | 6 | AP Officer | `fin.view`, `purch.view`, `master.view` | `fin.payment.manage` |
-| 7 | Finance Manager | `fin.view`, `fin.report.view`, `fin.costing.view`, `sales.view`, `purch.view`, `inv.stock.view`, `master.view` | `fin.journal.approve`, `fin.journal.reverse`, `fin.payment.approve`, `sales.order.credit_override`, `sales.quotation.approve` (discount > 5% second step), `purch.po.approve`, `inv.adjustment.approve`, `core.period.manage`, `core.period.close`, `fin.approval_rules.countersign`, `fin.master.manage`, `fin.rate.manage`, `fin.cost_rate.manage`, `purch.landed_cost.correct`, `fin.invoice.match_release`, `fin.fbr.retry`, `fin.invoice.reverse`, `fin.receipt.reverse`, `fin.credit_note.approve`, `fin.credit_note.reverse`, `fin.payment.reverse`, `fin.debit_note.approve`, `fin.debit_note.reverse` |
+| 7 | Finance Manager | `dash.department.view`, `fin.view`, `fin.report.view`, `fin.costing.view`, `sales.view`, `purch.view`, `inv.stock.view`, `master.view` | `fin.journal.approve`, `fin.journal.reverse`, `fin.payment.approve`, `sales.order.credit_override`, `sales.quotation.approve` (discount > 5% second step), `purch.po.approve`, `inv.adjustment.approve`, `core.period.manage`, `core.period.close`, `fin.approval_rules.countersign`, `fin.master.manage`, `fin.rate.manage`, `fin.cost_rate.manage`, `purch.landed_cost.correct`, `fin.invoice.match_release`, `fin.fbr.retry`, `fin.invoice.reverse`, `fin.receipt.reverse`, `fin.credit_note.approve`, `fin.credit_note.reverse`, `fin.payment.reverse`, `fin.debit_note.approve`, `fin.debit_note.reverse` |
 | 8 | Purchase Officer | `purch.view`, `master.view`, `inv.stock.view` | `purch.pr.manage`, `purch.po.manage`, `master.vendor.manage`, `purch.landed_cost.manage` |
-| 9 | Purchase Manager | `purch.view`, `master.view`, `inv.stock.view` | `purch.po.approve`, `master.vendor.approve`, `master.item.manage` |
+| 9 | Purchase Manager | `dash.department.view`, `purch.view`, `master.view`, `inv.stock.view` | `purch.po.approve`, `master.vendor.approve`, `master.item.manage` |
 | 10 | Storekeeper | `inv.stock.view`, `purch.view`, `prod.view`, `fg.view`, `master.view` | `purch.grn.post`, `inv.movement.post`, `inv.label.print`, `fg.delivery.manage`, `fg.dispatch.post` |
-| 11 | Warehouse Manager | `inv.stock.view`, `purch.view`, `prod.view`, `fg.view`, `master.view` | `inv.adjustment.request`, `purch.grn.reverse`, `fg.gatepass.approve`, `fg.delivery.manage` (returns), `inv.lot.dispose`, `master.location.manage`, `master.item.manage` |
+| 11 | Warehouse Manager | `dash.department.view`, `qa.trace.view`, `inv.stock.view`, `purch.view`, `prod.view`, `fg.view`, `master.view` | `inv.adjustment.request`, `purch.grn.reverse`, `fg.gatepass.approve`, `fg.delivery.manage` (returns), `inv.lot.dispose`, `master.location.manage`, `master.item.manage` |
 | 12 | Planner | `prod.view`, `sales.view`, `inv.stock.view`, `master.view` | `prod.order.manage` |
 | 13 | Production Operator | `prod.view` | `prod.stage.sign` |
 | 14 | Production Supervisor | `prod.view`, `inv.stock.view` | `prod.stage.sign`, `prod.output.verify`, `prod.batch.close` |
-| 15 | Production Manager | `prod.view`, `qa.view`, `inv.stock.view`, `master.view` | `prod.batch.approve_close`, `prod.order.cancel_released`, `qa.deviation.manage`, `master.formula.manage`, `master.production_line.manage` |
-| 16 | QC Analyst | `qc.view`, `inv.stock.view`, `master.view` | `qc.result.enter`, `qc.spec.manage` |
-| 17 | QC Manager | `qc.view`, `inv.stock.view`, `master.view` | `qc.result.review`, `qc.lot.change_status`, `qc.coa.issue`, `qc.spec.approve`, `qc.oos.close`, `qc.lot.correct_dates` |
-| 18 | QA Officer | `qa.view`, `qc.view`, `prod.view`, `master.view` | `qa.deviation.manage`, `qa.line_clearance.verify` |
-| 19 | QA Manager | `qa.view`, `qc.view`, `prod.view`, `inv.stock.view`, `master.view`, `core.audit.view` | `qa.deviation.manage`, `qa.deviation.close`, `qa.batch.release`, `qa.lot.hold`, `qa.lot.witness`, `qa.lot.reject_fg`, `qa.access.countersign`, `master.avl.approve`, `master.formula.approve`, `inv.adjustment.approve` (second approver for adjustments), `qa.product.countersign`, `master.item.approve`, `qa.attachment.countersign` |
+| 15 | Production Manager | `dash.department.view`, `prod.view`, `qa.view`, `inv.stock.view`, `master.view` | `prod.batch.approve_close`, `prod.order.cancel_released`, `qa.deviation.manage`, `master.formula.manage`, `master.production_line.manage` |
+| 16 | QC Analyst | `qa.trace.view`, `qc.view`, `inv.stock.view`, `master.view` | `qc.result.enter`, `qc.spec.manage` |
+| 17 | QC Manager | `dash.department.view`, `qa.trace.view`, `qc.view`, `inv.stock.view`, `master.view` | `qc.result.review`, `qc.lot.change_status`, `qc.coa.issue`, `qc.spec.approve`, `qc.oos.close`, `qc.lot.correct_dates` |
+| 18 | QA Officer | `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `master.view` | `qa.deviation.manage`, `qa.line_clearance.verify` |
+| 19 | QA Manager | `dash.department.view`, `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `inv.stock.view`, `master.view`, `core.audit.view` | `qa.deviation.manage`, `qa.deviation.close`, `qa.batch.release`, `qa.lot.hold`, `qa.lot.witness`, `qa.lot.reject_fg`, `qa.access.countersign`, `master.avl.approve`, `master.formula.approve`, `inv.adjustment.approve` (second approver for adjustments), `qa.product.countersign`, `master.item.approve`, `qa.attachment.countersign` |
 | 20 | System Admin | `core.audit.view` | `core.user.manage`, `core.role.manage`, `core.settings.manage` (admin keys only) |
 | — | SYSTEM (user, not a role) | — | none; cannot log in; actor for seeds and jobs |
 

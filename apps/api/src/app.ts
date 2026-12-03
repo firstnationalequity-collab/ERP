@@ -19,6 +19,8 @@ import { procurementRouter } from './modules/procurement/procurement.routes';
 import { qcRouter } from './modules/qc/qc.routes';
 import { qaRouter } from './modules/qa/qa.routes';
 import { salesRouter } from './modules/sales/sales.routes';
+import { traceRouter } from './modules/management/trace.routes';
+import { dashboardRouter } from './modules/management/dashboard.routes';
 import { productionRouter } from './modules/production/production.routes';
 
 export function createApp(): express.Express {
@@ -45,6 +47,8 @@ export function createApp(): express.Express {
   api.use('/qc', authenticate, requireCurrentPassword, qcRouter);
   api.use('/qa', authenticate, requireCurrentPassword, qaRouter);
   api.use('/sales', authenticate, requireCurrentPassword, salesRouter);
+  api.use('/traceability', authenticate, requireCurrentPassword, traceRouter);
+  api.use('/dashboard', authenticate, requireCurrentPassword, dashboardRouter);
   api.use('/prod', authenticate, requireCurrentPassword, productionRouter);
 
   app.use('/api/v1', api);

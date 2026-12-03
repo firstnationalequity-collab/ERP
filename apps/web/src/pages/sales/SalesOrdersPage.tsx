@@ -4,6 +4,7 @@
 // queue. Owner 30-11-2026 (0050): the release screen shows the customer's other held orders and the exposure if all
 // were released; the release keeps that figure in its credit check.
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
@@ -38,7 +39,7 @@ export function SalesOrdersPage({ creditHold = false }: { creditHold?: boolean }
   const { can } = useAuth();
   const qc = useQueryClient();
   const [editing, setEditing] = useState<SalesOrderDto | 'new' | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   const refresh = () => qc.invalidateQueries({ queryKey: qKey });
   return (
     <>

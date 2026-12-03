@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiRequestError, api, errorText, onSessionLost, setAccessToken } from './client';
+import { ApiRequestError, api, errorText, onSessionLost, setAccessToken, verifiedPdf } from './client';
 
 const json = (status: number, body: unknown) =>
   new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -45,6 +45,17 @@ describe('api client', () => {
       .mockResolvedValueOnce(json(401, { error: { code: 'SESSION_REVOKED', message: 'revoked' } }));
     await expect(api('/z')).rejects.toBeInstanceOf(ApiRequestError);
     expect(lost).toHaveBeenCalledOnce();
+  });
+
+  it('returns a verified download and refuses bytes with a mismatched checksum', async () => {
+    const valid = new TextEncoder().encode('recall report');
+    const hash = await crypto.subtle.digest('SHA-256', valid);
+    const expected = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2,'0')).join('');
+    const headers = { 'X-Content-SHA256': expected, 'Content-Type': 'application/pdf' };
+    fetchMock.mockResolvedValueOnce(new Response(valid, { headers }))
+      .mockResolvedValueOnce(new Response('corrupted recall report', { headers }));
+    expect(await (await verifiedPdf('/recall.pdf')).text()).toBe('recall report');
+    await expect(verifiedPdf('/recall.pdf')).rejects.toThrow('checksum does not match');
   });
 
   it('returns undefined for 204 and shows password-policy rules in errors', async () => {
