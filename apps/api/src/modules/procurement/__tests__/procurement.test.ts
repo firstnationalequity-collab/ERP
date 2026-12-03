@@ -124,6 +124,7 @@ beforeAll(async () => {
     ['fm', ['FINANCE_MANAGER']],
     ['store', ['STOREKEEPER']],
     ['wm', ['WAREHOUSE_MANAGER']],
+    ['production', ['PRODUCTION_MANAGER']],
     ['qa', ['QA_MANAGER']],
     ['ceo', ['CEO']],
   ] as const) {
@@ -189,7 +190,14 @@ describe('daily exchange rates (fin.rate.manage, Finance Manager)', () => {
 
 // ------------------------------------------------------------------ requisitions (owner Q6)
 
-describe('purchase requisitions: DRAFT → SUBMITTED → CONVERTED, no approval', () => {
+async function submitAndApproveRequisition(id: string, approver = 'pm') {
+  const submitted = await call('buyer', 'post', `/purch/prs/${id}/submit`);
+  expect(submitted.body).toMatchObject({ status: 'PENDING_APPROVAL', approvalId: expect.any(String) });
+  const approved = await call(approver, 'post', `/core/approvals/${submitted.body.approvalId}/approve`, sign('APPROVED'));
+  expect(approved.status).toBe(200);
+}
+
+describe('purchase requisitions: department approval before conversion', () => {
   it('creates, edits and submits a requisition; it is locked after submit', async () => {
     const res = await call('buyer', 'post', '/purch/prs', {
       prDate: PO_DATE,
@@ -213,8 +221,9 @@ describe('purchase requisitions: DRAFT → SUBMITTED → CONVERTED, no approval'
       ['SP-1', '2.0000'],
     ]);
 
-    expect((await call('buyer', 'post', `/purch/prs/${ids.pr}/submit`)).body.status).toBe('SUBMITTED');
-    const locked = await call('buyer', 'patch', `/purch/prs/${ids.pr}`, { prDate: PO_DATE, lines: [{ itemId: ids.api, qty: '1' }] });
+    await submitAndApproveRequisition(ids.pr!, 'production');
+    expect((await call('buyer', 'get', `/purch/prs/${ids.pr}`)).body.status).toBe('SUBMITTED');
+    const locked = await call('buyer', 'patch', `/purch/prs/${ids.pr}`, { department: 'Production', prDate: PO_DATE, lines: [{ itemId: ids.api, qty: '1' }] });
     expect(locked.status).toBe(409);
     expect(locked.body.error.code).toBe('RECORD_LOCKED');
     const again = await call('buyer', 'post', `/purch/prs/${ids.pr}/submit`);
@@ -222,7 +231,7 @@ describe('purchase requisitions: DRAFT → SUBMITTED → CONVERTED, no approval'
   });
 
   it('refuses users without purch.pr.manage, FG / inactive items, future dates and empty requisitions', async () => {
-    const base = { prDate: PO_DATE, lines: [{ itemId: ids.rm, qty: '1' }] };
+    const base = { prDate: PO_DATE, department: 'Procurement', lines: [{ itemId: ids.rm, qty: '1' }] };
     expect((await call('store', 'post', '/purch/prs', base)).status).toBe(403);
     expect((await call('ceo', 'post', '/purch/prs', base)).status).toBe(403);
     expect((await call('buyer', 'post', '/purch/prs', { ...base, lines: [{ itemId: ids.fg, qty: '1' }] })).status).toBe(400);
@@ -232,8 +241,33 @@ describe('purchase requisitions: DRAFT → SUBMITTED → CONVERTED, no approval'
     expect((await call('buyer', 'post', '/purch/prs', { ...base, lines: [{ itemId: ids.rm, qty: '0' }] })).status).toBe(400);
   });
 
+  it('requires a valid department and refuses conversion, self-approval and off-department approval while pending', async () => {
+    const lines = [{ itemId: ids.rm, qty: '1' }];
+    expect((await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, lines })).status).toBe(400);
+    expect((await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Unknown', lines })).status).toBe(400);
+    const pr = await call('buyerpm', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Procurement', lines });
+    expect(pr.status).toBe(201);
+    const url = `/purch/prs/${pr.body.id}`;
+    await expect(inTx(users.buyer!, async () => {
+      await history('purch.purchase_requisitions', pr.body.id, 'DRAFT', 'SUBMITTED', users.buyer!);
+      await client.query("UPDATE purch.purchase_requisitions SET status = 'SUBMITTED' WHERE id = $1", [pr.body.id]);
+    })).rejects.toThrow(/cannot bypass department approval/);
+    const submitted = await call('buyer2', 'post', `${url}/submit`);
+    expect(submitted.body.status).toBe('PENDING_APPROVAL');
+    const approval = `/core/approvals/${submitted.body.approvalId}`;
+    expect((await call('buyerpm', 'post', `${approval}/approve`, sign('APPROVED'))).body.error.code).toBe('SEGREGATION_OF_DUTIES');
+    expect((await call('production', 'post', `${approval}/approve`, sign('APPROVED'))).status).toBe(403);
+    expect((await call('buyer', 'post', `${url}/convert`, {
+      poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR',
+      lines: [{ prLineId: pr.body.lines[0].id, unitPrice: '1' }],
+    })).status).toBe(409);
+    expect((await call('pm', 'post', `${approval}/reject`, sign('REJECTED', 'Confirm the specification'))).status).toBe(200);
+    expect((await call('buyer', 'get', url)).body.status).toBe('DRAFT');
+    await submitAndApproveRequisition(pr.body.id);
+  });
+
   it('cancels a requisition only with a reason', async () => {
-    const pr = (await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, lines: [{ itemId: ids.rm, qty: '1' }] })).body;
+    const pr = (await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Procurement', lines: [{ itemId: ids.rm, qty: '1' }] })).body;
     expect((await call('buyer', 'post', `/purch/prs/${pr.id}/cancel`, {})).status).toBe(400);
     expect((await call('buyer', 'post', `/purch/prs/${pr.id}/cancel`, { reason: 'Not needed' })).body.status).toBe('CANCELLED');
     expect((await call('buyer', 'post', `/purch/prs/${pr.id}/submit`)).status).toBe(409);
@@ -267,10 +301,10 @@ describe('purchase requisitions: DRAFT → SUBMITTED → CONVERTED, no approval'
   });
 
   it('refuses converting a DRAFT requisition, a line of another requisition, and dropping a requisition line from the PO', async () => {
-    const draft = (await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, lines: [{ itemId: ids.rm, qty: '1' }] })).body;
+    const draft = (await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Procurement', lines: [{ itemId: ids.rm, qty: '1' }] })).body;
     const header = { poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR' };
     expect((await call('buyer', 'post', `/purch/prs/${draft.id}/convert`, { ...header, lines: [{ prLineId: draft.lines[0].id, unitPrice: '1' }] })).status).toBe(409);
-    await call('buyer', 'post', `/purch/prs/${draft.id}/submit`);
+    await submitAndApproveRequisition(draft.id);
     const pr = (await call('buyer', 'get', `/purch/prs/${ids.pr}`)).body;
     expect((await call('buyer', 'post', `/purch/prs/${draft.id}/convert`, { ...header, lines: [{ prLineId: pr.lines[0].id, unitPrice: '1' }] })).status).toBe(400);
     expect((await call('pm', 'post', `/purch/prs/${draft.id}/convert`, { ...header, lines: [{ prLineId: draft.lines[0].id, unitPrice: '1' }] })).status).toBe(403);
@@ -456,8 +490,8 @@ describe('exchange rate lookup (owner 2026-11-25, answer 3)', () => {
 
 describe('purchase orders: cancel', () => {
   it('cancelling a PO frees its requisition lines (owner 2026-11-25, answer 4): requisition back to SUBMITTED, history kept, lines ordered again', async () => {
-    const pr = (await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, lines: [{ itemId: ids.rm, qty: '5' }, { itemId: ids.spare, qty: '2' }] })).body;
-    await call('buyer', 'post', `/purch/prs/${pr.id}/submit`);
+    const pr = (await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Procurement', lines: [{ itemId: ids.rm, qty: '5' }, { itemId: ids.spare, qty: '2' }] })).body;
+    await submitAndApproveRequisition(pr.id);
     const header = { poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR' };
     const lines = (pr.lines as { id: string }[]).map((l) => ({ prLineId: l.id, unitPrice: '10' }));
     const po = (await call('buyer', 'post', `/purch/prs/${pr.id}/convert`, { ...header, lines })).body;
@@ -484,8 +518,8 @@ describe('purchase orders: cancel', () => {
   });
 
   it('database: a requisition link is freed only on a CANCELLED PO, and a requisition reopens only with a free line', async () => {
-    const pr = (await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, lines: [{ itemId: ids.spare, qty: '1' }] })).body;
-    await call('buyer', 'post', `/purch/prs/${pr.id}/submit`);
+    const pr = (await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Procurement', lines: [{ itemId: ids.spare, qty: '1' }] })).body;
+    await submitAndApproveRequisition(pr.id);
     const po = (await call('buyer', 'post', `/purch/prs/${pr.id}/convert`, {
       poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR', lines: [{ prLineId: pr.lines[0].id, unitPrice: '5' }],
     })).body;

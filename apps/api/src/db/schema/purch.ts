@@ -24,6 +24,8 @@ export const prLines = purch.table('pr_lines', {
   lineNo: integer('line_no').notNull(),
   itemId: bigintString('item_id').notNull(),
   qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
+  approvedStockQty: numeric('approved_stock_qty', { precision: 18, scale: 4 }),
+  openPoQty: numeric('open_po_qty', { precision: 18, scale: 4 }),
   notes: text('notes'),
   ...auditColumns(),
 });

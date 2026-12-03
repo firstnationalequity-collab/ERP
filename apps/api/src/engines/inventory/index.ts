@@ -1,4 +1,5 @@
 // engines/inventory: the only way stock changes. See inventory.engine.ts for the rules.
 export * from './inventory.engine';
+export { approvedStockQuantities } from './inventory.repo';
 export { inventoryValue, stockValuation, stockLedger, productionMaterialCosts, inventoryReportLots } from './stock-reports.repo';
 export { fgUnitCost, money, movementValue, nominalValue, quantity, roundMoney, roundRate, unitRate } from './valuation';

@@ -138,7 +138,10 @@ const roles: RoleSeed[] = [
 
 export const ROLE_SEEDS: readonly RoleSeed[] = roles.map((r) => ({
   ...r,
-  keys: [...new Set<PermissionKey>([...r.keys, INBOX])],
+  keys: [...new Set<PermissionKey>([...r.keys, INBOX,
+    ...(['SALES_MANAGER', 'FINANCE_MANAGER', 'PURCHASE_MANAGER', 'WAREHOUSE_MANAGER', 'PRODUCTION_MANAGER', 'QC_MANAGER', 'QA_MANAGER'].includes(r.code)
+      ? ['purch.pr.approve'] as const : []),
+  ])],
 }));
 
 export const FIRST_ADMIN_USERNAME = 'admin';

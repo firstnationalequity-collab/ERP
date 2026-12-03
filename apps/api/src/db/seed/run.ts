@@ -9,7 +9,7 @@
 // 4. Create the first admin from INITIAL_ADMIN_PASSWORD (forced change at first login).
 // Acts as the SYSTEM user. Refuses to run in production without INITIAL_ADMIN_PASSWORD (decision Q7).
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { Permissions, PermissionKeys } from '@albert/shared';
+import { Permissions, PermissionKeys, purchaseRequisitionRule, type RequestingDepartment } from '@albert/shared';
 import { systemContext, withTransaction, type Tx } from '../client';
 import { approvalRules, numberSeries, permissions, rolePermissions, roles, userCredentials, userRoles, users } from '../schema/core';
 import { assertPasswordPolicy, hashPassword } from '../../core/auth/password';
@@ -101,6 +101,16 @@ export const DEFAULT_APPROVAL_RULES: {
   { docType: 'MASTER_FORMULA', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'BATCH_CLOSE', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'PRODUCTION_MANAGER']] }] },
 ];
+
+const requisitionAuthorities: Record<RequestingDepartment, string> = {
+  Procurement: 'PURCHASE_MANAGER', Production: 'PRODUCTION_MANAGER', Warehouse: 'WAREHOUSE_MANAGER',
+  Finance: 'FINANCE_MANAGER', Sales: 'SALES_MANAGER', QC: 'QC_MANAGER', QA: 'QA_MANAGER',
+};
+for (const [department, role] of Object.entries(requisitionAuthorities) as [RequestingDepartment, string][]) {
+  DEFAULT_APPROVAL_RULES.push({
+    docType: purchaseRequisitionRule(department), measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, role]] }],
+  });
+}
 
 export interface SeedOptions {
   nodeEnv: 'development' | 'test' | 'production';

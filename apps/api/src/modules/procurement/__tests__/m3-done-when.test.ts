@@ -42,6 +42,24 @@ function call(who: string, method: 'get' | 'post' | 'patch', url: string, body?:
 const act = (who: string, url: string, body?: object) => call(who, 'post', url, body).set('Idempotency-Key', `m3-e2e-${++keyNo}`);
 const sign = (meaning: 'APPROVED' | 'REVERSED', reason = 'Checked against the documents') => ({ signature: { password: TEST_PASSWORD, meaning, reason } });
 
+it('records approved available stock and unreceived quantities on approved POs when raising a requisition', async () => {
+  const sku = await item('E2E-PR-STOCK', 'SPARE');
+  const po = await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR',
+    lines: [{ itemId: sku, qty: '10', unitPrice: '500' }] });
+  expect(po.status).toBe(201);
+  expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).status).toBe(200);
+  expect((await approve('pm', 'purch.purchase_orders', po.body.id)).status).toBe(200);
+  const grn = await call('store', 'post', '/purch/grns', { poId: po.body.id, grnDate: GRN_DATE, locationId: ids.loc,
+    lines: [{ poLineId: po.body.lines[0].id, qty: '3', manufacturer: 'Spares Co' }] });
+  expect(grn.status).toBe(201);
+  expect((await act('store', `/purch/grns/${grn.body.id}/post`)).status).toBe(200);
+  const expected = { itemId: sku, approvedStockQty: '3.0000', openPoQty: '7.0000' };
+  expect((await call('buyer', 'get', `/purch/prs/quantities?items=${sku}`)).body).toEqual([expected]);
+  const pr = await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Warehouse', lines: [{ itemId: sku, qty: '4' }] });
+  expect(pr.status).toBe(201);
+  expect(pr.body.lines).toEqual([expect.objectContaining(expected)]);
+});
+
 async function inTx<T>(userId: string, work: () => Promise<T>): Promise<T> {
   await client.query('BEGIN');
   try {

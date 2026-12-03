@@ -71,6 +71,7 @@ export const Permissions = {
   // procurement
   'purch.view': view('View PRs, POs, GRNs, vendor ledger'),
   'purch.pr.manage': action('Create purchase requisitions'),
+  'purch.pr.approve': qaAction('Approve purchase requisitions routed to your department'),
   'purch.po.manage': action('Create/edit purchase orders'),
   'purch.po.approve': action('Approve purchase orders'),
   'purch.grn.post': action('Post goods receipts'),

@@ -1,5 +1,4 @@
-// Procurement (M3 task 2): purchase requisitions (no approval, owner Q6) and purchase orders (approval matrix in
-// "My approvals"; AVL block for GMP materials). A PO converts at Finance's rate on its date when submitted.
+// Requisitions and purchase orders route to the approval matrix in My approvals.
 import { useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
@@ -13,6 +12,7 @@ import {
   Incoterm,
   PurchaseOrderStatus,
   PurchaseRequisitionStatus,
+  RequestingDepartment,
   UpdatePoRequest,
   type PoDto,
   type PoLineDto,
@@ -89,18 +89,25 @@ type EditPrLine = { key: number; itemId?: string; qty: string; notes?: string | 
 function PrEditor({ pr, onClose, onSaved }: { pr: PrDto | null; onClose(): void; onSaved(id: string): Promise<void> }) {
   const [prDate, setPrDate] = useState<string | null>(pr?.prDate ?? companyToday());
   const [requiredBy, setRequiredBy] = useState<string | null>(pr?.requiredBy ?? null);
-  const [department, setDepartment] = useState(pr?.department ?? '');
+  const [department, setDepartment] = useState(RequestingDepartment.find((value) => value === pr?.department));
   const [notes, setNotes] = useState(pr?.notes ?? '');
   const [lines, setLines] = useState<EditPrLine[]>(() => (pr?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, qty: l.qty, notes: l.notes })));
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const itemIds = [...new Set(lines.flatMap((line) => line.itemId ? [line.itemId] : []))].sort().join(',');
+  const quantities = useQuery({
+    queryKey: [...prKey, 'quantities', itemIds],
+    queryFn: () => api<{ itemId: string; approvedStockQty: string; openPoQty: string }[]>(`/purch/prs/quantities?items=${encodeURIComponent(itemIds)}`),
+    enabled: !!itemIds,
+  });
+  const quantityByItem = new Map(quantities.data?.map((row) => [row.itemId, row]));
   const update = (key: number, patch: Partial<EditPrLine>) => setLines((cur) => cur.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const save = async () => {
     const parsed = CreatePrRequest.safeParse({
       prDate,
       requiredBy,
-      department: department || null,
+      department,
       notes: notes || null,
       lines: lines.map(({ key: _k, ...l }) => ({ ...l, notes: l.notes || null })),
     });
@@ -119,12 +126,14 @@ function PrEditor({ pr, onClose, onSaved }: { pr: PrDto | null; onClose(): void;
   };
 
   return (
-    <Modal open title={pr ? `Edit ${pr.docNo}` : 'New purchase requisition'} width={900} okText="Save" onOk={() => void save()} confirmLoading={busy} onCancel={onClose} maskClosable={false}>
+    <Modal open title={pr ? `Edit ${pr.docNo}` : 'New purchase requisition'} width={1050} okText="Save" onOk={() => void save()} confirmLoading={busy} onCancel={onClose} maskClosable={false}>
       {errors.length > 0 && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={errors.map((e, i) => <div key={i}>{e}</div>)} />}
+      {quantities.isError && <Alert type="error" showIcon message={errorText(quantities.error)} />}
       <Space wrap style={{ marginBottom: 12 }}>
         <span>Date <DateInput label="Requisition date" value={prDate} onChange={setPrDate} /></span>
         <span>Required by <DateInput label="Required by" value={requiredBy} onChange={setRequiredBy} /></span>
-        <Input aria-label="Department" placeholder="Department" value={department} onChange={(e) => setDepartment(e.target.value)} style={{ width: 200 }} />
+        <Select aria-label="Requesting department" placeholder="Requesting department" value={department} onChange={setDepartment}
+          options={RequestingDepartment.map((value) => ({ value, label: value }))} style={{ width: 200 }} />
       </Space>
       <Input.TextArea aria-label="Notes" placeholder="Notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} style={{ marginBottom: 12 }} />
       <Table<EditPrLine>
@@ -135,6 +144,8 @@ function PrEditor({ pr, onClose, onSaved }: { pr: PrDto | null; onClose(): void;
         columns={[
           { title: '#', width: 40, render: (_, __, i) => i + 1 },
           { title: 'Item', width: 360, render: (_, l) => <RefSelect path="/master/items" params={{ status: 'ACTIVE' }} value={l.itemId} onChange={(v) => update(l.key, { itemId: v })} aria-label="Item" /> },
+          { title: 'Available approved stock', render: (_, l) => formatDecimal(quantityByItem.get(l.itemId ?? '')?.approvedStockQty, 4) },
+          { title: 'Open PO quantity', render: (_, l) => formatDecimal(quantityByItem.get(l.itemId ?? '')?.openPoQty, 4) },
           { title: 'Quantity (base unit)', width: 150, render: (_, l) => <Input aria-label="Quantity" inputMode="decimal" value={l.qty} onChange={(e) => update(l.key, { qty: e.target.value.trim() })} /> },
           { title: 'Notes', render: (_, l) => <Input aria-label="Line notes" value={l.notes ?? ''} onChange={(e) => update(l.key, { notes: e.target.value })} /> },
           { title: '', width: 40, render: (_, l) => <Button type="text" danger aria-label="Remove line" icon={<DeleteOutlined />} onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))} /> },
@@ -161,12 +172,12 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
   const submit = () =>
     modal.confirm({
       title: 'Submit this requisition?',
-      content: 'It is locked once submitted and can then be ordered on purchase orders.',
+      content: 'The requesting department reviews the requisition before its lines can be ordered.',
       okText: 'Submit',
       onOk: async () => {
         try {
           await api(`/purch/prs/${id}/submit`, { method: 'POST', idempotencyKey: newIdempotencyKey() });
-          void message.success('Requisition submitted');
+          void message.success('Requisition sent for department approval');
           await reload();
         } catch (err) {
           void message.error(errorText(err));
@@ -187,7 +198,7 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
             {manage && pr.status === 'DRAFT' && <Button onClick={() => onEdit(pr)}>Edit</Button>}
             {manage && pr.status === 'DRAFT' && <Button type="primary" onClick={submit}>Submit</Button>}
             {can('purch.po.manage') && pr.status === 'SUBMITTED' && unordered.length > 0 && <Button type="primary" onClick={() => setConverting(true)}>Order lines</Button>}
-            {manage && (pr.status === 'DRAFT' || pr.status === 'SUBMITTED') && <Button danger onClick={() => setCancelling(true)}>Cancel</Button>}
+            {manage && ['DRAFT', 'PENDING_APPROVAL', 'SUBMITTED'].includes(pr.status) && <Button danger onClick={() => setCancelling(true)}>Cancel</Button>}
           </Space>
         )
       }
@@ -212,6 +223,8 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
               { title: '#', dataIndex: 'lineNo', width: 50 },
               { title: 'Item', render: (_, l) => `${l.itemCode} — ${l.itemName}` },
               { title: 'Quantity', render: (_, l) => `${formatDecimal(l.qty, 4)} ${l.uomCode}` },
+              { title: 'Approved stock at save', render: (_, l) => formatDecimal(l.approvedStockQty, 4) },
+              { title: 'Open PO qty at save', render: (_, l) => formatDecimal(l.openPoQty, 4) },
               { title: 'Ordered on', render: (_, l) => l.poDocNo ?? '—' },
               { title: 'Notes', dataIndex: 'notes' },
             ]}

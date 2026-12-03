@@ -83,10 +83,22 @@ export async function prLinesByIds(q: Queryable, companyId: string, ids: string[
 export async function replacePrLines(
   q: Queryable,
   prId: string,
-  lines: { lineNo: number; itemId: string; qty: string; notes: string | null }[],
+  lines: { lineNo: number; itemId: string; qty: string; notes: string | null; approvedStockQty: string; openPoQty: string }[],
 ): Promise<void> {
   await q.delete(prLines).where(eq(prLines.prId, prId));
   if (lines.length > 0) await q.insert(prLines).values(lines.map((l) => ({ ...l, prId })));
+}
+
+export async function openOrderQuantities(q: Queryable, companyId: string, itemIds: string[]): Promise<Map<string, string>> {
+  if (!itemIds.length) return new Map();
+  const rows = await q.select({ itemId: poLines.itemId,
+    qty: sql<string>`sum(greatest(${poLines.qty} - ${poLines.receivedQty}, 0))::numeric(18,4)::text`,
+  }).from(poLines)
+    .innerJoin(purchaseOrders, eq(purchaseOrders.id, poLines.poId))
+    .where(and(eq(poLines.companyId, companyId), inArray(poLines.itemId, itemIds),
+      inArray(purchaseOrders.status, ['APPROVED', 'PARTIALLY_RECEIVED'])))
+    .groupBy(poLines.itemId);
+  return new Map(rows.map((row) => [row.itemId, row.qty]));
 }
 
 /** For each requisition line already on a PO: the PO id and number. */

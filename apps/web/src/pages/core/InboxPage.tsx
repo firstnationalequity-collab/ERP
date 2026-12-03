@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Alert, App, Button, Checkbox, Descriptions, Drawer, Space, Table, Timeline, Typography } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ApprovalDto, ApprovedSourceDto, FormulaDto, InboxItemDto, Page, VendorPaymentDto } from '@albert/shared';
+import type { ApprovalDto, ApprovedSourceDto, FormulaDto, InboxItemDto, Page, PrDto, VendorPaymentDto } from '@albert/shared';
 import { AttachmentList } from '../../components/Attachments';
 import { RefLabel } from '../../components/RefSelect';
 import { FormulaLinesTable } from '../master/FormulasPage';
@@ -138,6 +138,11 @@ export function InboxPage() {
 
 /** What is being approved, for the document types that have a detail view (AVL source, master formula, vendor payment). */
 function ApprovalDocument({ approval, acknowledged, onAcknowledge }: { approval: ApprovalDto; acknowledged: string[]; onAcknowledge: (codes: string[]) => void }) {
+  const requisition = useQuery({
+    queryKey: ['approvals', 'doc', 'PURCHASE_REQUISITION', approval.docId],
+    queryFn: () => api<PrDto>(`/purch/prs/${approval.docId}`),
+    enabled: approval.docType === 'PURCHASE_REQUISITION',
+  });
   const payment = useQuery({
     queryKey: ['approvals', 'doc', 'VENDOR_PAYMENT', approval.docId],
     queryFn: () => api<VendorPaymentDto>(`/purch/vendor-payments/${approval.docId}`),
@@ -153,6 +158,25 @@ function ApprovalDocument({ approval, acknowledged, onAcknowledge }: { approval:
     queryFn: () => api<FormulaDto>(`/master/formulas/${approval.docId}`),
     enabled: approval.docType === 'MASTER_FORMULA',
   });
+  if (approval.docType === 'PURCHASE_REQUISITION') {
+    if (requisition.isError) return <Alert type="error" message="The purchase requisition could not be loaded." />;
+    if (!requisition.data) return null;
+    const pr = requisition.data;
+    return <>
+      <Descriptions size="small" column={2} items={[
+        { key: 'department', label: 'Department', children: pr.department },
+        { key: 'requiredBy', label: 'Required by', children: formatDate(pr.requiredBy) },
+        { key: 'notes', label: 'Notes', children: pr.notes },
+      ]} />
+      <Table size="small" dataSource={pr.lines} rowKey="id" pagination={{ pageSize: 10 }} columns={[
+        { title: 'Item', render: (_, line) => `${line.itemCode} ${line.itemName}` },
+        { title: 'Requested', render: (_, line) => `${formatDecimal(line.qty, 4)} ${line.uomCode}` },
+        { title: 'Approved stock at save', render: (_, line) => formatDecimal(line.approvedStockQty, 4) },
+        { title: 'Open PO qty at save', render: (_, line) => formatDecimal(line.openPoQty, 4) },
+        { title: 'Notes', dataIndex: 'notes' },
+      ]} />
+    </>;
+  }
   if (approval.docType === 'AVL' && avl.data) {
     const s = avl.data;
     return (

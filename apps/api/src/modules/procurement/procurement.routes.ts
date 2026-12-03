@@ -64,7 +64,14 @@ const r = procurementRouter;
 
 // ---------------------------------------------------------------- purchase requisitions (purch.pr.manage)
 r.get('/prs', VIEW, asyncHandler(async (req, res) => { res.json(await prs.listPrs(authOf(req), PurchListQuery.parse(req.query))); }));
-r.get('/prs/:id', VIEW, asyncHandler(async (req, res) => { res.json(await prs.getPr(authOf(req), idOf(req))); }));
+r.get('/prs/quantities', requirePermission('purch.pr.manage'), asyncHandler(async (req, res) => {
+  const items = z.string().max(19000).transform((value) => value.split(','))
+    .pipe(z.array(z.string().regex(/^[1-9]\d{0,17}$/)).min(1).max(999)).parse(req.query.items);
+  res.json(await prs.requisitionQuantities(authOf(req), items));
+}));
+r.get('/prs/:id', requireAnyPermission('purch.view', 'purch.pr.approve'), asyncHandler(async (req, res) => {
+  res.json(await prs.getPr(authOf(req), idOf(req)));
+}));
 r.post('/prs', requirePermission('purch.pr.manage'), asyncHandler(async (req, res) => {
   res.status(201).json(await prs.createPr(authOf(req), CreatePrRequest.parse(req.body)));
 }));

@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import {
   Incoterm,
+  RequestingDepartment,
   PurchaseOrderType,
   type PurchaseOrderStatus,
   type PurchaseRequisitionStatus,
@@ -20,14 +21,14 @@ const qty = decimalString(14, 4, 'Quantity').refine((v) => /[1-9]/.test(v), 'Qua
 const unitPrice = unitRate('Unit price');
 const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency: 3-letter ISO code');
 
-// ---------------------------------------------------------------- requisitions (owner Q6: no approval)
+// ---------------------------------------------------------------- requisitions
 
 const prLine = z.object({ itemId: id, qty, notes: optText(500) }).strict();
 
 const prFields = {
   prDate: isoDate,
   requiredBy: isoDate.nullable().optional(),
-  department: optText(80),
+  department: z.enum(RequestingDepartment),
   notes: optText(1000),
   lines: z.array(prLine).min(1, 'Add at least one line').max(999),
 };
@@ -124,6 +125,8 @@ export interface PrLineDto extends ItemRef {
   id: string;
   lineNo: number;
   qty: string;
+  approvedStockQty: string | null;
+  openPoQty: string | null;
   notes: string | null;
   /** The PO this line was ordered on, if any. */
   poId: string | null;
@@ -138,6 +141,7 @@ export interface PrDto {
   department: string | null;
   notes: string | null;
   status: PurchaseRequisitionStatus;
+  approvalId: string | null;
   createdBy: string;
   createdByName: string;
   createdAt: string;
