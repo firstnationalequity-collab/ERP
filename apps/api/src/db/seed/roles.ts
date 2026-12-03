@@ -69,6 +69,11 @@ const roles: RoleSeed[] = [
     keys: ['dash.department.view', 'purch.view', 'master.view', 'inv.stock.view', 'purch.po.approve', 'master.vendor.approve', 'master.item.manage'],
   },
   {
+    code: 'GATE_OFFICER',
+    name: 'Gate Officer',
+    keys: ['purch.igp.create'],
+  },
+  {
     code: 'STOREKEEPER',
     name: 'Storekeeper',
     keys: [

@@ -53,6 +53,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `sales.order.manage` | action | Create/confirm sales orders, delivery requests | existing |
 | `sales.order.credit_override` | action | Release orders on credit hold | existing |
 | `purch.view` | view | View PRs, POs, GRNs, vendor ledger | new |
+| `purch.igp.create` | action | Record inward gate passes | Enhancement 3 |
 | `purch.pr.manage` | action | Create purchase requisitions | existing |
 | `purch.pr.approve` | action (QA-controlled) | Approve purchase requisitions routed to the department by the matrix | Enhancement 1 |
 | `purch.po.manage` | action | Create/edit purchase orders | existing |
@@ -147,6 +148,7 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 18 | QA Officer | `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `master.view` | `qa.deviation.manage`, `qa.line_clearance.verify` |
 | 19 | QA Manager | `dash.department.view`, `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `inv.stock.view`, `master.view`, `core.audit.view` | `purch.pr.approve`, `qa.deviation.manage`, `qa.deviation.close`, `qa.batch.release`, `qa.lot.hold`, `qa.lot.witness`, `qa.lot.reject_fg`, `qa.access.countersign`, `master.avl.approve`, `master.formula.approve`, `inv.adjustment.approve` (second approver for adjustments), `qa.product.countersign`, `master.item.approve`, `qa.attachment.countersign` |
 | 20 | System Admin | `core.audit.view` | `core.user.manage`, `core.role.manage`, `core.settings.manage` (admin keys only) |
+| 21 | Gate Officer | none | `purch.igp.create` |
 | — | SYSTEM (user, not a role) | — | none; cannot log in; actor for seeds and jobs |
 
 ## Review points

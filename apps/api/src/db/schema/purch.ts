@@ -5,6 +5,13 @@ import { auditColumns, bigintString, companyId, identityId, tstz } from './colum
 
 export const purch = pgSchema('purch');
 
+export const inwardGatePasses = purch.table('inward_gate_passes', {
+  id: identityId(), companyId: companyId(), docNo: text('doc_no').notNull(), poId: bigintString('po_id').notNull(),
+  vendorId: bigintString('vendor_id').notNull(), vehicle: text('vehicle').notNull(), driver: text('driver').notNull(),
+  challanNo: text('challan_no').notNull(), packages: integer('packages').notNull(), timeIn: tstz('time_in').notNull(),
+  ...auditColumns(),
+});
+
 export const purchaseRequisitions = purch.table('purchase_requisitions', {
   id: identityId(),
   companyId: companyId(),
@@ -67,6 +74,7 @@ export const poLines = purch.table('po_lines', {
 });
 
 export const grns = purch.table('grns', {
+  igpId: bigintString('igp_id'),
   id: identityId(),
   companyId: companyId(),
   docNo: text('doc_no').notNull(),

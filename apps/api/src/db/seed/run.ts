@@ -29,6 +29,7 @@ export const DEFAULT_SERIES = [
   // Sales orders (M5 task 4, 0049), e.g. SO-2627-00001 (format: agent default, PENDING OWNER).
   { docType: 'SALES_ORDER', name: 'Sales order', prefix: 'SO', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'PR', name: 'Purchase requisition', prefix: 'PR', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'IGP', name: 'Inward gate pass', prefix: 'IGP', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'GRN', name: 'Goods received note', prefix: 'GRN', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   // Material lot numbers given at GRN posting (M3 task 3; format: agent default, PENDING OWNER), e.g. ML26-00001.
   { docType: 'MATERIAL_LOT', name: 'Material lot number', prefix: 'ML', pattern: '{PREFIX}{YY}-{SEQ:5}', reset: 'CALENDAR_YEAR' },

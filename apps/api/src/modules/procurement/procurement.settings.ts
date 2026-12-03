@@ -25,6 +25,11 @@ registerSetting({
 });
 export const overReceiptPct = (q: Queryable, companyId: string) => getSetting<number>(q, companyId, OVER_RECEIPT_PCT);
 
+const IGP_OVERDUE_HOURS = 'purch.igp.overdue_hours';
+registerSetting({ key: IGP_OVERDUE_HOURS, description: 'Hours before a gate pass without a GRN is overdue',
+  schema: z.number().int().min(1).max(720), defaultValue: 24 });
+export const gatePassOverdueHours = (q: Queryable, companyId: string) => getSetting<number>(q, companyId, IGP_OVERDUE_HOURS);
+
 /**
  * Owner 2026-11-25 (answer 3): minimum remaining shelf life at receipt, percent of the total (0 = off). Remaining =
  * expiry − GRN date; total = expiry − mfg, or the item's shelf life when there is no mfg date. Mirrored by SQL

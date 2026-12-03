@@ -94,8 +94,8 @@ describe('first seed', () => {
     }
   });
 
-  it('creates the 20 roles with exactly the bundles in seed/roles.ts', async () => {
-    expect(await count('SELECT count(*) FROM core.roles')).toBe(20);
+  it('creates the 21 roles with exactly the bundles in seed/roles.ts', async () => {
+    expect(await count('SELECT count(*) FROM core.roles')).toBe(21);
     for (const role of ROLE_SEEDS) {
       expect(await keysOf(role.code)).toEqual([...role.keys].sort());
     }

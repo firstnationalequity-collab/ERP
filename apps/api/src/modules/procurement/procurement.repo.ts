@@ -8,6 +8,12 @@ export type PrLineRow = typeof prLines.$inferSelect;
 export type PoRow = typeof purchaseOrders.$inferSelect;
 export type PoLineRow = typeof poLines.$inferSelect;
 
+export async function findPoByDocNo(q: Queryable, companyId: string, docNo: string) {
+  const [row] = await q.select().from(purchaseOrders).where(and(eq(purchaseOrders.companyId, companyId),
+    sql`lower(${purchaseOrders.docNo}) = lower(${docNo})`));
+  return row;
+}
+
 export interface Paging {
   limit: number;
   offset: number;

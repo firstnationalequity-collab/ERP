@@ -35,6 +35,7 @@ import { CustomerReturnsPage, DeliveriesPage } from './pages/sales/DeliveriesPag
 import { SalesOrdersPage } from './pages/sales/SalesOrdersPage';
 import { ProductionOrdersPage } from './pages/prod/ProductionOrdersPage';
 import { GrnPage } from './pages/purch/GrnPage';
+import { GatePassesPage } from './pages/purch/GatePassesPage';
 import { LandedCostPage } from './pages/purch/LandedCostPage';
 import { VendorInvoicesPage } from './pages/purch/VendorInvoicesPage';
 import { VendorPaymentsPage } from './pages/purch/VendorPaymentsPage';
@@ -93,6 +94,7 @@ export function App() {
         <Route path="/purch/requisitions" element={<RequirePermission anyOf={['purch.view']}><RequisitionsPage /></RequirePermission>} />
         <Route path="/purch/orders" element={<RequirePermission anyOf={['purch.view']}><PurchaseOrdersPage /></RequirePermission>} />
         <Route path="/purch/grns" element={<RequirePermission anyOf={['purch.view']}><GrnPage /></RequirePermission>} />
+        <Route path="/purch/igps" element={<RequirePermission anyOf={['purch.view','purch.igp.create']}><GatePassesPage /></RequirePermission>} />
         <Route path="/purch/landed-costs" element={<RequirePermission anyOf={['purch.view']}><LandedCostPage /></RequirePermission>} />
         <Route path="/purch/vendor-invoices" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorInvoicesPage /></RequirePermission>} />
         <Route path="/purch/vendor-payments" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorPaymentsPage /></RequirePermission>} />

@@ -18,6 +18,7 @@ import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { companyToday } from '../../../core/dates';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 
 import { arCustomer, arGet, arGetPdf, arPost, arProductFixture, arSign, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
 
@@ -49,7 +50,7 @@ it('records approved available stock and unreceived quantities on approved POs w
   expect(po.status).toBe(201);
   expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).status).toBe(200);
   expect((await approve('pm', 'purch.purchase_orders', po.body.id)).status).toBe(200);
-  const grn = await call('store', 'post', '/purch/grns', { poId: po.body.id, grnDate: GRN_DATE, locationId: ids.loc,
+  const grn = await createGrnThroughGate(app, tokens['store']!, { poId: po.body.id, grnDate: GRN_DATE, locationId: ids.loc,
     lines: [{ poLineId: po.body.lines[0].id, qty: '3', manufacturer: 'Spares Co' }] });
   expect(grn.status).toBe(201);
   expect((await act('store', `/purch/grns/${grn.body.id}/post`)).status).toBe(200);
@@ -269,7 +270,7 @@ describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts
     const poLineId = po.body.lines[0].id as string;
 
     // ---- GRN with the charges known at receipt.
-    const grn = await call('store', 'post', '/purch/grns', {
+    const grn = await createGrnThroughGate(app, tokens['store']!, {
       poId: po.body.id,
       grnDate: GRN_DATE,
       locationId: ids.loc,
@@ -441,7 +442,7 @@ describe('M3 segregation of duties (rule 9; build-plan M3): PO creator ≠ appro
   const localPo = (who: string) =>
     call(who, 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty: '2', unitPrice: '500' }] });
   const grnOf = (who: string, po: { id: string; lines: { id: string }[] }) =>
-    call(who, 'post', '/purch/grns', { poId: po.id, grnDate: GRN_DATE, locationId: ids.loc, lines: [{ poLineId: po.lines[0]!.id, qty: '2', manufacturer: 'Spares Co' }] });
+    createGrnThroughGate(app, tokens[who]!, { poId: po.id, grnDate: GRN_DATE, locationId: ids.loc, lines: [{ poLineId: po.lines[0]!.id, qty: '2', manufacturer: 'Spares Co' }] });
 
   it('the PO creator does not approve it, even holding the approver role (submitted by them or by someone else)', async () => {
     const po = await localPo('buyerpm');
@@ -714,7 +715,7 @@ it('traces two actual GRN lots through a batch and two customers in both directi
       expect(po.status).toBe(201);
       expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).status).toBe(200);
       expect((await approve('pm', 'purch.purchase_orders', po.body.id)).status).toBe(200);
-      const grn = await call('store', 'post', '/purch/grns', { poId: po.body.id, grnDate: GRN_DATE, locationId,
+      const grn = await createGrnThroughGate(app, tokens['store']!, { poId: po.body.id, grnDate: GRN_DATE, locationId,
         lines: [{ poLineId: po.body.lines[0].id, qty: '0.5', approvedSourceId: source, mfrBatchNo: `${prefix}-${index}`,
           mfgDate: '2026-06-01', expiryDate: '2028-05-31', retestDate: '2027-05-31' }] });
       assertArOk(grn, 201);

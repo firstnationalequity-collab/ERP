@@ -2,6 +2,7 @@
 // Charge types; known charges entered on a DRAFT GRN roll into the lot cost when the GRN posts; later bills as
 // value-only adjustments on the share still held, the consumed share to price variance; posting on the charge date
 // in an open period. Happy paths and every refusal through the HTTP endpoints, plus the 0029 database guards.
+import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -133,7 +134,7 @@ async function approvedPo(
 
 /** A DRAFT GRN (Storekeeper). */
 async function draftGrn(poId: string, lines: object[], grnDate = GRN_DATE) {
-  const res = await call('store', 'post', '/purch/grns', { poId, grnDate, locationId: ids.loc, lines });
+  const res = await createGrnThroughGate(app, tokens['store']!, { poId, grnDate, locationId: ids.loc, lines });
   expect(res.status).toBe(201);
   return res.body as { id: string; docNo: string; lines: { id: string; poLineId: string }[] };
 }

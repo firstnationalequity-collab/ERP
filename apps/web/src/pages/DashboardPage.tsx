@@ -58,6 +58,8 @@ function dashboardPanels(d: ManagementDashboard, can: (key: PermissionKey) => bo
     <>{stats(d.creditHold.map((r) => [r.name, `${r.count} open orders`]))}<Link to="/sales/credit-hold">Credit-hold orders</Link></>);
   if (d.payables) add('ap','Payables',stats([['Total',formatPKR(d.payables.total)],['Due in the next 7 days',formatPKR(d.payables.dueSoon)],['Overdue',formatPKR(d.payables.overdue)]]),
     <Link to="/purch/ap-ageing">AP ageing report</Link>);
+  if (d.overdueGatePasses !== undefined) add('gate-passes', 'Gate passes awaiting a GRN', d.overdueGatePasses,
+    <Link to="/purch/igps?overdue=true">Overdue inward gate passes</Link>);
   const periodQuery = new URLSearchParams(d.period).toString();
   const ranked = (rows: DashboardAmount[]) => rows.length ? stats(rows.map((r) => [r.name, formatPKR(r.amount)]))
     : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No posted activity in this period" />;

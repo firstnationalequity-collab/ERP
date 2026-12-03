@@ -35,6 +35,7 @@ import {
 import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { AppError } from '../../core/errors';
 import { companyToday } from '../../core/dates';
+import { lockGatePassForReceipt } from './gate-passes.service';
 import { txContext, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
 import { recordSignature, verifySignature } from '../../core/esign/esign.service';
 import { defineTransitions, recordInitialStatus, transition } from '../../core/transition/transition';
@@ -230,6 +231,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.GrnRow[]): Pro
       id: r.id,
       docNo: r.docNo,
       grnDate: r.grnDate,
+      igpId: r.igpId,
       poId: r.poId,
       poDocNo: poDoc.get(r.poId) ?? '',
       vendorId: r.vendorId,
@@ -398,12 +400,13 @@ function headerValues(h: GrnHeader): repo.GrnHeaderValues {
 }
 
 export async function createGrn(auth: AuthContext, input: CreateGrnRequest): Promise<GrnDto> {
-  const { lines, poId, ...header } = input;
+  const { lines, igpId, ...header } = input;
   const id = await withTransaction(txContext(auth, 'create GRN'), async (tx) => {
-    const po = await lockPoOrFail(tx, auth.companyId, poId, false);
+    const gate = await lockGatePassForReceipt(tx, auth, igpId);
+    const po = await lockPoOrFail(tx, auth.companyId, gate.poId, false);
     const rows = await prepare(tx, auth, po, header, lines);
     const docNo = await nextDocNo(tx, GRN_DOC_TYPE, header.grnDate);
-    const grnId = await repo.insertGrn(tx, { ...headerValues(header), docNo, poId: po.id, vendorId: po.vendorId, currency: po.currency });
+    const grnId = await repo.insertGrn(tx, { ...headerValues(header), docNo, igpId, poId: gate.poId, vendorId: gate.vendorId, currency: po.currency });
     await recordInitialStatus(tx, GrnMoves, { entityId: grnId, to: 'DRAFT', actor: auth });
     await repo.replaceGrnLines(tx, grnId, rows);
     return grnId;

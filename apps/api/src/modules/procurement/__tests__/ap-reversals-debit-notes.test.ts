@@ -2,6 +2,7 @@
 // warning the approver acknowledges, the bank reference at posting, vendor invoice and payment reversal, and debit
 // notes (price claim, short supply, return of a rejected lot) in the vendor ledger and AP ageing. Happy paths and
 // each refusal, through the HTTP endpoints, and the 0032 database guards.
+import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -86,7 +87,7 @@ async function draftReceipt(qty: string, unitPrice: string, vendorId: string) {
   await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`);
   const { rows } = await client.query<{ id: string }>(`SELECT id FROM core.approvals WHERE doc_table = 'purch.purchase_orders' AND doc_id = $1 ORDER BY id DESC LIMIT 1`, [po.body.id]);
   expect((await call('pm', 'post', `/core/approvals/${rows[0]!.id}/approve`, sign('APPROVED'))).status).toBe(200);
-  const grn = await call('store', 'post', '/purch/grns', {
+  const grn = await createGrnThroughGate(app, tokens['store']!, {
     poId: po.body.id,
     grnDate: GRN_DATE,
     locationId: ids.loc,

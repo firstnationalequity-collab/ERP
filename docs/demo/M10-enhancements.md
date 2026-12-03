@@ -7,9 +7,12 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 1. As **demo.purchase_officer**, create a requisition for Production. Select an item with approved stock and an open PO. Compare the available stock and the unreceived PO quantity with the quantities in the editor. Save the requisition and check the saved quantities.
 2. Submit the requisition. As **demo.production_manager**, open My approvals, review the department and line quantities, and approve with your e-signature. Return as **demo.purchase_officer** and verify that Order lines is now available.
 3. As **demo.finance_manager**, open a posted GRN, expand its Financial impact, and follow the journal link. Check the account, debit, credit and cost centre. On a production order, expand one issue or output to check the voucher for that posting.
+4. As **demo.gate_officer**, open Procurement → Inward gate passes. Find an approved PO, enter the vehicle, driver, delivery challan and package count, and save. Check the IGP number and time in.
+5. As **demo.storekeeper**, scan the IGP number in a new GRN. Confirm the PO and vendor, then enter quantities and post as usual. As **demo.purchase_manager**, follow the dashboard gate-pass tile to arrivals older than the configured limit with no GRN.
 
 ## Refusals to verify
 
 - A requisition needs a valid department, and its lines cannot be ordered while approval is pending.
 - The creator and a user outside the department’s approval rule cannot approve the requisition.
 - A user without Finance view access cannot load a voucher from a source document.
+- A GRN needs an inward gate pass and can only receive lines from that pass’s PO within the existing quantity tolerance.

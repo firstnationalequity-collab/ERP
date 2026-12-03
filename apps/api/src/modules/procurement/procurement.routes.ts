@@ -23,6 +23,7 @@ import {
   VendorInvoiceListQuery,
   VendorLedgerQuery,
   CreateGrnRequest,
+  CreateInwardGatePass,
   ApproveLandedCostCorrectionRequest,
   CreateLandedCostCorrectionRequest,
   CreateLandedCostRequest,
@@ -53,6 +54,7 @@ import * as invoices from './invoices.service';
 import * as payments from './payments.service';
 import * as ap from './ap.service';
 import * as notes from './debit-notes.service';
+import * as igps from './gate-passes.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -110,6 +112,22 @@ const GrnListQuery = PurchListQuery.extend({ poId: z.string().regex(/^\d+$/).opt
 const PoReceiptQuery = z
   .object({ poId: z.string().regex(/^\d+$/).optional(), docNo: z.string().trim().min(1).max(40).optional() })
   .refine((v) => v.poId || v.docNo, 'Give poId or docNo (scan the PO number)');
+const GATE_VIEW = requireAnyPermission('purch.view', 'purch.igp.create');
+const GatePassQuery = z.object({
+  search: z.string().trim().max(80).optional(), page: z.coerce.number().int().min(1).max(100_000).optional(),
+  overdue: z.literal('true').optional(), openOnly: z.literal('true').optional(),
+}).strict();
+r.get('/igps', GATE_VIEW, asyncHandler(async (req, res) => {
+  const { overdue, openOnly, ...query } = GatePassQuery.parse(req.query);
+  res.json(await igps.listGatePasses(authOf(req), { ...query, overdue: !!overdue, openOnly: !!openOnly }));
+}));
+r.get('/igps/po', requirePermission('purch.igp.create'), asyncHandler(async (req, res) => {
+  res.json(await igps.gatePurchaseOrder(authOf(req), z.string().trim().min(1).max(80).parse(req.query.docNo)));
+}));
+r.get('/igps/:id', GATE_VIEW, asyncHandler(async (req, res) => { res.json(await igps.getGatePass(authOf(req), idOf(req))); }));
+r.post('/igps', requirePermission('purch.igp.create'), asyncHandler(async (req, res) => {
+  res.status(201).json(await igps.createGatePass(authOf(req), CreateInwardGatePass.parse(req.body)));
+}));
 r.get('/grns', VIEW, asyncHandler(async (req, res) => { res.json(await grns.listGrns(authOf(req), GrnListQuery.parse(req.query))); }));
 // "Scan the PO": what each line may still receive, and the APPROVED sources to pick from.
 r.get('/grns/po-receipt', VIEW, asyncHandler(async (req, res) => { res.json(await grns.poReceipt(authOf(req), PoReceiptQuery.parse(req.query))); }));

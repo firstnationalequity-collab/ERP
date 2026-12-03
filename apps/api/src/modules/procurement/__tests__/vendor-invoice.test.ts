@@ -2,6 +2,7 @@
 // landed-cost clearing (Q3), IAS 21 rate differences (Q4), payments with WHT and the approval matrix, vendor ledger,
 // AP ageing, PO → CLOSED; plus the owner's 2026-11-26 change: PKR-only charge types. Happy paths and refusals through
 // the HTTP endpoints, and the 0031 database guards.
+import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -104,7 +105,7 @@ async function received(qty: string, unitPrice: string, opts: { vendorId?: strin
     [po.body.id],
   );
   expect((await call('pm', 'post', `/core/approvals/${rows[0]!.id}/approve`, sign('APPROVED'))).status).toBe(200);
-  const grn = await call('store', 'post', '/purch/grns', {
+  const grn = await createGrnThroughGate(app, tokens['store']!, {
     poId: po.body.id,
     grnDate: GRN_DATE,
     locationId: ids.loc,

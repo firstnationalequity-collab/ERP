@@ -1,6 +1,7 @@
 // M3 task 2: exchange rates (owner Q4), purchase requisitions (owner Q6) and purchase orders with the approval
 // matrix, the AVL block and PO segregation — the happy path and every refusal, through the real HTTP endpoints,
 // plus the database guards of 0023.
+import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -554,7 +555,7 @@ describe('purchase orders: cancel', () => {
       const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('PRW', 'PO test store') RETURNING id`);
       return one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'Q1', 'Quarantine') RETURNING id`, [wh]);
     });
-    const grn = await call('store', 'post', '/purch/grns', { poId: po.id, grnDate: PO_DATE, locationId: loc, lines: [{ poLineId: po.lines[0].id, qty: '4' }] });
+    const grn = await createGrnThroughGate(app, tokens['store']!, { poId: po.id, grnDate: PO_DATE, locationId: loc, lines: [{ poLineId: po.lines[0].id, qty: '4' }] });
     expect(grn.status).toBe(201);
     expect((await call('store', 'post', `/purch/grns/${grn.body.id}/post`).set('Idempotency-Key', 'pr-test-grn-1')).status).toBe(200);
     const res = await call('buyer', 'post', `/purch/pos/${po.id}/cancel`, { reason: 'Stop the rest' });
