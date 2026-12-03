@@ -7,6 +7,7 @@ import { companyHeader } from '../../core/settings/company.settings';
 import { companyToday } from '../../core/dates';
 import { AppError } from '../../core/errors';
 import { lotsByIds } from '../../engines/inventory';
+import { primaryCustomerContacts } from '../masters/contacts.service';
 import { deliveryAddress, salesProducts, uomCodes, type SalesCustomerRef } from '../masters/sales-refs.service';
 import type { DeliveryLineRow, DeliveryRow, PickRow } from './deliveries.repo';
 import type { SalesOrderLineRow, SalesOrderRow } from './sales.repo';
@@ -24,6 +25,7 @@ export async function renderDeliveryNote(
   const units = await uomCodes(tx, companyId, [...products.values()].map((product) => product.baseUomId));
   const lots = await lotsByIds(tx, companyId, picks.map((p) => p.lotId));
   const address = await deliveryAddress(tx, companyId, customer.id);
+  const primary = (await primaryCustomerContacts(tx, companyId, [customer.id])).get(customer.id);
   const picker = delivery.pickedBy ? (await userNames(tx, [delivery.pickedBy])).get(delivery.pickedBy) : null;
   const signature = (await signatureManifestations(tx, companyId, [signatureId])).get(signatureId);
   if (!signature || !picker) throw new AppError('INVALID_TRANSITION', 'The note needs a picker and dispatch signature');
@@ -44,6 +46,7 @@ export async function renderDeliveryNote(
     `Delivery order ${delivery.docNo}     Sales order ${order.docNo}     Date ${day(companyToday())}`,
     { text: `${customer.name} (${customer.code})`, bold: true, margin: [0, 8, 0, 2] },
     address ?? 'Customer address not recorded',
+    ...(primary ? [`Primary contact: ${primary}`] : []),
     { table: { headerRows: 1, widths: ['*', 'auto', 'auto', 'auto', 'auto', 'auto'],
       body: [['Product', 'Batch', 'Lot', 'Manufactured', 'Expires', 'Quantity'].map((text) => ({ text, bold: true })), ...rows] },
       layout: 'lightHorizontalLines', margin: [0, 14, 0, 0] },

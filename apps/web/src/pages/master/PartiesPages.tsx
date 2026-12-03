@@ -10,14 +10,17 @@ import {
   CreateCustomerRequest,
   CreateVendorRequest,
   PartyStatus,
+  PartyContactInput,
   UpdateAddressRequest,
   UpdateCustomerRequest,
   UpdateVendorRequest,
   type AddressDto,
   type CustomerDto,
   type VendorDto,
+  type PartyContactDto,
+  type PartyContactKind,
 } from '@albert/shared';
-import { api } from '../../api/client';
+import { api, errorText } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { statusFilter } from '../../components/DataTable';
 import { DocForm, type FieldDef } from '../../components/DocForm';
@@ -40,6 +43,7 @@ const customerFields: FieldDef[] = [
 
 export function CustomersPage() {
   const [addressesOf, setAddressesOf] = useState<CustomerDto | null>(null);
+  const [contactsOf, setContactsOf] = useState<CustomerDto | null>(null);
   return (
     <>
       <MasterPage<CustomerDto, typeof CreateCustomerRequest, typeof UpdateCustomerRequest>
@@ -71,12 +75,60 @@ export function CustomersPage() {
             initial: (r) => ({ name: r.name, ntn: r.ntn ?? '', cnic: r.cnic ?? '', strn: r.strn ?? '', creditLimit: r.creditLimit, paymentTermsDays: r.paymentTermsDays, isTollCustomer: r.isTollCustomer }),
             fields: () => customerFields,
           },
-          extraActions: (r) => <Button type="link" onClick={() => setAddressesOf(r)}>Addresses</Button>,
+          extraActions: (r) => <><Button type="link" onClick={() => setAddressesOf(r)}>Addresses</Button>
+            <Button type="link" onClick={() => setContactsOf(r)}>Contacts</Button></>,
         }}
       />
       {addressesOf && <AddressesDrawer customer={addressesOf} onClose={() => setAddressesOf(null)} />}
+      {contactsOf && <ContactsDrawer kind="customers" party={contactsOf} onClose={() => setContactsOf(null)} />}
     </>
   );
+}
+
+const contactFields: FieldDef[] = [
+  { name: 'name', label: 'Name', kind: 'text' },
+  { name: 'designation', label: 'Designation', kind: 'text', nullable: true },
+  { name: 'phone', label: 'Phone', kind: 'text', nullable: true },
+  { name: 'email', label: 'Email', kind: 'text', nullable: true },
+  { name: 'isPrimary', label: 'Primary contact', kind: 'switch' },
+];
+
+function ContactsDrawer({ kind, party, onClose }: {
+  kind: PartyContactKind; party: { id: string; name: string }; onClose(): void;
+}) {
+  const { can } = useAuth();
+  const { message } = App.useApp();
+  const qc = useQueryClient();
+  const path = `/master/${kind}/${party.id}/contacts`;
+  const queryKey = ['party-contacts', kind, party.id];
+  const q = useQuery({ queryKey, queryFn: () => api<PartyContactDto[]>(path) });
+  const mayManage = can(kind === 'customers' ? 'master.customer.manage' : 'master.vendor.manage');
+  const [editing, setEditing] = useState<PartyContactDto | 'new'>();
+  const selected = editing !== 'new' ? editing : undefined;
+  const initial = selected ? {
+    name: selected.name, designation: selected.designation, phone: selected.phone, email: selected.email, isPrimary: selected.isPrimary,
+  } : { isPrimary: false };
+  return <Drawer open width={800} onClose={onClose} title={`Contacts for ${party.name}`}
+    extra={mayManage && <Button type="primary" onClick={() => setEditing('new')}>Add contact</Button>}>
+    {q.isError && <Typography.Text type="danger">{errorText(q.error)}</Typography.Text>}
+    <Table<PartyContactDto> rowKey="id" size="small" loading={q.isFetching} dataSource={q.data ?? []} columns={[
+      { title: 'Name', render: (_, row) => <Space>{row.name}{row.isPrimary && <Tag color="blue">Primary</Tag>}</Space> },
+      { title: 'Designation', dataIndex: 'designation' }, { title: 'Phone', dataIndex: 'phone' },
+      { title: 'Email', dataIndex: 'email' },
+      ...(mayManage ? [{ title: 'Action', render: (_: unknown, row: PartyContactDto) =>
+        <Button type="link" onClick={() => setEditing(row)}>Edit</Button> }] : []),
+    ]} />
+    {editing && <DocForm open title={selected ? 'Edit contact' : 'Add contact'} mode={selected ? 'edit' : 'create'}
+      schema={PartyContactInput} fields={contactFields} initialValues={initial} onCancel={() => setEditing(undefined)}
+      onSubmit={async (values) => {
+        await api(selected ? `${path}/${selected.id}` : path, {
+          method: selected ? 'PATCH' : 'POST', body: { ...initial, ...values },
+        });
+        await qc.invalidateQueries({ queryKey });
+        setEditing(undefined);
+        void message.success('Contact saved');
+      }} />}
+  </Drawer>;
 }
 
 const addressFields: FieldDef[] = [
@@ -197,8 +249,9 @@ const vendorFields: FieldDef[] = [
 ];
 
 export function VendorsPage() {
+  const [contactsOf, setContactsOf] = useState<VendorDto | null>(null);
   return (
-    <MasterPage<VendorDto, typeof CreateVendorRequest, typeof UpdateVendorRequest>
+    <><MasterPage<VendorDto, typeof CreateVendorRequest, typeof UpdateVendorRequest>
       config={{
         title: 'Vendors',
         intro: 'A new vendor is DRAFT until a Purchase Manager who did not create or last edit it activates it. Approved sources (AVL) are kept per vendor and item.',
@@ -221,6 +274,7 @@ export function VendorsPage() {
           { key: 'status', title: 'Status', render: (r) => <StatusTag status={r.status} /> },
         ],
         isActive: partyActive,
+        extraActions: (row) => <Button type="link" onClick={() => setContactsOf(row)}>Contacts</Button>,
         create: { schema: CreateVendorRequest, initial: { isForeign: false, country: 'PK', currency: 'PKR', paymentTermsDays: 0 }, fields: [{ name: 'code', label: 'Code', kind: 'text' }, ...vendorFields] },
         edit: {
           schema: UpdateVendorRequest,
@@ -244,5 +298,7 @@ export function VendorsPage() {
         },
       }}
     />
+    {contactsOf && <ContactsDrawer kind="vendors" party={contactsOf} onClose={() => setContactsOf(null)} />}
+    </>
   );
 }

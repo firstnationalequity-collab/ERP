@@ -776,19 +776,23 @@ it('traces two actual GRN lots through a batch and two customers in both directi
     invoices: invoices.map((r) => String(r.posted.body.docNo)) };
 }, 60_000);
 
+function pdfText(pdf: Buffer) {
+  const raw = pdf.toString('latin1');
+  return [...raw.matchAll(/stream\r?\n/g)].flatMap((stream) => {
+    const pos = stream.index + stream[0].length;
+    try { return [inflateSync(pdf.subarray(pos, raw.indexOf('endstream',pos))).toString('latin1')]; } catch { return []; }
+  }).flatMap((stream) => [...stream.matchAll(/\[(.*?)\]\s*TJ/gs)])
+    .flatMap((entry) => [...entry[1]!.matchAll(/<([0-9a-f]+)>/gi)])
+    .map((entry) => Buffer.from(entry[1]!,'hex').toString('latin1')).join('');
+}
+
 it('renders recall lots, deliveries, quantities and recorded addresses with a verifiable SHA-256', async () => {
   const path = `/traceability/recall.pdf?kind=LOT&id=${traceBatch.materials[0]}`;
   const res = await arGetPdf('qa', path);
   assertArOk(res);
   const pdf = res.body as Buffer;
   expect(res.headers['x-content-sha256']).toBe(createHash('sha256').update(pdf).digest('hex'));
-  const raw = pdf.toString('latin1');
-  const text = [...raw.matchAll(/stream\r?\n/g)].flatMap((stream) => {
-    const pos = stream.index + stream[0].length;
-    try { return [inflateSync(pdf.subarray(pos, raw.indexOf('endstream',pos))).toString('latin1')]; } catch { return []; }
-  }).flatMap((stream) => [...stream.matchAll(/\[(.*?)\]\s*TJ/gs)])
-    .flatMap((entry) => [...entry[1]!.matchAll(/<([0-9a-f]+)>/gi)])
-    .map((entry) => Buffer.from(entry[1]!,'hex').toString('latin1')).join('');
+  const text = pdfText(pdf);
   for (const word of ['Recall report',traceBatch.number,'Recall Avenue 1','Recall Avenue 2','12.0000','7.0000']) expect(text).toContain(word);
   expect((await arGet('se', `/traceability/graph?kind=BATCH&id=${traceBatch.id}`)).status).toBe(403);
   expect((await arGet('se', path)).status).toBe(403);
@@ -837,6 +841,43 @@ it('review of PR #8: sales include toll conversion and material charges; receiva
   expect(d.receivables?.total).toBe(buckets.toFixed(2));
   expect(d.receivables?.buckets).toEqual(ageing.body.totals.map((row: { amount: string }) => row.amount));
   expect(new Decimal(d.receivables!.total).minus(advances).toFixed(2)).toBe(closing('1210').toFixed(2));
+}, 60_000);
+
+it('switches the primary party contact and includes it in recall and newly dispatched delivery PDFs', async () => {
+  const trace = await arGet('qa', `/traceability/graph?kind=BATCH&id=${traceBatch.id}`);
+  assertArOk(trace);
+  const recallCustomer: string = trace.body.deliveries[0].customerId;
+  const contact = { name: 'Recall Liaison', designation: 'Quality lead', phone: '+92 12345', email: 'recall@example.test', isPrimary: true };
+  assertArOk(await arPost('se', `/master/customers/${recallCustomer}/contacts`, contact), 201);
+  const recall = await arGetPdf('qa', `/traceability/recall.pdf?kind=BATCH&id=${traceBatch.id}`);
+  assertArOk(recall);
+  expect(pdfText(recall.body as Buffer)).toContain('Recall Liaison');
+
+  const customerId = await arCustomer('1000');
+  const url = `/master/customers/${customerId}/contacts`;
+  const first = await arPost('se', url, { ...contact, name: 'Previous Contact' });
+  assertArOk(first, 201);
+  const primary = await arPost('se', url, { ...contact, name: 'Delivery Liaison' });
+  assertArOk(primary, 201);
+  expect((await arGet('se', url)).body.map((row: { isPrimary: boolean }) => row.isPrimary)).toEqual([true, false]);
+  expect((await arPost('qa', url, contact)).status).toBe(403);
+  expect((await arPost('se', url, { ...contact, email: 'invalid' })).status).toBe(400);
+  const vendorUrl = `/master/vendors/${ids.local}/contacts`;
+  const vendor = await call('buyer', 'post', vendorUrl, { ...contact, name: 'Supplier Contact' });
+  assertArOk(vendor, 201);
+  const edited = await call('buyer', 'patch', `${vendorUrl}/${vendor.body.id}`, { ...contact, name: 'Updated Supplier' });
+  assertArOk(edited);
+  expect(edited.body.name).toBe('Updated Supplier');
+  expect((await call('buyer', 'patch', `${vendorUrl}/${primary.body.id}`, contact)).status).toBe(404);
+
+  const product = await arProductFixture({ price: '5', taxRate: '0', priceCustomerId: customerId });
+  const delivery = await arDelivery(customerId, product, '1');
+  const note = await arGetPdf('sk', `/sales/deliveries/${delivery.deliveryId}/note/pdf`);
+  assertArOk(note);
+  const text = pdfText(note.body as Buffer);
+  expect(text).toContain('Delivery Liaison');
+  expect(text).toContain('recall@example.test');
+  expect(text).not.toContain('Previous Contact');
 }, 60_000);
 
 it('tracks procurement through payment and keeps unbilled dispatches until an invoice posts', async () => {

@@ -20,6 +20,7 @@ export * from './schemas/fin/inventory-accounts';
 export * from './schemas/purch/orders';
 export * from './schemas/purch/grns';
 export * from './schemas/tracking';
+export * from './schemas/master/contacts';
 export * from './schemas/purch/landed-costs';
 export * from './schemas/purch/invoices';
 export * from './schemas/qc/specs';
