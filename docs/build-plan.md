@@ -113,7 +113,7 @@ Done when: an invoice receives an FBR sandbox number; trial balance balances.
 Done when: dashboard figures reconcile with the ledgers; trace returns in under 5 s.
 
 ## M10 — Hardening and staging (est. 3 days)
-- [ ] Security review (auth, permissions on every route, rate limit, headers), backups + tested restore, Dockerfiles, staging deploy, Sentry.
+- [ ] Security review (auth, permissions on every route, rate limit, headers), backups + tested restore, Dockerfiles, staging deploy, Sentry. (Part A built 03-12-2026: headers, CORS, rate limits, config guard, health / ready, backups + restore test in CI, Dockerfiles + prod compose, code split; open: staging deploy by the company, Sentry, S3 driver.)
 
 Done when: restore from backup tested; staging identical to production setup.
 

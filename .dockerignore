@@ -1,0 +1,16 @@
+# Never send secrets, local data or build output into an image build context.
+.git
+**/node_modules
+**/dist
+**/coverage
+.env
+.env.*
+!.env.example
+storage
+apps/api/storage
+apps/api/.test-storage
+**/*.log
+**/*.dump
+**/*.dump.sha256
+.claude
+docs
