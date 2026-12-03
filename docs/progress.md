@@ -32,6 +32,13 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 - [x] 8. Tests: env-config, http-security, rate-limit, health (/ready), bootstrap-admin, audit table list, route-permissions (every route: login + key, listed exceptions).
 - [ ] Part B (owner to decide, verification list): Sentry, S3 attachment driver, staging deploy by the company; then M10 Done-when "staging identical to production".
 
+**Core enhancements** (owner 03-12; stock / posting / approval engines, so built here, not by Codex; choices in decisions.md "Core enhancement n"; demo `docs/demo/M10-core.md`):
+- [x] 1. Inventory account per item category (0074): `fin.inventory_account_map`, Finance → Inventory accounts, reclass journal on remap, valuation per account. Test fixtures create categories with `mappedCategorySql()` (test/inventory-accounts.ts).
+- [ ] 2. Extra issuance (0075).
+- [ ] 3. Multi-level payment approval (CFO, Director, MD).
+- [ ] 4. Stock adjustments (reason codes, approval by value) + cycle counting.
+- [ ] 5. Budget check on requisitions.
+
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
 
 **Rules the code already relies on (M3+):**

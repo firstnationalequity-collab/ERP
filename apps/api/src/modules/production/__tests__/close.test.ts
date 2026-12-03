@@ -25,6 +25,7 @@ import { postStockJournal } from '../../../engines/posting';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { moveLotForTest } from '../../../test/lot-fixtures';
 import { stageCost } from '../closes.service';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -215,7 +216,7 @@ const statusOf = async (order: string) => (await client.query<{ status: string }
 async function glEqualsLedger(): Promise<void> {
   const { rows: gl } = await client.query<{ v: string }>(
     `SELECT COALESCE(sum(l.debit - l.credit), 0)::text AS v FROM fin.journal_lines l JOIN fin.journal_entries e ON e.id = l.entry_id
-      WHERE e.status IN ('POSTED', 'REVERSED') AND l.account_id IN (SELECT account_id FROM fin.posting_rules WHERE account_role = 'INVENTORY')`,
+      WHERE e.status IN ('POSTED', 'REVERSED') AND fin.is_inventory_account(e.company_id, l.account_id)`,
   );
   const { rows: led } = await client.query<{ v: string }>(
     `SELECT COALESCE(sum(m.value), 0)::text AS v FROM inv.stock_movements m JOIN inv.lots l ON l.id = m.lot_id WHERE l.owner_type = 'OWN'`,
@@ -255,7 +256,7 @@ beforeAll(async () => {
   await inTx('1', async () => {
     ids.tab = await one(`INSERT INTO master.uoms (code, name) VALUES ('TAB', 'Tablet') RETURNING id`);
     ids.kg = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.cat = await one(`INSERT INTO master.item_categories (code, name) VALUES ('GEN', 'General') RETURNING id`);
+    ids.cat = await one(mappedCategorySql('GEN', 'General'));
     ids.toll = await one(`INSERT INTO master.customers (code, name, ntn, is_toll_customer, status) VALUES ('TOLLCLS', 'Toll', '1234567', true, 'ACTIVE') RETURNING id`);
     await history('master.customers', ids.toll, null, 'ACTIVE');
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);

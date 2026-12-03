@@ -11,7 +11,7 @@ export async function glEqualsLedger(): Promise<void> {
         (SELECT coalesce(sum(l.debit - l.credit), 0)::numeric(18,2)::text FROM fin.journal_lines l
            JOIN fin.journal_entries e ON e.id = l.entry_id
           WHERE e.status IN ('POSTED', 'REVERSED')
-            AND l.account_id IN (SELECT account_id FROM fin.posting_rules WHERE account_role = 'INVENTORY')) AS gl,
+            AND fin.is_inventory_account(e.company_id, l.account_id)) AS gl,
         (SELECT coalesce(sum(m.value), 0)::numeric(18,2)::text FROM inv.stock_movements m
            JOIN inv.lots l ON l.id = m.lot_id WHERE l.owner_type = 'OWN') AS ledger`)
   ).rows[0]!);

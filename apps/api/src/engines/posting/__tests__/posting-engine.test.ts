@@ -14,6 +14,7 @@ import { createTestUser } from '../../../test/factories';
 import { createLot, postMovement, reverseMovements, transfer, type MovementInput, type NewLot, type PostedMovement } from '../../inventory';
 import { postJournal, postStockJournal, reverseJournal, reverseStockJournal, type JournalEntry } from '..';
 import { ownFiscalPeriods } from '../../../test/clock';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 // This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
 ownFiscalPeriods();
@@ -94,7 +95,7 @@ async function glEqualsLedger(): Promise<{ gl: string; ledger: string }> {
   const { rows: gl } = await client.query<{ v: string }>(
     `SELECT COALESCE(sum(l.debit - l.credit), 0)::text AS v FROM fin.journal_lines l
        JOIN fin.journal_entries e ON e.id = l.entry_id
-      WHERE e.status IN ('POSTED', 'REVERSED') AND e.source_type <> 'NOSTOCK' AND l.account_id IN (SELECT account_id FROM fin.posting_rules WHERE account_role = 'INVENTORY')`,
+      WHERE e.status IN ('POSTED', 'REVERSED') AND e.source_type <> 'NOSTOCK' AND fin.is_inventory_account(e.company_id, l.account_id)`,
   );
   const { rows: led } = await client.query<{ v: string }>(
     `SELECT COALESCE(sum(m.value), 0)::text AS v FROM inv.stock_movements m JOIN inv.lots l ON l.id = m.lot_id WHERE l.owner_type = 'OWN'`,
@@ -116,7 +117,8 @@ beforeAll(async () => {
   for (const { id, code } of (await client.query<{ id: string; code: string }>(`SELECT id, code FROM fin.accounts`)).rows) acct[code] = id;
   await inTx('1', async () => {
     ids.uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.category = await one(`INSERT INTO master.item_categories (code, name) VALUES ('RM', 'Raw material') RETURNING id`);
+    ids.category = await one(mappedCategorySql('RM', 'Raw material'));
+    // Mapped below to its own stock account (0074), as the Finance Manager would.
     ids.apiCategory = await one(`INSERT INTO master.item_categories (code, name) VALUES ('API', 'Active ingredient') RETURNING id`);
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);
     ids.loc1 = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'A1', 'Rack A1') RETURNING id`, [wh]);
@@ -141,16 +143,12 @@ beforeAll(async () => {
     });
   }
   await inTx(fm, async () => {
-    // A separate stock account for the API category (Finance adds such rules; the default covers the rest).
+    // A separate stock account for the API category (0074: Finance maps it; the other category uses 1310).
     acct['1315'] = await one(
       `INSERT INTO fin.accounts (code, name, type, parent_id) VALUES ('1315', 'Stock - API', 'ASSET', $1) RETURNING id`,
       [acct['1300']],
     );
-    for (const event of ['GRN_RECEIPT', 'MATERIAL_ISSUE', 'MATERIAL_RETURN', 'ROUNDING_DIFFERENCE']) {
-      await client.query(`INSERT INTO fin.posting_rules (event, account_role, item_category_id, account_id) VALUES ($1, 'INVENTORY', $2, $3)`, [
-        event, ids.apiCategory, acct['1315'],
-      ]);
-    }
+    await client.query(`INSERT INTO fin.inventory_account_map (item_category_id, account_id) VALUES ($1, $2)`, [ids.apiCategory, acct['1315']]);
     for (const [no, name, start, end, status] of [
       [4, 'Oct-2026', '2026-10-01', '2026-10-31', 'CLOSED'],
       [5, 'Nov-2026', '2026-11-01', '2026-11-30', 'OPEN'],
@@ -190,7 +188,7 @@ describe('postStockJournal', () => {
     expect(await glEqualsLedger()).toSatisfy(({ gl, ledger }: { gl: string; ledger: string }) => gl === ledger);
   });
 
-  it('takes the item category rule when there is one, else the default; issue credits stock, debits WIP', async () => {
+  it('takes the account mapped to the item category (0074); issue credits stock, debits WIP', async () => {
     const apiLot = await receivedLot('10', { itemId: ids.api });
     const { entry } = await postWithJournal({ type: 'ISSUE', lotId: apiLot, qty: '4' });
     expect(lineView(entry!)).toEqual([['1315', '0.00', '40.00'], ['1320', '40.00', '0.00']]);
@@ -288,7 +286,7 @@ describe('postStockJournal', () => {
 
 describe('postJournal', () => {
   const lines = (debit = '10.00', credit = '10.00') => [
-    { role: 'INVENTORY' as const, debit },
+    { role: 'INVENTORY' as const, itemCategoryId: ids.category, debit },
     { role: 'GRNI' as const, credit },
   ];
   const base = { event: 'GRN_RECEIPT' as const, sourceType: 'NOSTOCK', sourceId: '777', date: '2026-11-18', narration: 'manual test' };
@@ -298,14 +296,16 @@ describe('postJournal', () => {
     const e = await postAs('store', { ...base, lines: lines() });
     expect(lineView(e)).toEqual([['1310', '10.00', '0.00'], ['2120', '0.00', '10.00']]);
     await expect(postAs('store', { ...base, lines: lines('10.00', '9.99') })).rejects.toMatchObject({ code: 'JOURNAL_UNBALANCED' });
-    await expect(postAs('store', { ...base, lines: [{ role: 'INVENTORY', debit: '1' }] })).rejects.toMatchObject({ code: 'JOURNAL_UNBALANCED' });
+    await expect(postAs('store', { ...base, lines: [{ role: 'INVENTORY', itemCategoryId: ids.category, debit: '1' }] })).rejects.toMatchObject({ code: 'JOURNAL_UNBALANCED' });
     await expect(
-      postAs('store', { ...base, lines: [{ role: 'INVENTORY', debit: '1', credit: '1' }, { role: 'GRNI', credit: '0' }] }),
+      postAs('store', { ...base, lines: [{ role: 'INVENTORY', itemCategoryId: ids.category, debit: '1', credit: '1' }, { role: 'GRNI', credit: '0' }] }),
     ).rejects.toThrow(/debit or a credit/);
-    await expect(postAs('store', { ...base, lines: [{ role: 'INVENTORY', debit: '1' }, { role: 'COGS', credit: '1' }] })).rejects.toThrow(
+    await expect(postAs('store', { ...base, lines: [{ role: 'INVENTORY', itemCategoryId: ids.category, debit: '1' }, { role: 'COGS', credit: '1' }] })).rejects.toThrow(
       /does not use account role COGS/,
     );
     await expect(postAs('store', { ...base, lines: lines('1.005', '1.005') })).rejects.toThrow(/at most 2 decimals/);
+    // 0074: an inventory line names its item category, and the category must be mapped.
+    await expect(postAs('store', { ...base, lines: [{ role: 'INVENTORY', debit: '1' }, { role: 'GRNI', credit: '1' }] })).rejects.toThrow(/names its item category/);
   });
 
   it('refuses a closed or undefined period (rule 11), an actor without the event key, and misuse of stock-sweep journals', async () => {
@@ -320,7 +320,7 @@ describe('postJournal', () => {
       postAs('store', { ...base, event: 'VENDOR_INVOICE', lines: [{ role: 'GRNI', debit: '1' }, { role: 'ACCOUNTS_PAYABLE', credit: '1' }] }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     await expect(
-      postAs('store', { ...base, event: 'ROUNDING_DIFFERENCE', lines: [{ role: 'INVENTORY', debit: '1' }, { role: 'ROUNDING_DIFFERENCE', credit: '1' }] }),
+      postAs('store', { ...base, event: 'ROUNDING_DIFFERENCE', lines: [{ role: 'INVENTORY', itemCategoryId: ids.category, debit: '1' }, { role: 'ROUNDING_DIFFERENCE', credit: '1' }] }),
     ).rejects.toThrow(/only by the stock sweep/);
     await expect(postAs('store', { ...base, sourceType: 'MANUAL', lines: lines() })).rejects.toThrow(/names its source document/);
     const { rows } = await client.query(`SELECT 1 FROM fin.journal_entries WHERE source_id = 777 AND entry_date <> '2026-11-18'`);
@@ -333,7 +333,7 @@ describe('reverseJournal', () => {
     const e = await as('store', (tx, a) =>
       postJournal(tx, a, {
         event: 'GRN_RECEIPT', sourceType: 'NOSTOCK', sourceId: '778', date: '2026-11-18', narration: 'to reverse',
-        lines: [{ role: 'INVENTORY', debit: '70.00' }, { role: 'GRNI', credit: '70.00' }],
+        lines: [{ role: 'INVENTORY', itemCategoryId: ids.category, debit: '70.00' }, { role: 'GRNI', credit: '70.00' }],
       }),
     );
     await expect(as('store', (tx, a) => reverseJournal(tx, a, { entryId: e.id, date: '2026-12-01', reason: '' }))).rejects.toThrow(/reason/);

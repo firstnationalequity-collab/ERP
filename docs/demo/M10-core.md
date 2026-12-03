@@ -1,0 +1,19 @@
+# M10 core enhancements demo (owner-approved, 03-12-2026)
+
+Apply migrations from 0074, then run `pnpm db:seed` (adds the new keys and placeholder accounts) and `pnpm db:seed:demo-data`.
+Sign in as the named demo users with `DEV_DEMO_PASSWORD`.
+
+## 1. Inventory accounts per item category
+
+1. As **demo.finance_manager**, open Finance → Inventory accounts. Each demo category shows its account (DM-API / DM-EXCIPIENT → 1313, DM-PACKING → 1312, DM-FG → 1316) and its own-stock value.
+2. Create a new item category in Masters (as **demo.warehouse_manager**). Back in Inventory accounts it shows NOT MAPPED. Map it to 1311 with your e-signature.
+3. Receive a GRN of an item in a mapped category; open its journal: the inventory line uses the category's account.
+4. Change DM-PACKING (holding stock) from 1312 to 1314 with a reason. Expand the row: the change shows the value moved and an SJ journal (Dr 1314 / Cr 1312).
+5. Finance → Reports → Inventory valuation: each inventory account shows stock ledger = GL, difference 0.
+
+Must be refused:
+- A GRN for an item whose category is NOT MAPPED ("no inventory account yet").
+- Mapping to a liability, header or inactive account; mapping to the account it already has.
+- The Accountant opening "Map" (no button; the API answers 403).
+- A stock posting of DM-PACKING dated before the day it was remapped.
+- A wrong password on the e-signature.

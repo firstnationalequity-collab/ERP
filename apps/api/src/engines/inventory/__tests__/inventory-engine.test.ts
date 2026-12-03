@@ -35,6 +35,7 @@ import {
   type NewLot,
 } from '..';
 import { ownFiscalPeriods } from '../../../test/clock';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 // This file makes its own fiscal periods (it creates, closes or reopens them; periods close in order).
 ownFiscalPeriods();
@@ -180,8 +181,8 @@ beforeAll(async () => {
   const one = async (text: string, params: unknown[] = []) => (await client.query<{ id: string }>(text, params)).rows[0]!.id;
   await inTx('1', async () => {
     ids.uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.category = await one(`INSERT INTO master.item_categories (code, name) VALUES ('RM', 'Raw material') RETURNING id`);
-    ids.fgCategory = await one(`INSERT INTO master.item_categories (code, name) VALUES ('FG', 'Finished goods') RETURNING id`);
+    ids.category = await one(mappedCategorySql('RM', 'Raw material'));
+    ids.fgCategory = await one(mappedCategorySql('FG', 'Finished goods'));
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);
     ids.loc1 = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'A1', 'Rack A1') RETURNING id`, [wh]);
     ids.loc2 = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'A2', 'Rack A2') RETURNING id`, [wh]);

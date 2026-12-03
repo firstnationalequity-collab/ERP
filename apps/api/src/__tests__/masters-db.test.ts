@@ -4,6 +4,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { databaseUrl } from '../config/env';
 import { createTestUser } from '../test/factories';
+import { mappedCategorySql } from '../test/inventory-accounts';
 
 const client = new pg.Client({ connectionString: databaseUrl });
 let editor: string;
@@ -68,7 +69,7 @@ beforeAll(async () => {
   qa = await createTestUser({ username: 'qa001' });
   await tx('1', async () => {
     uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    category = await one(`INSERT INTO master.item_categories (code, name) VALUES ('RM', 'Raw material') RETURNING id`);
+    category = await one(mappedCategorySql('RM', 'Raw material'));
     salesTax = await one(`INSERT INTO master.tax_codes (code, name, kind, rate) VALUES ('GST18', 'GST', 'SALES_TAX', 18) RETURNING id`);
     wht = await one(`INSERT INTO master.tax_codes (code, name, kind, rate, non_filer_rate) VALUES ('WHT4', 'WHT', 'WITHHOLDING', 4.5, 9) RETURNING id`);
     const item = (code: string, type: string) =>

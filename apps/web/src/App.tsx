@@ -58,6 +58,7 @@ const JournalsPage = page(fin, 'JournalsPage');
 const PostingRulesPage = page(fin, 'PostingRulesPage');
 const ExchangeRatesPage = page(fin, 'ExchangeRatesPage');
 const CostRatesPage = page(fin, 'CostRatesPage');
+const InventoryAccountsPage = page(fin, 'InventoryAccountsPage');
 const ArDocumentsPage = page(fin, 'ArDocumentsPage');
 const ArReportsPage = page(fin, 'ArReportsPage');
 const FbrSubmissionsPage = page(fin, 'FbrSubmissionsPage');
@@ -159,6 +160,7 @@ export function App() {
         <Route path="/fin/customer-ledger" element={<RequirePermission anyOf={['fin.report.view']}><ArReportsPage key="customer-ledger" report="customer-ledger" /></RequirePermission>} />
         <Route path="/fin/ar-ageing" element={<RequirePermission anyOf={['fin.report.view']}><ArReportsPage key="ar-ageing" report="ar-ageing" /></RequirePermission>} />
         <Route path="/fin/reports" element={<RequirePermission anyOf={['fin.report.view']}><FinanceReportsPage /></RequirePermission>} />
+        <Route path="/fin/inventory-accounts" element={<RequirePermission anyOf={['fin.view', 'fin.report.view']}><InventoryAccountsPage /></RequirePermission>} />
         <Route path="/fin/cost-rates" element={<RequirePermission anyOf={['fin.view', 'prod.view']}><CostRatesPage /></RequirePermission>} />
         <Route path="/fin/journals" element={<RequirePermission anyOf={['fin.view']}><JournalsPage /></RequirePermission>} />
         <Route path="/fin/accounts" element={<RequirePermission anyOf={['fin.view', 'master.view']}><AccountsPage /></RequirePermission>} />

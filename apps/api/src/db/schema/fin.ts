@@ -77,6 +77,22 @@ export const journalLines = fin.table('journal_lines', {
   /** The tax this line books (0013); a WITHHOLDING code must be confirmed before the entry posts. */
   taxCodeId: bigintString('tax_code_id'),
   narration: text('narration'),
+  /** INVENTORY lines posted from 0074 on: the item category whose stock the line values. */
+  itemCategoryId: bigintString('item_category_id'),
+  ...auditColumns(),
+});
+
+// ---- 0074: inventory control account per item category (append-only; the latest row per category is in force)
+
+export const inventoryAccountMap = fin.table('inventory_account_map', {
+  id: identityId(),
+  companyId: companyId(),
+  itemCategoryId: bigintString('item_category_id').notNull(),
+  accountId: bigintString('account_id').notNull(),
+  previousAccountId: bigintString('previous_account_id'),
+  effectiveDate: date('effective_date', { mode: 'string' }),
+  stockValue: numeric('stock_value', { precision: 18, scale: 2 }).notNull().default('0'),
+  reason: text('reason'),
   ...auditColumns(),
 });
 

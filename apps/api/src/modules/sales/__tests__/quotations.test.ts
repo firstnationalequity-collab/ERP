@@ -10,6 +10,7 @@ import { addDays, companyToday, setTestToday, testTodayInForce } from '../../../
 import { resetTestToday } from '../../../test/clock';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { priceLine } from '../quotations.service';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -123,7 +124,7 @@ beforeAll(async () => {
     ids.tab = await one(`INSERT INTO master.uoms (code, name) VALUES ('TAB', 'Tablet') RETURNING id`);
     ids.pack = await one(`INSERT INTO master.uoms (code, name) VALUES ('PACK10', 'Pack of 10') RETURNING id`);
     ids.kg = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.fgCat = await one(`INSERT INTO master.item_categories (code, name) VALUES ('FG', 'Finished goods') RETURNING id`);
+    ids.fgCat = await one(mappedCategorySql('FG', 'Finished goods'));
     for (const [key, code, status, toll] of [
       ['cust', 'CITY', 'ACTIVE', false],
       ['cust2', 'METRO', 'ACTIVE', false],

@@ -31,6 +31,7 @@ import { postStockJournal, reverseStockJournal, type JournalEntry } from '..';
 import { TEST_TODAY } from '../../../test/clock';
 import { moveLotForTest } from '../../../test/lot-fixtures';
 import { batchReleaseFixture, closeFixtureBatch, releaseFixtureBatch, tryEarlyFixtureRelease } from '../../../test/batch-release-fixtures';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const client = new pg.Client({ connectionString: databaseUrl });
 const ids: Record<string, string> = {};
@@ -97,7 +98,7 @@ async function lotRow(lotId: string) {
 async function glEqualsLedger(): Promise<{ gl: string; ledger: string }> {
   const { rows: gl } = await client.query<{ v: string }>(
     `SELECT COALESCE(sum(l.debit - l.credit), 0)::text AS v FROM fin.journal_lines l JOIN fin.journal_entries e ON e.id = l.entry_id
-      WHERE e.status IN ('POSTED', 'REVERSED') AND l.account_id IN (SELECT account_id FROM fin.posting_rules WHERE account_role = 'INVENTORY')`,
+      WHERE e.status IN ('POSTED', 'REVERSED') AND fin.is_inventory_account(e.company_id, l.account_id)`,
   );
   const { rows: led } = await client.query<{ v: string }>(
     `SELECT COALESCE(sum(m.value), 0)::text AS v FROM inv.stock_movements m JOIN inv.lots l ON l.id = m.lot_id WHERE l.owner_type = 'OWN'`,
@@ -172,8 +173,8 @@ beforeAll(async () => {
   for (const { id, code } of (await client.query<{ id: string; code: string }>(`SELECT id, code FROM fin.accounts`)).rows) acct[code] = id;
   await inTx('1', async () => {
     ids.uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('NOS', 'Number') RETURNING id`);
-    ids.rmCategory = await one(`INSERT INTO master.item_categories (code, name) VALUES ('RM', 'Raw material') RETURNING id`);
-    ids.fgCategory = await one(`INSERT INTO master.item_categories (code, name) VALUES ('FG', 'Finished goods') RETURNING id`);
+    ids.rmCategory = await one(mappedCategorySql('RM', 'Raw material'));
+    ids.fgCategory = await one(mappedCategorySql('FG', 'Finished goods'));
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('FGW', 'FG store') RETURNING id`);
     ids.loc = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'F1', 'Rack F1') RETURNING id`, [wh]);
     ids.ret = await one(`INSERT INTO master.locations (warehouse_id, code, name, is_returns_area) VALUES ($1, 'RET', 'Returns bay', true) RETURNING id`, [wh]);

@@ -8,6 +8,7 @@ import { systemContext, withTransaction } from '../db/client';
 import { createLot, postMovement } from '../engines/inventory';
 import { postStockJournal } from '../engines/posting';
 import { createTestUser, TEST_PASSWORD } from './factories';
+import { mappedCategorySql } from './inventory-accounts';
 
 const roles = {
   planner: 'PLANNER', operator: 'PRODUCTION_OPERATOR', supervisor: 'PRODUCTION_SUPERVISOR', production: 'PRODUCTION_MANAGER',
@@ -87,7 +88,7 @@ export async function batchReleaseFixture(o: {
   const masters = await withTransaction(systemContext('QA release fixture masters'), async (tx) => {
     const one = async (query: ReturnType<typeof sql>) => (await tx.execute<{ id: string }>(query)).rows[0]!.id;
     const uom = await one(sql`INSERT INTO master.uoms (code,name) VALUES (${`QAU${serial}`},'QA fixture unit') RETURNING id`);
-    const category = await one(sql`INSERT INTO master.item_categories (code,name) VALUES (${`QAC${serial}`},'QA fixture category') RETURNING id`);
+    const category = await one(sql.raw(mappedCategorySql(`QAC${serial}`, 'QA fixture category')));
     return { uom, category };
   });
   const warehouse = await person('warehouse');

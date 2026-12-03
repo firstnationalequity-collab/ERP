@@ -421,6 +421,7 @@ export const PostingEvent = [
   'QC_SAMPLE', // QC sample taken from a lot: Dr QC sample expense / Cr inventory (owner 2026-11-27; 0035)
   'PRODUCTION_VARIANCE', // batch close with the FG lot empty: conversion + true-up to production variance (owner Q11; 0059)
   'TOLL_BATCH_COST', // toll batch close: ALBERT material in WIP + conversion to cost of toll manufacturing (owner 2026-12-01; 0059)
+  'INVENTORY_RECLASS', // a category's stock value moved to its new inventory account when Finance remaps it (owner 03-12-2026; 0074)
 ] as const;
 export type PostingEvent = (typeof PostingEvent)[number];
 
@@ -457,7 +458,7 @@ export type AccountRole = (typeof AccountRole)[number];
 
 /**
  * Which account roles each event uses (architecture §6 table). SQL: fin.is_valid_posting_role, tested equal.
- * INVENTORY is resolved by item category (a rule with no category is the default for every category).
+ * INVENTORY is resolved by item category from fin.inventory_account_map (0074), never from a posting rule.
  */
 export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRole[]>> = {
   GRN_RECEIPT: ['INVENTORY', 'GRNI'],
@@ -487,6 +488,7 @@ export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRo
   QC_SAMPLE: ['QC_SAMPLE_EXPENSE', 'INVENTORY'],
   PRODUCTION_VARIANCE: ['PRODUCTION_VARIANCE', 'WIP'],
   TOLL_BATCH_COST: ['TOLL_MANUFACTURING_COST', 'WIP'],
+  INVENTORY_RECLASS: ['INVENTORY'],
 };
 
 export const ArKind = ['SALES_INVOICE', 'TOLL_INVOICE', 'CREDIT_NOTE', 'CUSTOMER_RECEIPT'] as const;

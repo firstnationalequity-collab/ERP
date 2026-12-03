@@ -7,6 +7,13 @@
 //                            nothing. Then sweeps any lot left empty with value (below).
 //  - reverseJournal():       a correction is a mirror entry; the original becomes REVERSED (rule 4).
 //  - reverseStockJournal():  the mirror of a stock journal, checked against the reversed movements, then the sweep.
+//  - postInventoryReclass(): a category's stock value moved to its new inventory account (Finance remap, 0074).
+//
+// INVENTORY accounts (0074, owner 03-12-2026): every INVENTORY line takes the account Finance mapped to its item
+// category (fin.inventory_account_map), never a posting rule; an unmapped category refuses the posting
+// (INVENTORY_ACCOUNT_NOT_MAPPED). After a remap, a stock posting dated before the remap is refused
+// (INVENTORY_ACCOUNT_REMAPPED), and a reversal that mirrors lines of the old account is followed by an
+// INVENTORY_RECLASS journal that moves the mirrored amount onto the category's current account.
 //
 // Rounding sweep (owner, 18-11-2026): a lot with zero quantity has zero value. After posting movements or their
 // reversal, every own-stock lot they touched that is empty but still carries value gets a value-only
@@ -82,6 +89,8 @@ export const JournalPostingKeys: Readonly<Partial<Record<PostingEvent, Permissio
   CONVERSION_ABSORB: 'prod.batch.approve_close',
   PRODUCTION_VARIANCE: 'prod.batch.approve_close',
   TOLL_BATCH_COST: 'prod.batch.approve_close',
+  // Core enhancement 1 (owner 03-12-2026; 0074): the Finance Manager's remap of a category's inventory account.
+  INVENTORY_RECLASS: 'fin.inventory_account.map',
 };
 
 /**
@@ -211,7 +220,7 @@ export interface LineDimensions {
 
 export interface JournalLineInput extends LineDimensions {
   role: AccountRole;
-  /** Picks the item category's rule, else the default rule (no category). */
+  /** INVENTORY: the category's mapped account (required). Other roles: the category's rule, else the default rule. */
   itemCategoryId?: string | null;
   /** Exactly one of debit / credit is > 0; 2 decimals. */
   debit?: string;
@@ -267,6 +276,8 @@ export interface JournalEntry {
 export interface StockPosting {
   entry: JournalEntry | null;
   rounding: { entry: JournalEntry; movements: PostedMovement[] } | null;
+  /** Reversals only: the INVENTORY_RECLASS journal that moved a mirrored old-account amount to the current account. */
+  reclass?: JournalEntry | null;
 }
 
 // ---------------------------------------------------------------- journals
@@ -407,6 +418,7 @@ async function reverseEntry(tx: Tx, actor: Actor, input: ReverseInput, signature
         productionOrderId: l.productionOrderId,
         taxCodeId: l.taxCodeId,
         narration: l.narration,
+        itemCategoryId: l.itemCategoryId,
       })),
     ),
   );
@@ -498,6 +510,7 @@ export async function reverseStockJournal(tx: Tx, actor: Actor, input: ReverseSt
   const amount = valued.reduce((s, m) => s.plus(new Decimal(m.value).abs()), new Decimal(0));
 
   let entry: JournalEntry | null = null;
+  let reclass: JournalEntry | null = null;
   if (input.entryId === null) {
     if (valued.length) {
       throw new AppError('VALIDATION_FAILED', 'These movements carry value; name the journal entry they were posted with');
@@ -516,13 +529,135 @@ export async function reverseStockJournal(tx: Tx, actor: Actor, input: ReverseSt
       }
     }
     const lines = await repo.linesOf(tx, original.id);
-    const inventory = await repo.accountsOfRole(tx, actor.companyId, 'INVENTORY');
+    const inventory = await repo.inventoryAccounts(tx, actor.companyId);
     const total = lines.filter((l) => inventory.has(l.accountId)).reduce((s, l) => s.plus(l.debit).plus(l.credit), new Decimal(0));
     if (!total.equals(amount)) throw mismatch(`the journal carries ${total.toFixed(2)}, the movements ${amount.toFixed(2)}`);
     entry = await reverseJournal(tx, actor, { entryId: original.id, date, reason: input.reason, ...(input.key ? { key: input.key } : {}) });
+    reclass = await repointToCurrentAccounts(tx, actor, key, original, lines.filter((l) => inventory.has(l.accountId)), valued, date);
   }
   const rounding = await sweep(tx, actor, key, movements, doc, date);
-  return { entry, rounding };
+  return { entry, rounding, reclass };
+}
+
+/**
+ * Core enhancement 1 (0074): a category's stock value moves to the account Finance now maps it to, as a system journal
+ * (Dr new / Cr old for the category's own-stock ledger value; a negative value the other way round), in the caller's
+ * transaction, which inserted the map row `mapId` and holds the category's exclusive lock. The database checks the
+ * journal against the map row at commit (fin.require_inventory_reclass).
+ */
+export async function postInventoryReclass(tx: Tx, actor: Actor, input: {
+  mapId: string;
+  itemCategoryId: string;
+  fromAccountId: string;
+  toAccountId: string;
+  /** The category's own-stock ledger value (signed, 2 decimals). */
+  value: string;
+  date: string;
+  narration: string;
+}): Promise<JournalEntry> {
+  const v = new Decimal(input.value);
+  if (v.isZero()) throw new AppError('VALIDATION_FAILED', 'A category with no stock value needs no reclassification');
+  const amount = v.abs().toFixed(2);
+  const [debit, credit] = v.gt(0) ? [input.toAccountId, input.fromAccountId] : [input.fromAccountId, input.toAccountId];
+  return post(tx, actor, postingKey('INVENTORY_RECLASS'), {
+    event: 'INVENTORY_RECLASS',
+    sourceType: 'INVENTORY_ACCOUNT_MAP',
+    sourceId: input.mapId,
+    date: input.date,
+    narration: input.narration,
+    lines: [
+      { role: 'INVENTORY', itemCategoryId: input.itemCategoryId, debit: amount },
+      { role: 'INVENTORY', itemCategoryId: input.itemCategoryId, credit: amount },
+    ],
+  }, [debit, credit]);
+}
+
+/**
+ * After a stock reversal: a mirrored INVENTORY line on an account its category no longer maps to (Finance remapped it
+ * since) is moved onto the category's current account by an INVENTORY_RECLASS journal of the same document, so each
+ * inventory account keeps equal to the ledger of the categories mapped to it. Lines posted before 0074 carry no category:
+ * the reversed movements' categories are used, which works when the original journal had one inventory account.
+ */
+async function repointToCurrentAccounts(
+  tx: Tx,
+  actor: Actor,
+  key: PermissionKey,
+  original: repo.EntryRow,
+  inventoryLines: repo.LineRow[],
+  movements: readonly PostedMovement[],
+  date: string,
+): Promise<JournalEntry | null> {
+  const shifts = new Map<string, { from: string; categoryId: string; delta: Decimal }>();
+  const add = (from: string, categoryId: string, delta: Decimal) => {
+    const k = `${from}|${categoryId}`;
+    const found = shifts.get(k);
+    if (found) found.delta = found.delta.plus(delta);
+    else shifts.set(k, { from, categoryId, delta });
+  };
+  const current = new Map<string, string>();
+  const currentOf = async (categoryId: string) => {
+    let accountId = current.get(categoryId);
+    if (!accountId) {
+      accountId = (await repo.inventoryAccountOf(tx, actor.companyId, categoryId))?.accountId;
+      if (!accountId) throw notMapped(categoryId);
+      current.set(categoryId, accountId);
+    }
+    return accountId;
+  };
+  // The mirror moved (credit − debit of the original line) on the original account.
+  for (const l of inventoryLines) {
+    if (l.itemCategoryId) add(l.accountId, l.itemCategoryId, new Decimal(l.credit).minus(l.debit));
+  }
+  const legacy = new Set(inventoryLines.filter((l) => !l.itemCategoryId).map((l) => l.accountId));
+  if (legacy.size) {
+    const byCategory = new Map<string, Decimal>();
+    for (const m of movements) byCategory.set(m.itemCategoryId, (byCategory.get(m.itemCategoryId) ?? new Decimal(0)).plus(m.value));
+    for (const [categoryId, delta] of byCategory) {
+      if (legacy.has(await currentOf(categoryId))) continue;
+      if (legacy.size !== 1) {
+        throw new AppError('INVENTORY_ACCOUNT_REMAPPED', `Journal ${original.docNo} predates the inventory account map and used several inventory accounts; post a correcting document instead of reversing it`, { entryId: original.id });
+      }
+      add([...legacy][0]!, categoryId, delta);
+    }
+  }
+  const lines: JournalLineInput[] = [];
+  const fixed: string[] = [];
+  for (const { from, categoryId, delta } of shifts.values()) {
+    const to = await currentOf(categoryId);
+    if (to === from || delta.isZero()) continue;
+    const amount = delta.abs().toFixed(2);
+    const [debit, credit] = delta.gt(0) ? [to, from] : [from, to];
+    lines.push({ role: 'INVENTORY', itemCategoryId: categoryId, debit: amount }, { role: 'INVENTORY', itemCategoryId: categoryId, credit: amount });
+    fixed.push(debit, credit);
+  }
+  if (!lines.length) return null;
+  return post(tx, actor, key, {
+    event: 'INVENTORY_RECLASS',
+    sourceType: original.sourceType,
+    sourceId: original.sourceId ?? '',
+    date,
+    narration: `Reversal of ${original.docNo} moved to the categories' current inventory accounts`,
+    lines,
+  }, fixed);
+}
+
+const notMapped = (itemCategoryId: string | null) =>
+  new AppError('INVENTORY_ACCOUNT_NOT_MAPPED', 'This item category has no inventory account yet: Finance maps it under Finance → Inventory accounts', { itemCategoryId });
+
+/** For the inventory account map (0074): hold the category's exclusive lock while its stock is valued and remapped. */
+export async function lockInventoryCategory(tx: Tx, itemCategoryId: string): Promise<void> {
+  await repo.lockInventoryCategory(tx, itemCategoryId);
+}
+
+/** INVENTORY: the category's mapped account (0074); refuses an unmapped category or a date before its remap. */
+async function inventoryAccount(tx: Tx, companyId: string, itemCategoryId: string | null, date: string): Promise<string> {
+  if (!itemCategoryId) throw new AppError('VALIDATION_FAILED', 'An inventory line names its item category');
+  const mapped = await repo.inventoryAccountOf(tx, companyId, itemCategoryId);
+  if (!mapped) throw notMapped(itemCategoryId);
+  if (mapped.effectiveDate && date < mapped.effectiveDate) {
+    throw new AppError('INVENTORY_ACCOUNT_REMAPPED', `This item category's inventory account changed on ${mapped.effectiveDate.split('-').reverse().join('-')}; post on or after that day`, { itemCategoryId, effectiveDate: mapped.effectiveDate });
+  }
+  return mapped.accountId;
 }
 
 // ---------------------------------------------------------------- internals
@@ -599,7 +734,8 @@ async function sweep(
   return { entry, movements: swept };
 }
 
-async function post(tx: Tx, actor: Actor, key: PermissionKey, input: JournalInput): Promise<JournalEntry> {
+/** `fixedAccounts` (INVENTORY_RECLASS only): the account of each line, instead of the map / posting rules. */
+async function post(tx: Tx, actor: Actor, key: PermissionKey, input: JournalInput, fixedAccounts?: readonly string[]): Promise<JournalEntry> {
   assertDate(input.date);
   if (!/^[A-Z][A-Z_]{1,29}$/.test(input.sourceType) || input.sourceType === 'MANUAL' || !/^[1-9]\d{0,18}$/.test(input.sourceId)) {
     throw new AppError('VALIDATION_FAILED', 'A system journal names its source document (type in capitals, not MANUAL, and id)');
@@ -633,8 +769,20 @@ async function post(tx: Tx, actor: Actor, key: PermissionKey, input: JournalInpu
   for (const taxCodeId of new Set(input.lines.flatMap((l) => (l.taxCodeId ? [l.taxCodeId] : [])))) {
     await assertTaxRateConfirmed(tx, actor.companyId, taxCodeId);
   }
+  if ((input.event === 'INVENTORY_RECLASS') !== Boolean(fixedAccounts)) {
+    throw new AppError('VALIDATION_FAILED', 'Inventory reclassifications are posted only by the inventory account map');
+  }
   const accountIds: string[] = [];
-  for (const l of input.lines) {
+  for (const [i, l] of input.lines.entries()) {
+    const fixed = fixedAccounts?.[i];
+    if (fixed) {
+      accountIds.push(fixed);
+      continue;
+    }
+    if (l.role === 'INVENTORY') {
+      accountIds.push(await inventoryAccount(tx, actor.companyId, l.itemCategoryId ?? null, input.date));
+      continue;
+    }
     const accountId = await repo.ruleAccount(tx, actor.companyId, input.event, l.role, l.itemCategoryId ?? null);
     if (!accountId) {
       throw new AppError('POSTING_RULE_MISSING', `No active posting rule gives the ${l.role} account for ${input.event}`, {
@@ -671,6 +819,7 @@ async function post(tx: Tx, actor: Actor, key: PermissionKey, input: JournalInpu
         productionOrderId: l.productionOrderId ?? null,
         taxCodeId: l.taxCodeId ?? null,
         narration: l.narration ?? null,
+        itemCategoryId: l.role === 'INVENTORY' ? l.itemCategoryId ?? null : null,
       })),
     ),
   );

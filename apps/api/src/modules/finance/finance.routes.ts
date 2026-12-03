@@ -16,6 +16,7 @@ import {
   CostRateQuery,
   CreateAccountRequest,
   CreateCostRateRequest,
+  MapInventoryAccountRequest,
   CreateCostCenterRequest,
   CreatePostingRuleRequest,
   DeactivateRequest,
@@ -49,6 +50,7 @@ import { AppError } from '../../core/errors';
 import * as svc from './masters.service';
 import * as rates from './rates.service';
 import * as costRates from './cost-rates.service';
+import * as inventoryAccounts from './inventory-accounts.service';
 import * as ar from './ar.service';
 import { fbrRuntime } from './fbr-client';
 import { listFbr, reconcileFbr, retryFbr } from './fbr.service';
@@ -185,6 +187,14 @@ r.get('/exchange-rates', requireAnyPermission('fin.view', 'purch.view'), asyncHa
 }));
 r.post('/exchange-rates', requirePermission('fin.rate.manage'), asyncHandler(async (req, res) => {
   res.json(await rates.setRate(authOf(req), SetExchangeRateRequest.parse(req.body)));
+}));
+
+// ---------------------------------------------------------------- inventory account per item category (core enhancement 1; 0074)
+r.get('/inventory-accounts', requireAnyPermission('fin.view', 'fin.report.view'), asyncHandler(async (req, res) => {
+  res.json(await inventoryAccounts.listInventoryAccounts(authOf(req)));
+}));
+r.post('/inventory-accounts/map', requirePermission('fin.inventory_account.map'), idempotent(), asyncHandler(async (req, res) => {
+  res.json(await inventoryAccounts.mapInventoryAccount(authOf(req), MapInventoryAccountRequest.parse(req.body), signMeta(req)));
 }));
 
 // ---------------------------------------------------------------- cost rates per production line (M6 task 6; 0059)

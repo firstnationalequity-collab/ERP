@@ -64,7 +64,7 @@ async function valuation(q: Queryable, companyId: string, to: string, filters: F
 /** Own-stock value per inventory account (by item category mapping) against that account's GL balance. */
 async function accountReconciliation(q: Queryable, companyId: string, to: string) {
   const byCategory = await ownStockValueByCategory(q, companyId, to);
-  const accountOf = await inventoryAccountOfCategories(q, companyId, byCategory.map((row) => row.categoryId));
+  const accountOf = await inventoryAccountOfCategories(q, companyId, byCategory.map((row) => row.categoryId), to);
   const rows = new Map((await inventoryGlByAccount(q, companyId, to)).map((a) => [a.accountId, {
     accountId: a.accountId, code: a.code, name: a.name, gl: new ReportDecimal(a.balance), stock: new ReportDecimal(0),
   }]));

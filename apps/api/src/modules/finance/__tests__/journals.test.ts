@@ -12,6 +12,7 @@ import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { postJournal, reverseJournal, type JournalEntry } from '../../../engines/posting';
 
 import { randomUUID } from 'node:crypto';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -44,18 +45,22 @@ beforeAll(async () => {
   // Fiscal periods: FY 2026-27 is seeded by the test setup (test/clock.ts).
   const keys = await withTransaction(systemContext('test'), (tx) => permissionKeysForUser(tx, ids.store!));
   const store: Actor = { userId: ids.store!, companyId: '1', permissions: new Set(keys) };
+  await client.query('BEGIN');
+  await client.query(`SELECT set_config('app.user_id', '1', true), set_config('app.company_id', '1', true)`);
+  const category = (await client.query<{ id: string }>(mappedCategorySql('JRNL', 'Journal test stock'))).rows[0]!.id;
+  await client.query('COMMIT');
   const as = <T>(work: (tx: Tx) => Promise<T>) =>
     withTransaction({ userId: store.userId, companyId: '1' }, work);
   entries.a = await as((tx) =>
     postJournal(tx, store, {
       event: 'GRN_RECEIPT', sourceType: 'GRN', sourceId: '11', date: '2026-11-10', narration: 'Receipt of paracetamol',
-      lines: [{ role: 'INVENTORY', debit: '1200.50' }, { role: 'GRNI', credit: '1200.50' }],
+      lines: [{ role: 'INVENTORY', itemCategoryId: category, debit: '1200.50' }, { role: 'GRNI', credit: '1200.50' }],
     }),
   );
   entries.b = await as((tx) =>
     postJournal(tx, store, {
       event: 'MATERIAL_ISSUE', sourceType: 'PROD_ORDER', sourceId: '12', date: '2026-12-02', narration: 'Issue to batch',
-      lines: [{ role: 'WIP', debit: '300.00' }, { role: 'INVENTORY', credit: '300.00' }],
+      lines: [{ role: 'WIP', debit: '300.00' }, { role: 'INVENTORY', itemCategoryId: category, credit: '300.00' }],
     }),
   );
   entries.rev = await as((tx) => reverseJournal(tx, store, { entryId: entries.b!.id, date: '2026-12-03', reason: 'issued in error' }));

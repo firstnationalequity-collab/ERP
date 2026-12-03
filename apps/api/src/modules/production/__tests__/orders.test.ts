@@ -13,6 +13,7 @@ import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import { type Actor } from '../../../core/transition/transition';
 import { createLot, postMovement } from '../../../engines/inventory';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -141,7 +142,7 @@ beforeAll(async () => {
     for (const [key, code] of [['tab', 'TAB'], ['kg', 'KG'], ['g', 'G'], ['pcs', 'PCS']] as const) {
       ids[key] = await one(`INSERT INTO master.uoms (code, name) VALUES ($1, $1) RETURNING id`, [code]);
     }
-    ids.cat = await one(`INSERT INTO master.item_categories (code, name) VALUES ('GEN', 'General') RETURNING id`);
+    ids.cat = await one(mappedCategorySql('GEN', 'General'));
     for (const code of ['TOLLCO', 'OTHERCO']) {
       ids[code] = await one(`INSERT INTO master.customers (code, name, ntn, is_toll_customer, status) VALUES ($1, $1, '1234567', true, 'ACTIVE') RETURNING id`, [code]);
       await history('master.customers', ids[code]!, null, 'ACTIVE');

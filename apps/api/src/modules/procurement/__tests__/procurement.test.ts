@@ -8,6 +8,7 @@ import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -133,7 +134,7 @@ beforeAll(async () => {
   }
   await inTx('1', async () => {
     ids.uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.category = await one(`INSERT INTO master.item_categories (code, name) VALUES ('RM', 'Raw material') RETURNING id`);
+    ids.category = await one(mappedCategorySql('RM', 'Raw material'));
   });
   ids.api = await item('API-1', 'API');
   ids.rm = await item('RM-1', 'RM');

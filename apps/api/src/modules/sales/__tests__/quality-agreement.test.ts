@@ -10,6 +10,7 @@ import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { addDays, companyToday } from '../../../core/dates';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -88,7 +89,7 @@ beforeAll(async () => {
   }
   await inTx('1', async () => {
     ids.tab = await one(`INSERT INTO master.uoms (code, name) VALUES ('TAB', 'Tablet') RETURNING id`);
-    ids.cat = await one(`INSERT INTO master.item_categories (code, name) VALUES ('FG', 'Finished goods') RETURNING id`);
+    ids.cat = await one(mappedCategorySql('FG', 'Finished goods'));
     for (const [key, code, toll] of [['toll', 'TOLLCO', true], ['city', 'CITY', false]] as const) {
       ids[key] = await one(
         `INSERT INTO master.customers (code, name, ntn, is_toll_customer, status, credit_limit) VALUES ($1, $1, '1234567', $2, 'ACTIVE', 100000) RETURNING id`,

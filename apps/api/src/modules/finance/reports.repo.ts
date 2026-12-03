@@ -79,8 +79,7 @@ export async function inventoryGlBalance(q: Queryable, companyId: string, asOf: 
     SELECT coalesce(sum(l.debit - l.credit), 0)::text AS balance
     FROM fin.journal_entries e JOIN fin.journal_lines l ON l.entry_id = e.id
     WHERE e.company_id = ${companyId} AND e.entry_date <= ${asOf}::date AND e.status IN ('POSTED', 'REVERSED')
-      AND EXISTS (SELECT FROM fin.posting_rules r WHERE r.company_id = e.company_id
-        AND r.account_id = l.account_id AND r.account_role = 'INVENTORY')`);
+      AND fin.is_inventory_account(e.company_id, l.account_id)`);
   return String(rows[0]?.balance ?? '0');
 }
 
@@ -93,26 +92,21 @@ export async function inventoryGlByAccount(q: Queryable, companyId: string, asOf
     LEFT JOIN fin.journal_lines l ON l.account_id = a.id
     LEFT JOIN fin.journal_entries e ON e.id = l.entry_id
     WHERE a.company_id = ${companyId}
-      AND EXISTS (SELECT FROM fin.posting_rules r WHERE r.company_id = a.company_id AND r.account_id = a.id AND r.account_role = 'INVENTORY')
+      AND fin.is_inventory_account(a.company_id, a.id)
     GROUP BY a.id, a.code, a.name ORDER BY a.code`);
   return rows;
 }
 
 /**
- * The inventory account an item category's stock lives on: its own active INVENTORY rule, else the default rule
- * (lowest rule id when several events are mapped). A category mapped to different accounts per event shows as a
- * difference on the reconciliation, for Finance to correct.
+ * The inventory account an item category's stock lives on, on a date (0074): the map row in force that day. A remap
+ * moves the category's whole value by a reclassification journal dated the day it takes effect.
  */
-export async function inventoryAccountOfCategories(q: Queryable, companyId: string, categoryIds: string[]) {
+export async function inventoryAccountOfCategories(q: Queryable, companyId: string, categoryIds: string[], asOf: string) {
   const result = new Map<string, string | null>();
   if (!categoryIds.length) return result;
   const ids = sql.join(categoryIds.map((id) => sql`${id}::bigint`), sql`, `);
   const { rows } = await q.execute<{ categoryId: string; accountId: string | null }>(sql`
-    SELECT c.id::text AS "categoryId", coalesce(
-      (SELECT r.account_id FROM fin.posting_rules r WHERE r.company_id = ${companyId} AND r.account_role = 'INVENTORY'
-         AND r.item_category_id = c.id AND r.is_active ORDER BY r.id LIMIT 1),
-      (SELECT r.account_id FROM fin.posting_rules r WHERE r.company_id = ${companyId} AND r.account_role = 'INVENTORY'
-         AND r.item_category_id IS NULL AND r.is_active ORDER BY r.id LIMIT 1))::text AS "accountId"
+    SELECT c.id::text AS "categoryId", fin.inventory_account_on(${companyId}, c.id, ${asOf}::date)::text AS "accountId"
     FROM unnest(ARRAY[${ids}]) AS c(id)`);
   for (const row of rows) result.set(row.categoryId, row.accountId);
   return result;

@@ -88,6 +88,15 @@ export async function inventoryReportLots(q: Queryable, companyId: string, input
   return rows;
 }
 
+/** Own-stock ledger value of one item category, every movement (what a remap of its inventory account moves; 0074). */
+export async function ownStockValueOfCategory(q: Queryable, companyId: string, categoryId: string): Promise<string> {
+  const { rows } = await q.execute<{ value: string }>(sql`
+    SELECT coalesce(sum(m.value), 0)::numeric(18,2)::text AS value
+    FROM inv.stock_movements m JOIN inv.lots l ON l.id = m.lot_id JOIN master.items i ON i.id = l.item_id
+    WHERE m.company_id = ${companyId} AND l.owner_type = 'OWN' AND i.category_id = ${categoryId}`);
+  return rows[0]?.value ?? '0.00';
+}
+
 /** Own-stock ledger value per item category on a date (for the inventory-to-GL reconciliation per account). */
 export async function ownStockValueByCategory(q: Queryable, companyId: string, to: string) {
   const { rows } = await q.execute<{ categoryId: string; value: string }>(sql`

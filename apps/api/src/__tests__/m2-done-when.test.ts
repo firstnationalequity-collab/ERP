@@ -36,6 +36,7 @@ import {
   type PostedMovement,
 } from '../engines/inventory';
 import { postStockJournal, reverseStockJournal, type JournalEntry, type StockPosting } from '../engines/posting';
+import { mappedCategorySql } from '../test/inventory-accounts';
 
 const client = new pg.Client({ connectionString: databaseUrl });
 const ids: Record<string, string> = {};
@@ -173,9 +174,9 @@ beforeAll(async () => {
   for (const { id, code } of await q<{ id: string; code: string }>(`SELECT id, code FROM fin.accounts`)) acct[code] = id;
   await inTx('1', async () => {
     ids.uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.rmCategory = await one(`INSERT INTO master.item_categories (code, name) VALUES ('RM', 'Raw material') RETURNING id`);
-    ids.apiCategory = await one(`INSERT INTO master.item_categories (code, name) VALUES ('API', 'Active ingredient') RETURNING id`);
-    ids.fgCategory = await one(`INSERT INTO master.item_categories (code, name) VALUES ('FG', 'Finished goods') RETURNING id`);
+    ids.rmCategory = await one(mappedCategorySql('RM', 'Raw material'));
+    ids.apiCategory = await one(`INSERT INTO master.item_categories (code, name) VALUES ('API', 'Active ingredient') RETURNING id`); // mapped to 1315 below
+    ids.fgCategory = await one(mappedCategorySql('FG', 'Finished goods'));
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);
     ids.loc1 = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'A1', 'Rack A1') RETURNING id`, [wh]);
     ids.loc2 = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'A2', 'Rack A2') RETURNING id`, [wh]);
@@ -206,13 +207,9 @@ beforeAll(async () => {
     });
   }
   await inTx(fm, async () => {
-    // API stock on its own account for every event that touches inventory (Finance adds such category rules).
+    // API stock on its own account for every event that touches inventory (0074: Finance maps the category).
     acct['1315'] = await one(`INSERT INTO fin.accounts (code, name, type, parent_id) VALUES ('1315', 'Stock - API', 'ASSET', $1) RETURNING id`, [acct['1300']]);
-    for (const { event } of await q<{ event: string }>(`SELECT DISTINCT event FROM fin.posting_rules WHERE account_role = 'INVENTORY'`)) {
-      await client.query(`INSERT INTO fin.posting_rules (event, account_role, item_category_id, account_id) VALUES ($1, 'INVENTORY', $2, $3)`, [
-        event, ids.apiCategory, acct['1315'],
-      ]);
-    }
+    await client.query(`INSERT INTO fin.inventory_account_map (item_category_id, account_id) VALUES ($1, $2)`, [ids.apiCategory, acct['1315']]);
   });
   ids.releasedOwnFg = (await batchReleaseFixture({ locationId: ids.loc1!, quantity: '1000', value: '3000.00', batchSequence: 1 })).lotId;
 });

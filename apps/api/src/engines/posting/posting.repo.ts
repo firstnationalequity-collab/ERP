@@ -80,7 +80,36 @@ export async function entriesOfSource(q: Queryable, companyId: string, sourceTyp
     .orderBy(asc(journalEntries.id));
 }
 
-/** Every account a posting rule (active or not, any event) maps to a role: e.g. the INVENTORY accounts. */
+/**
+ * The inventory account in force for an item category (0074: the latest fin.inventory_account_map row) and the day a
+ * remap took effect. Takes the category's shared advisory lock first, so a remap (exclusive lock) waits for stock
+ * journals in flight and later ones see the new account.
+ */
+export async function inventoryAccountOf(
+  tx: Tx,
+  companyId: string,
+  itemCategoryId: string,
+): Promise<{ accountId: string; effectiveDate: string | null } | undefined> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(74, ${itemCategoryId}::bigint::int)`);
+  const { rows } = await tx.execute<{ accountId: string; effectiveDate: string | null }>(sql`
+    SELECT account_id::text AS "accountId", effective_date::text AS "effectiveDate" FROM fin.inventory_account_map
+     WHERE company_id = ${companyId} AND item_category_id = ${itemCategoryId} ORDER BY id DESC LIMIT 1`);
+  return rows[0];
+}
+
+/** The exclusive per-category lock a remap holds while it values the category's stock (see inventoryAccountOf). */
+export async function lockInventoryCategory(tx: Tx, itemCategoryId: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(74, ${itemCategoryId}::bigint::int)`);
+}
+
+/** Every inventory control account (fin.is_inventory_account: mapped to a category, or an INVENTORY posting rule). */
+export async function inventoryAccounts(q: Queryable, companyId: string): Promise<Set<string>> {
+  const { rows } = await q.execute<{ id: string }>(sql`
+    SELECT a.id::text AS id FROM fin.accounts a WHERE a.company_id = ${companyId} AND fin.is_inventory_account(a.company_id, a.id)`);
+  return new Set(rows.map((r) => r.id));
+}
+
+/** Every account a posting rule (active or not, any event) maps to a role. */
 export async function accountsOfRole(q: Queryable, companyId: string, role: AccountRole): Promise<Set<string>> {
   const rows = await q
     .selectDistinct({ accountId: postingRules.accountId })

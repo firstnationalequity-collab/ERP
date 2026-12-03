@@ -11,6 +11,7 @@ import { addDays, companyToday } from '../../../core/dates';
 import { arProductFixture, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { creditFigures } from '../orders.service';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -99,7 +100,7 @@ beforeAll(async () => {
   await inTx('1', async () => {
     ids.tab = await one(`INSERT INTO master.uoms (code, name) VALUES ('TAB', 'Tablet') RETURNING id`);
     ids.kg = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.cat = await one(`INSERT INTO master.item_categories (code, name) VALUES ('FG', 'Finished goods') RETURNING id`);
+    ids.cat = await one(mappedCategorySql('FG', 'Finished goods'));
     for (const [key, code, status, limit] of [
       ['cust', 'CITY', 'ACTIVE', '100000'],
       ['cust2', 'METRO', 'ACTIVE', '50000'],

@@ -21,6 +21,7 @@ import { moveLotForTest } from '../../../test/lot-fixtures';
 import { runLotDateSweep } from '../../../jobs/lot-dates.job';
 import { QcLotMoves } from '../../qc/samples.service';
 import { QaLotMoves } from '../lots.service';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -136,7 +137,7 @@ beforeAll(async () => {
   }
   await inTx('1', async () => {
     ids.uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.category = await one(`INSERT INTO master.item_categories (code, name) VALUES ('RM', 'Raw material') RETURNING id`);
+    ids.category = await one(mappedCategorySql('RM', 'Raw material'));
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MS', 'Main store') RETURNING id`);
     ids.loc1 = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'A1', 'Bay A1') RETURNING id`, [wh]);
   });

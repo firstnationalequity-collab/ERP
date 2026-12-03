@@ -182,6 +182,9 @@ export async function getPostingRule(auth: AuthContext, id: string): Promise<Pos
 }
 
 export async function createPostingRule(auth: AuthContext, input: CreatePostingRuleRequest): Promise<PostingRuleDto> {
+  if (input.accountRole === 'INVENTORY' || input.event === 'INVENTORY_RECLASS') {
+    throw new AppError('VALIDATION_FAILED', 'Inventory accounts are mapped per item category under Finance → Inventory accounts (0074), not by posting rules', { field: 'accountRole' });
+  }
   if (!PostingEventRoles[input.event].includes(input.accountRole)) {
     throw new AppError('VALIDATION_FAILED', `${input.event} does not use the account role ${input.accountRole}`, { field: 'accountRole' });
   }
