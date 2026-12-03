@@ -1,6 +1,6 @@
 # Progress
 
-Current milestone: **M6 — Production** (in progress)
+Current milestone: **M6 — Production** (task 8 open) and **M7 — QA & Dispatch** (built by Codex, under review)
 
 | Milestone | Status | Started | Finished | Notes |
 | --- | --- | --- | --- | --- |
@@ -9,14 +9,14 @@ Current milestone: **M6 — Production** (in progress)
 | M3 Procurement | Done | 25-11-2026 | 27-11-2026 | Tasks 1–6 + owner answers (0022–0033); check-rules fixes; CI run 45948188562 green on `900b052`; tag `m3` |
 | M4 QC | Done | 27-11-2026 | 30-11-2026 | Tasks 1–6 (0034–0042), owner corrections in; expired lots → REJECTED (0042); Done-when tested; /check-rules clean after fixes; CI green on `fe6a2d4`; tag `m4` |
 | M5 Sales | Done | 30-11-2026 | 01-12-2026 | Task 1 lot date correction (0043); task 2 price lists by date (0044); 2b price list approval + MRP cap (0045); test clock (0046); task 3 quotations (0047); 3b formula cost + below-cost step (0048); task 4 sales orders + credit hold (0049); owner fixes: lot cost incl. landed cost, credit-hold release exposure (0050); task 5 quality-agreement block (0051); task 6: Done-when test, demo/M5.md, /check-rules clean after fixes; CI green on `b6788d8`; tag `m5` |
-| M6 Production | In progress | 01-12-2026 | | Fixed test date; tasks 1–5 orders, requirement, release, issue / return, stages + line clearance + resource hours, output / yield (0052–0057); owner FG expiry in months (0058); task 6 cost rates + batch close (0059); owner toll supplier per line (0053), DISPENSING_NOT_VERIFIED (0056) |
-| M7 QA & Dispatch | Not started | | | |
-| M8 Finance & FBR | Not started | | | |
+| M6 Production | In progress | 01-12-2026 | | Fixed test date; tasks 1–5 orders, requirement, release, issue / return, stages + line clearance + resource hours, output / yield (0052–0057); owner FG expiry in months (0058); task 6 cost rates + batch close (0059); owner toll supplier per line (0053), DISPENSING_NOT_VERIFIED (0056); Codex PR #1 task 7 tests, PR #2 task 7b BMR PDF (0060); task 8 open |
+| M7 QA & Dispatch | Built, in review | 01-12-2026 | | Codex PR #3 part A deviations + QA release (0061), PR #4 part B delivery orders, dispatch, returns (0062); review 03-12 |
+| M8 Finance & FBR | Built, not reviewed | 02-12-2026 | | Codex PRs #5 AR (0063), #6 reports + period close (0064), #7 FBR (0065) merged by the owner; not yet reviewed against CLAUDE.md |
 | M9 Dashboard & traceability | Not started | | | |
 | M10 Hardening & staging | Not started | | | |
 | M11 UAT & go-live | Not started | | | |
 
-## Handoff (01-12-2026, M6 in progress: tasks 1–6 done, task 7 next)
+## Handoff (03-12-2026, Codex PRs #1–#4 recorded; review of #1–#4 in progress)
 
 **State:** We work on `main`, one commit per task, pushed. API tests need the Docker DB (`docker compose up -d`). `pnpm typecheck` clean; 923 tests green after M6 task 6 (862 API, 31 web, 30 shared). Task details: `docs/progress-log.md`.
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
@@ -30,11 +30,15 @@ Current milestone: **M6 — Production** (in progress)
 - [x] 4. Stages, line clearance, resource hours (0056): production lines master (`master.production_line.manage`, PM); routing on the formula version (`PUT /master/formulas/:id/stages`, copied to new versions); release needs it (ROUTING_REQUIRED) and copies `prod.batch_stages`. `/prod/orders/:id/stages/:stageId/clearances` (prod.stage.sign, PERFORMED) → `/clearances/:id/verify|reject` (IPQA `qa.line_clearance.verify`, other user); `/stages/:stageId/sign` in order (STAGE_OUT_OF_ORDER, LINE_CLEARANCE_NOT_VERIFIED, IPC_NOTES_REQUIRED) with line + machine / labour hours. Owner 01-12: DISPENSING_NOT_VERIFIED (service + DB `prod.assert_dispensing_verified()`). Batch drawer "Stages" panel; Masters → Production lines.
 - [x] 5. Output / yield doer + checker (0057): yield range on the formula version (release needs it, YIELD_RANGE_REQUIRED). `POST /prod/orders/:id/outputs` (prod.stage.sign, PERFORMED; all stages signed, DISPENSING_NOT_VERIFIED, SHELF_LIFE_REQUIRED) → `/outputs/:id/verify` (prod.output.verify, other user: FG lot = batch no in QUARANTINE at the provisional value, OUTPUT + FG_OUTPUT, QC sample request) or `/reject`. Toll: customer's lot, zero value. Batch drawer "Output and yield"; formula editor yield range. Tests `modules/production/__tests__/output.test.ts`.
 - [x] 6. Cost rates per line + batch close (0059): `fin.cost_rates` (Finance Manager, `fin.cost_rate.manage`; Finance → Cost rates), costed at the rates in force on the close date. `POST /prod/orders/:id/close` (Supervisor) opens BATCH_CLOSE; the Production Manager approves in My approvals → CONVERSION_ABSORB, FG_COST_ADJUSTMENT (or PRODUCTION_VARIANCE 5500 when the lot is empty), toll: TOLL_BATCH_COST 5600 (owner 01-12), reservations freed, `prod.batch_closes`, AWAITING_QA, WIP = 0 (service + DB). YIELD_OUT_OF_RANGE blocks close until M7. Batch drawer "Batch close". Owner 01-12: FG shelf life in months, expiry = last day of (mfg month + months − 1) (0058). Tests `close.test.ts`, `output.test.ts`.
-- [ ] 7. FG lots and QC: tests on the 0042 guard (QC cannot approve / reject FG; not dispatchable while UNDER_TEST).
-- [ ] 7b. BMR PDF (owner 01-12): from recorded data, SHA-256 like the CoA, new version if data changes before QA release; QA reviews in M7.
+- [x] 7. (Codex PR #1) FG lot guard tests: QC cannot approve / reject UNDER_TEST FG (service + DB); dispatch LOT_NOT_RELEASED / BATCH_NOT_CLOSED; only QA releases.
+- [x] 7b. (Codex PR #2, 0060) BMR PDF: `prod.batch_records` versions (reason to regenerate, frozen after a QA decision), SHA-256 / FILE_INTEGRITY_FAILED, assay + water snapshot on lot plans; `POST|GET /prod/orders/:id/bmr`, Batch record panel.
 - [ ] 8. Done-when test, demo/M6.md, /check-rules.
 
-**Carried to M7** (build-plan M7): QA release conditions in the DB (every test reviewed and passed, no open OOS, batch closed for production lots); 0042 lists those moves by key only. Widen `qa.lot_rejections` to HOLD → REJECTED.
+**M7 (Codex):**
+- [x] A. (PR #3, 0061) Deviations OPEN → UNDER_REVIEW → CLOSED (QA Manager conclusion); QA release / reject of FG lots and re-release of return lots with the DB release checklist (passing reviewed QC, no open OOS, batch closed, deviations closed, CURRENT BMR, signer separation); out-of-range yield closes only with a closed yield deviation. QA → Deviations, Batch release.
+- [x] B. (PR #4, 0062) Delivery orders from SOs, FEFO pick by scan (override reason), signed dispatch (Warehouse Manager, `fg.gatepass.approve`, picker ≠ dispatcher, Idempotency-Key), delivery note PDF, customer returns into HOLD lots. Rule 2 wording changed (PENDING OWNER).
+- [ ] Review of PRs #1–#4 against CLAUDE.md (03-12): esign change, rewritten tests, rule 2 in service + DB, DB release checks, glEqualsLedger. Then M6 task 8 and the M7 Done-when test + demo check.
+- Not in PRs #3–#4 (build plan M7): check gate pass / proof of delivery and "dispatch creates the sales invoice draft" (may be in M8 PR #5).
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
 
