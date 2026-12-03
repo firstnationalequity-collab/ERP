@@ -4,7 +4,8 @@
 // Correction (owner 2026-11-27; 0040): re-issue a certificate as the next version with a reason and an e-signature; the
 // previous version is marked SUPERSEDED and stays downloadable.
 import { useState } from 'react';
-import { App, Button, Table, Typography } from 'antd';
+import { useDocumentId } from '../../lib/useDocumentId';
+import { Alert, App, Button, Descriptions, Modal, Table, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CoaCandidateDto, CoaDto } from '@albert/shared';
 import { api, apiBlob, errorText } from '../../api/client';
@@ -21,6 +22,8 @@ export function CoaPage() {
   const { can } = useAuth();
   const { message } = App.useApp();
   const qc = useQueryClient();
+  const [docId, setDocId] = useDocumentId();
+  const selected = useQuery({ queryKey: [...queryKey, docId], enabled: !!docId, queryFn: () => api<CoaDto>(`/qc/coas/${docId}`) });
   const [issuing, setIssuing] = useState<CoaCandidateDto | null>(null);
   const [reissuing, setReissuing] = useState<CoaDto | null>(null);
   const issuer = can('qc.coa.issue');
@@ -89,6 +92,15 @@ export function CoaPage() {
           </>
         )}
       />
+      <Modal open={!!docId} title={selected.data?.docNo ?? 'Certificate of analysis'} onCancel={() => setDocId(null)}
+        footer={selected.data && <Button onClick={() => void openPdf(selected.data!)}>Open certificate PDF</Button>}>
+        {selected.isError && <Alert showIcon type="error" message={errorText(selected.error)} />}
+        {selected.data && <Descriptions column={1} items={[
+          { key: 'lot', label: 'Lot', children: selected.data.lotNo },
+          { key: 'version', label: 'Version', children: selected.data.version },
+          { key: 'status', label: 'Status', children: <StatusTag status={selected.data.status} /> },
+        ]} />}
+      </Modal>
       <ESignModal
         open={issuing !== null}
         title={issuing ? `Issue certificate for lot ${issuing.lotNo}` : 'Issue certificate'}

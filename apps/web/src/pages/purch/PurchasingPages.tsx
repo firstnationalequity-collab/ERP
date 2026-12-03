@@ -1,6 +1,7 @@
 // Procurement (M3 task 2): purchase requisitions (no approval, owner Q6) and purchase orders (approval matrix in
 // "My approvals"; AVL block for GMP materials). A PO converts at Finance's rate on its date when submitted.
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Select, Space, Table, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
@@ -334,7 +335,7 @@ export function PurchaseOrdersPage() {
   const { can } = useAuth();
   const qc = useQueryClient();
   const [editing, setEditing] = useState<PoDto | 'new' | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   const refresh = () => qc.invalidateQueries({ queryKey: poKey });
   return (
     <>

@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { MenuProps } from 'antd';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { GlobalDocumentSearch } from './GlobalDocumentSearch';
 import { selectedMenuPath, visibleMenu } from './menu';
 
 /** Inbox count for the badge; refreshed every minute. */
@@ -61,7 +62,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
       </Layout.Sider>
       <Layout>
         <Layout.Header style={{ background: '#fff', padding: '0 16px', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', borderBottom: '1px solid #f0f0f0' }}>
-          <Space size="large">
+          <Space size="middle">
+            <GlobalDocumentSearch />
             {can('core.approval.inbox') && (
               <Link to="/approvals" aria-label={`${count} approvals waiting`}>
                 <Badge count={count} size="small">

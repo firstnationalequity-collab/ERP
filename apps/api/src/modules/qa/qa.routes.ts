@@ -36,6 +36,9 @@ const deviationFilter = z.object({ orderId: z.string().regex(/^\d+$/).optional()
 r.get('/deviations', VIEW, asyncHandler(async (req, res) => {
   res.json(await deviations.listDeviations(authOf(req), deviationFilter.parse(req.query).orderId));
 }));
+r.get('/deviations/:id', VIEW, asyncHandler(async (req, res) => {
+  res.json(await deviations.getDeviation(authOf(req), idOf(req)));
+}));
 r.post('/deviations', requirePermission(deviations.MANAGE_DEVIATION), once, asyncHandler(async (req, res) => {
   res.status(201).json(await deviations.raiseDeviation(authOf(req), RaiseDeviationRequest.parse(req.body)));
 }));

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Descriptions, Form, Input, Modal, Select, Space, Table } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DeviationCategory, RaiseDeviationRequest, ReviewDeviationRequest, type BatchStagesDto, type DeviationDto, type Page, type ProductionOrderDto, type ProductionOutputsDto, type ProductionRequirementDto } from '@albert/shared';
@@ -9,7 +10,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { StatusTag } from '../../components/StatusTag';
 
 export function DeviationsPage() {
-  const [active, setActive] = useState<DeviationDto | null>(null);
+  const [activeId, setActiveId] = useDocumentId();
   const [editing, setEditing] = useState<'raise' | 'review' | null>(null);
   const [closing, setClosing] = useState<DeviationDto | null>(null);
   const [form] = Form.useForm();
@@ -19,6 +20,8 @@ export function DeviationsPage() {
   const qc = useQueryClient();
   const queryKey = ['qa', 'deviations'];
   const rows = useQuery({ queryKey, queryFn: () => api<DeviationDto[]>('/qa/deviations') });
+  const detail = useQuery({ queryKey: [...queryKey, activeId], enabled: !!activeId, queryFn: () => api<DeviationDto>(`/qa/deviations/${activeId}`) });
+  const active = detail.data ?? null;
   const batches = useQuery({
     queryKey: ['prod', 'orders', 'deviation-picker'],
     queryFn: () => api<Page<ProductionOrderDto>>('/prod/orders?pageSize=200'),
@@ -48,7 +51,7 @@ export function DeviationsPage() {
   }
   const action = async (url: string, body: object) => {
     const row = await api<DeviationDto>(url, { method: 'POST', body, idempotencyKey: newIdempotencyKey() });
-    setActive(row);
+    setActiveId(row.id);
     await qc.invalidateQueries({ queryKey: ['qa'] });
   };
   return (
@@ -61,15 +64,16 @@ export function DeviationsPage() {
         { title: 'Batch', dataIndex: 'batchNo' },
         { title: 'Category', dataIndex: 'category' },
         { title: 'Status', render: (_, row) => <StatusTag status={row.status} /> },
-        { title: 'Action', render: (_, row) => <Button onClick={() => setActive(row)}>Open</Button> },
+        { title: 'Action', render: (_, row) => <Button onClick={() => setActiveId(row.id)}>Open</Button> },
       ]} />
-      <Modal open={active !== null && editing === null && closing === null} title={active?.docNo}
-        onCancel={() => setActive(null)} footer={active && <Space>
+      <Modal open={!!activeId && editing === null && closing === null} title={active?.docNo}
+        onCancel={() => setActiveId(null)} footer={active && <Space>
           {active.status === 'OPEN' && can('qa.deviation.manage') && <Button onClick={() => { form.resetFields(); setEditing('review'); }}>Review</Button>}
           {active.status === 'UNDER_REVIEW' && can('qa.deviation.close') && (
             <Button type="primary" disabled={active.createdBy === user?.id} onClick={() => setClosing(active)}>Close deviation</Button>
           )}
         </Space>}>
+        {detail.isError && <Alert showIcon type="error" message={errorText(detail.error)} />}
         {active && <Descriptions column={1} size="small" items={[
           { key: 'batch', label: 'Batch', children: active.batchNo },
           { key: 'status', label: 'Status', children: <StatusTag status={active.status} /> },

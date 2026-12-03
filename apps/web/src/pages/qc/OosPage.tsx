@@ -3,6 +3,7 @@
 // The QC Manager (qc.oos.close), never the analyst who entered the failed result, closes it with an e-signature:
 // INVALIDATED (assignable cause: category + description; a re-test is then allowed) or CONFIRMED (the failure stands).
 import { useState } from 'react';
+import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Descriptions, Drawer, Input, Radio, Select, Space, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { OosCauseCategory, type OosDto, type OosOutcome } from '@albert/shared';
@@ -17,7 +18,7 @@ const queryKey = ['qc', 'oos'];
 const label = (s: string) => s.replace(/_/g, ' ');
 
 export function OosPage() {
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useDocumentId();
   return (
     <>
       <PageHeader title="OOS investigations">
