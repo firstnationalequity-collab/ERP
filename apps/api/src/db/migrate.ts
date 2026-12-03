@@ -64,14 +64,4 @@ export async function migrate(connectionString = databaseUrl): Promise<string[]>
   }
   return applied;
 }
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  migrate()
-    .then((applied) => {
-      console.log(applied.length ? `Applied: ${applied.join(', ')}` : 'Database is up to date');
-    })
-    .catch((err: unknown) => {
-      console.error(err);
-      process.exit(1);
-    });
-}
+// Command line: db/migrate-cli.ts (kept apart so that importing this module, e.g. for /ready, never migrates).

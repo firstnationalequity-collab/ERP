@@ -14,6 +14,8 @@
     "db:migrate": "pnpm --filter @albert/api db:migrate",
     "db:seed": "pnpm --filter @albert/api db:seed",
     "db:seed:dev": "pnpm --filter @albert/api db:seed:dev",
-    "db:seed:demo-data": "pnpm --filter @albert/api db:seed:demo-data"
+    "db:seed:demo-data": "pnpm --filter @albert/api db:seed:demo-data",
+    "db:seed:reference": "pnpm --filter @albert/api db:seed:reference",
+    "bootstrap:admin": "pnpm --filter @albert/api bootstrap:admin"
   }
 }
