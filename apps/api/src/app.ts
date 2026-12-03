@@ -1,11 +1,11 @@
 import express from 'express';
-import helmet from 'helmet';
-import cors from 'cors';
 import cookieParser from 'cookie-parser';
-import { pinoHttp } from 'pino-http';
 import { env } from './config/env';
-import { logger } from './core/logger';
+import { httpLogger } from './core/logger';
 import { errorHandler, notFound } from './core/errors';
+import { apiCors, apiHelmet } from './core/http-security';
+import { apiRateLimit } from './core/rate-limit';
+import { healthRouter, type ReadinessDeps } from './core/health';
 import { authRouter } from './core/auth/auth.routes';
 import { authenticate, requireCurrentPassword } from './core/auth/middleware';
 import { accessRouter } from './core/access/access.routes';
@@ -23,19 +23,28 @@ import { traceRouter } from './modules/management/trace.routes';
 import { dashboardRouter } from './modules/management/dashboard.routes';
 import { productionRouter } from './modules/production/production.routes';
 
-export function createApp(): express.Express {
+export interface AppOptions {
+  /** Tests: allowed CORS origins (default CORS_ORIGIN). */
+  corsOrigins?: readonly string[];
+  /** Tests: readiness inputs (default: pg-boss state of this process). */
+  readiness?: ReadinessDeps;
+}
+
+export function createApp(opts: AppOptions = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  app.use(helmet());
-  app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
-  app.use(express.json({ limit: '1mb' }));
+  // Behind nginx the client IP comes from X-Forwarded-For (rate limits, auth events); never trusted otherwise.
+  app.set('trust proxy', env.TRUST_PROXY_HOPS);
+  app.use(httpLogger);
+  app.use(apiHelmet());
+  app.use(apiCors(opts.corsOrigins));
+  app.use(express.json({ limit: env.BODY_LIMIT }));
+  app.use(express.urlencoded({ extended: false, limit: env.BODY_LIMIT }));
   app.use(cookieParser());
-  app.use(pinoHttp({ logger }));
 
   const api = express.Router();
-  api.get('/health', (_req, res) => {
-    res.json({ status: 'ok', time: new Date().toISOString() });
-  });
+  api.use(healthRouter(opts.readiness));
+  api.use(apiRateLimit);
 
   // Public auth endpoints (login/refresh/logout) and the password-change path.
   api.use('/core/auth', authRouter);

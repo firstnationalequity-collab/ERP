@@ -14,6 +14,7 @@ import { registerFailedPassword, txContext, type AuthContext, type RequestMeta }
 import * as authRepo from '../auth/auth.repo';
 import type { UserRow } from '../auth/auth.repo';
 import { verifyPassword } from '../auth/password';
+import { assertPasswordAttemptAllowed } from '../rate-limit';
 
 export const PROOF_TTL_MS = 2 * 60 * 1000;
 
@@ -108,6 +109,8 @@ async function checkPassword(
 
 /** Re-verify the signed-in user's password for an e-signature. */
 export async function verifySignature(auth: AuthContext, input: ESignRequest, meta: RequestMeta, subject: string | null = null): Promise<SignatureProof> {
+  // Rate limit (M10): every e-signature action passes here, per IP and per signer, before the password is checked.
+  assertPasswordAttemptAllowed('esign', meta.ip, auth.username);
   const outcome = await withTransaction(txContext(auth, 'e-signature check'), async (tx): Promise<Outcome> => {
     const user = await authRepo.findUserById(tx, auth.userId, true);
     if (!user || !user.isActive || user.isSystem) {
@@ -125,6 +128,7 @@ export async function verifySignature(auth: AuthContext, input: ESignRequest, me
  * `subject` binds the proof to what is witnessed (a disposal: disposalSubject()); the consumer compares it.
  */
 export async function verifyWitness(auth: AuthContext, input: WitnessSignRequest, meta: RequestMeta, subject: string | null = null): Promise<SignatureProof> {
+  assertPasswordAttemptAllowed('esign', meta.ip, input.username);
   const outcome = await withTransaction(txContext(auth, 'witness signature check'), async (tx): Promise<Outcome> => {
     const [user] = await tx
       .select()

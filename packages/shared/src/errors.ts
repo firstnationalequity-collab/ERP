@@ -192,6 +192,12 @@ export const ErrorCodes = [
   'FILLER_INSUFFICIENT',
   'OPEN_DEVIATION',
   'DUPLICATE_REQUEST',
+  /** Too many requests or password attempts from this IP / for this username; details.retryAfterSeconds (429). */
+  'RATE_LIMITED',
+  /** The request body is larger than the configured limit (413). */
+  'PAYLOAD_TOO_LARGE',
+  /** The request body is not valid JSON (400). */
+  'MALFORMED_BODY',
   'INTERNAL_ERROR',
 ] as const;
 export type ErrorCode = (typeof ErrorCodes)[number];

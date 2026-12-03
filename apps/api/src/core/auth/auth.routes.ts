@@ -5,14 +5,20 @@ import { ChangePasswordRequest, LoginRequest, type LoginResponse } from '@albert
 import { env } from '../../config/env';
 import * as auth from './auth.service';
 import { asyncHandler, authenticate, authOf, requestMeta } from './middleware';
+import { assertPasswordAttemptAllowed, loginRateLimit } from '../rate-limit';
 
 export const REFRESH_COOKIE = 'albert_rt';
 const COOKIE_PATH = '/api/v1/core/auth';
 
 function cookieOptions(expires?: Date): CookieOptions {
+  return refreshCookieOptions(env.NODE_ENV === 'production', expires);
+}
+
+/** The refresh cookie: httpOnly, SameSite=Strict, scoped to the auth path; Secure (HTTPS only) in production. */
+export function refreshCookieOptions(production: boolean, expires?: Date): CookieOptions {
   return {
     httpOnly: true,
-    secure: env.NODE_ENV === 'production',
+    secure: production,
     sameSite: 'strict',
     path: COOKIE_PATH,
     ...(expires ? { expires } : {}),
@@ -39,6 +45,7 @@ export const authRouter = Router();
 
 authRouter.post(
   '/login',
+  loginRateLimit,
   asyncHandler(async (req, res) => {
     const input = LoginRequest.parse(req.body);
     sendTokens(res, await auth.login(input, requestMeta(req)));
@@ -80,6 +87,8 @@ authRouter.post(
   authenticate,
   asyncHandler(async (req, res) => {
     const input = ChangePasswordRequest.parse(req.body);
+    // The current password is re-checked: counted like an e-signature attempt.
+    assertPasswordAttemptAllowed('esign', req.ip ?? null, authOf(req).username);
     await auth.changePassword(authOf(req), input, requestMeta(req));
     res.status(204).end();
   }),
