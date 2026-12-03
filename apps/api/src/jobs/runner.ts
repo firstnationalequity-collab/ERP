@@ -16,6 +16,9 @@ export async function startJobs(): Promise<void> {
   if (boss) return;
   const b = new PgBoss({ connectionString: databaseUrl, schema: 'pgboss' });
   b.on('error', (err) => logger.error({ err }, 'pg-boss error'));
+  b.on('stopped', () => {
+    if (boss === b) boss = null;
+  });
   await b.start();
   await b.createQueue(NIGHTLY_QUEUE);
   await b.schedule(NIGHTLY_QUEUE, NIGHTLY_CRON, {}, { tz: env.COMPANY_TIMEZONE });
@@ -34,4 +37,9 @@ export async function stopJobs(): Promise<void> {
   const b = boss;
   boss = null;
   await b.stop({ graceful: true });
+}
+
+/** For /ready: pg-boss was started by this process and has not been stopped. */
+export function jobsRunning(): boolean {
+  return boss !== null;
 }

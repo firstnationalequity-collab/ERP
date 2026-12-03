@@ -128,6 +128,13 @@ export async function updateUom(tx: Tx, id: string, v: Partial<typeof uoms.$infe
 export async function listCategories(q: Queryable, where: SQL | undefined, p: Paging) {
   return q.select().from(itemCategories).where(where).orderBy(asc(itemCategories.code)).limit(p.limit).offset(p.offset);
 }
+export async function allCategories(q: Queryable, companyId: string) {
+  return q
+    .select({ id: itemCategories.id, code: itemCategories.code, name: itemCategories.name, isActive: itemCategories.isActive })
+    .from(itemCategories)
+    .where(eq(itemCategories.companyId, companyId))
+    .orderBy(itemCategories.code);
+}
 export async function findCategory(q: Queryable, companyId: string, id: string): Promise<CategoryRow | undefined> {
   const [row] = await q.select().from(itemCategories).where(and(eq(itemCategories.companyId, companyId), eq(itemCategories.id, id)));
   return row;

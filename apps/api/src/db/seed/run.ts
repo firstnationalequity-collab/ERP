@@ -116,6 +116,13 @@ for (const [department, role] of Object.entries(requisitionAuthorities) as [Requ
 export interface SeedOptions {
   nodeEnv: 'development' | 'test' | 'production';
   initialAdminPassword?: string;
+  /**
+   * Reference data only (M10, `seed-reference`): permissions, roles, number series, approval rules, the
+   * placeholder chart / posting rules / tax codes and landed-cost types. No user is created and no password is
+   * read; the first admin comes from the one-time `bootstrap-admin` command. Company settings need no rows:
+   * every setting has its default in code (core/settings).
+   */
+  referenceOnly?: boolean;
 }
 
 export interface SeedReport extends FinanceSeedReport {
@@ -134,7 +141,10 @@ export interface SeedReport extends FinanceSeedReport {
 }
 
 export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
-  if (opts.nodeEnv === 'production' && !opts.initialAdminPassword) {
+  if (opts.referenceOnly && opts.initialAdminPassword) {
+    throw new Error('Seed refused: the reference seed creates no user; use bootstrap-admin for the first admin');
+  }
+  if (opts.nodeEnv === 'production' && !opts.referenceOnly && !opts.initialAdminPassword) {
     throw new Error('Seed refused: INITIAL_ADMIN_PASSWORD must be set in production');
   }
   // Check the policy before touching the database, so a bad password fails fast.
@@ -161,7 +171,8 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
     await createMissingApprovalRules(tx, report);
     await seedFinance(tx, report);
     report.landedCostTypesCreated = await seedLandedCostTypes(tx);
-    await createFirstAdmin(tx, opts.initialAdminPassword, report);
+    if (opts.referenceOnly) report.adminSkipped = 'reference data only';
+    else await createFirstAdmin(tx, opts.initialAdminPassword, report);
     return report;
   });
 }
@@ -327,7 +338,15 @@ async function createFirstAdmin(tx: Tx, password: string | undefined, report: Se
     report.adminSkipped = 'INITIAL_ADMIN_PASSWORD not set';
     return;
   }
+  await insertFirstAdmin(tx, password);
+  report.adminCreated = true;
+}
 
+/**
+ * The first admin: username "admin", System Admin role only, forced password change at first login.
+ * Used by the development seed and by the one-time production bootstrap (seed/bootstrap-admin.ts).
+ */
+export async function insertFirstAdmin(tx: Tx, password: string): Promise<string> {
   const [adminRole] = await tx.select({ id: roles.id }).from(roles).where(eq(roles.code, 'SYSTEM_ADMIN'));
   if (!adminRole) throw new Error('Seed: SYSTEM_ADMIN role missing');
 
@@ -340,7 +359,7 @@ async function createFirstAdmin(tx: Tx, password: string | undefined, report: Se
   await tx.insert(userCredentials).values({ userId: admin.id, passwordHash: await hashPassword(password) });
   await tx.update(users).set({ passwordChangedAt: new Date() }).where(eq(users.id, admin.id));
   await tx.insert(userRoles).values({ userId: admin.id, roleId: adminRole.id });
-  report.adminCreated = true;
+  return admin.id;
 }
 
 /** For tests and reports: the permission keys a role currently holds. */

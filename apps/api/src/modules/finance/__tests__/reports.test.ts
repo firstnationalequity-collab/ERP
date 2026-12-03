@@ -3,13 +3,17 @@ import { beforeAll, expect, it } from 'vitest';
 import type { FinanceReport, FinanceReportResult, FiscalPeriodDto, PeriodCloseBlocker } from '@albert/shared';
 import { companyToday } from '../../../core/dates';
 import { runSeed } from '../../../db/seed/run';
-import { arCustomer, arDelivery, arGet, arPost, arProductFixture, assertArOk, postArFixtureInvoice, type ArProductFixture } from '../../../test/ar-delivery-fixtures';
+import { arCustomer, arDelivery, arGet, arPost, arProductFixture, arSign, assertArOk, postArFixtureInvoice, type ArProductFixture } from '../../../test/ar-delivery-fixtures';
+import { glEqualsLedger } from '../../../test/gl-ledger';
+import { sql } from 'drizzle-orm';
+import { systemContext, withTransaction } from '../../../db/client';
 
 const today = companyToday();
 let product: ArProductFixture;
 let invoiceId: string;
 let periodPath: string;
 let batchBlocker: PeriodCloseBlocker | undefined;
+const drafts: Record<'sales' | 'receipt' | 'journal', string> = { sales: '', receipt: '', journal: '' };
 
 async function closeBlockers() {
   const response = await arGet('fm', `${periodPath}/checklist`);
@@ -89,6 +93,12 @@ it('reconciles the historical stock ledger to the inventory control account, eve
   expect(value('stock')).toBe(value('gl'));
   expect(value('difference')).toBe('0.00');
   expect(new Decimal(value('stock')!).gt(0)).toBe(true);
+  // Per inventory account (review 03-12-2026): every mapped account's stock equals its GL balance.
+  const perAccount = valuation.rows.filter((row) => row.key.startsWith('account:') && row.key.endsWith(':difference'));
+  expect(perAccount.length).toBeGreaterThan(0);
+  expect(perAccount.map((row) => row.cells.value)).toEqual(perAccount.map(() => '0.00'));
+  const stockAccount = valuation.rows.find((row) => row.key.endsWith(':stock') && String(row.cells.item).startsWith('1310 '));
+  expect(stockAccount?.cells.value).toBe(value('stock'));
   const filtered = await report('inventory-valuation', { to: today, lotId: product.lotId, locationId: product.ready });
   expect(filtered.rows.find((row) => row.key === 'stock')?.cells.value).toBe(value('stock'));
   expect(filtered.rows.find((row) => row.key === 'difference')?.cells.value).toBe('0.00');
@@ -121,7 +131,7 @@ it('shows source material and final cost information for a closed production bat
 });
 
 it('lists sales invoices, receipts, and journals that are unposted, and WIP while a batch remains open', async () => {
-  expect(batchBlocker).toMatchObject({ id: product.orderId, kind: 'PROD_ORDER', status: 'IN_PROCESS' });
+  expect(batchBlocker).toMatchObject({ id: product.orderId, kind: 'PROD_ORDER', status: 'IN_PROCESS', blocking: false });
   expect(new Decimal(batchBlocker!.wip!).gt(0)).toBe(true);
   const customerId = await arCustomer('1000');
   const delivery = await arDelivery(customerId, product, '1');
@@ -149,4 +159,82 @@ it('lists sales invoices, receipts, and journals that are unposted, and WIP whil
     expect.objectContaining({ kind: 'JOURNAL', id: journal.body.id, status: 'DRAFT' }),
   ]));
   expect(blockers.some((row) => row.kind === 'PROD_ORDER' && row.id === product.orderId)).toBe(false);
+  Object.assign(drafts, { sales: String(sales.body.id), receipt: String(receipt.body.id), journal: String(journal.body.id) });
+});
+
+async function closeEarlierPeriods() {
+  const periods = (await arGet('fm', '/core/fiscal-periods')).body as FiscalPeriodDto[];
+  for (const p of periods.filter((row) => row.status === 'OPEN' && row.endDate < today).sort((a, b) => a.startDate.localeCompare(b.startDate))) {
+    assertArOk(await arPost('fm', `/core/fiscal-periods/${p.id}/close`, { reason: 'Close earlier period' }));
+  }
+}
+/** Close the period straight in the database as SYSTEM, with its status history: the DB guard (0069) must refuse. */
+const closeInDatabase = () => withTransaction(systemContext('DB period close guard test'), async (tx) => {
+  const id = periodPath.split('/').at(-1)!;
+  await tx.execute(sql`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id, reason)
+    VALUES ('core.fiscal_periods', ${id}, 'OPEN', 'CLOSED', 1, 'DB guard test')`);
+  await tx.execute(sql`UPDATE core.fiscal_periods SET status = 'CLOSED' WHERE id = ${id}`);
+});
+
+it('refuses to close a period over unposted documents, even when acknowledged, in the service and the database (owner 03-12)', async () => {
+  await closeEarlierPeriods();
+  const invoice = await arGet('ar', `/fin/sales-invoices/${invoiceId}`);
+  const credit = await arPost('arsm', '/fin/credit-notes', { invoiceId, date: today, reason: 'Price adjustment',
+    lines: [{ kind: 'PRICE', invoiceLineId: invoice.body.invoiceLines[0].id, amount: '1' }] });
+  assertArOk(credit, 201);
+  const checklist = await arGet('fm', `${periodPath}/checklist`);
+  assertArOk(checklist);
+  const unposted = (checklist.body.blockers as PeriodCloseBlocker[]).filter((row) => row.blocking);
+  expect(unposted.map((row) => `${row.kind}:${row.id}`).sort()).toEqual([
+    `CREDIT_NOTE:${credit.body.id}`, `CUSTOMER_RECEIPT:${drafts.receipt}`, `JOURNAL:${drafts.journal}`, `SALES_INVOICE:${drafts.sales}`,
+  ].sort());
+  for (const body of [{ reason: 'Month end' }, { reason: 'Month end', acknowledged: true, checklistVersion: checklist.body.version }]) {
+    const refused = await arPost('fm', `${periodPath}/close`, body);
+    expect([refused.status, refused.body.error.code]).toEqual([422, 'PERIOD_HAS_UNPOSTED']);
+    expect(refused.body.error.details.unposted).toHaveLength(4);
+  }
+  await expect(closeInDatabase()).rejects.toThrow(/PERIOD_HAS_UNPOSTED/);
+
+  // Each kind clears by cancelling, or (a JV, which has no cancel) by posting and reversing it.
+  for (const path of [`/fin/sales-invoices/${drafts.sales}`, `/fin/customer-receipts/${drafts.receipt}`, `/fin/credit-notes/${credit.body.id}`]) {
+    assertArOk(await arPost('ar', `${path}/cancel`, { reason: 'Not needed at month end' }));
+  }
+  const jv = `/fin/manual-journals/${drafts.journal}`;
+  const submitted = await arPost('acct', `${jv}/submit`);
+  assertArOk(submitted);
+  assertArOk(await arPost('fm', `/core/approvals/${submitted.body.approvalId}/approve`, arSign()));
+  assertArOk(await arPost('acct', `${jv}/post`, {}, true));
+  expect((await closeBlockers()).filter((row) => row.blocking)).toEqual([]);
+  assertArOk(await arPost('fm', `${jv}/reverse`, { ...arSign('REVERSED'), date: today }, true));
+});
+
+it('warns about an open batch with WIP: the close needs a current acknowledgement, which the audit keeps (owner 03-12)', async () => {
+  let closed = false;
+  await expect(arProductFixture({ price: '10', taxRate: '18', afterMaterialIssue: async (orderId) => {
+    const checklist = await arGet('fm', `${periodPath}/checklist`);
+    assertArOk(checklist);
+    const blockers = checklist.body.blockers as PeriodCloseBlocker[];
+    expect(blockers.filter((row) => row.blocking)).toEqual([]);
+    const warning = blockers.find((row) => row.kind === 'PROD_ORDER' && row.id === orderId);
+    expect(warning).toMatchObject({ blocking: false });
+    expect(new Decimal(warning!.wip!).gt(0)).toBe(true);
+    for (const body of [{ reason: 'Month end' }, { reason: 'Month end', acknowledged: true, checklistVersion: '0'.repeat(64) }]) {
+      const refused = await arPost('fm', `${periodPath}/close`, body);
+      expect([refused.status, refused.body.error.code]).toEqual([422, 'ACKNOWLEDGEMENT_REQUIRED']);
+    }
+    const ok = await arPost('fm', `${periodPath}/close`, { reason: 'Month end with open batch', acknowledged: true, checklistVersion: checklist.body.version });
+    assertArOk(ok);
+    expect(ok.body.status).toBe('CLOSED');
+    const reason = await withTransaction(systemContext('Read close audit'), async (tx) => (await tx.execute<{ reason: string }>(sql`
+      SELECT reason FROM core.status_history WHERE entity_table = 'core.fiscal_periods' AND entity_id = ${periodPath.split('/').at(-1)!}
+      ORDER BY id DESC LIMIT 1`)).rows[0]!.reason);
+    expect(reason).toContain('Acknowledged open batches with WIP');
+    expect(reason).toContain(warning!.docNo);
+    closed = true;
+  } })).rejects.toThrow(/PERIOD_CLOSED/); // the rest of the fixture now posts into the closed period
+  expect(closed).toBe(true);
+});
+
+it('keeps the inventory GL equal to the own-stock ledger after the full flow (rule 5)', async () => {
+  await glEqualsLedger();
 });

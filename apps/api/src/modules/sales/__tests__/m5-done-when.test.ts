@@ -14,6 +14,7 @@ import { runSeed } from '../../../db/seed/run';
 import { addDays, companyToday } from '../../../core/dates';
 import { arProductFixture, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -90,7 +91,7 @@ beforeAll(async () => {
   // CITY: an ACTIVE customer with a credit limit of PKR 100,000. One ACTIVE FG item (tablets) with a product.
   await inTx('1', async () => {
     ids.tab = await one(`INSERT INTO master.uoms (code, name) VALUES ('TAB', 'Tablet') RETURNING id`);
-    ids.cat = await one(`INSERT INTO master.item_categories (code, name) VALUES ('FG', 'Finished goods') RETURNING id`);
+    ids.cat = await one(mappedCategorySql('FG', 'Finished goods'));
     ids.cust = await one(`INSERT INTO master.customers (code, name, ntn, status, credit_limit) VALUES ('CITY', 'City Pharmacy', '1234567', 'ACTIVE', 100000) RETURNING id`);
     await history('master.customers', ids.cust!, null, 'ACTIVE');
   });
@@ -219,5 +220,7 @@ describe('M5 Done when: an over-limit order waits on ON_CREDIT_HOLD until the Fi
     );
     expect(audit[0]!.n).toBeGreaterThan(0);
     expectError(await patch('se', `/sales/orders/${o.body.id}`, { customerId: ids.cust, lines: [{ itemId: ids.fg, uomId: ids.tab, qty: '1' }] }), 409, 'RECORD_LOCKED');
-  });
+    // End to end through ~40 HTTP calls: ~3.3 s locally, slower on the CI runner (timed out at the 5 s default
+    // on 03-12-2026). Same explicit budget style as the other Done-when tests (m3-done-when 60 s).
+  }, 60_000);
 });

@@ -44,6 +44,8 @@ export const quotationLines = sales.table('quotation_lines', {
   listPrice: numeric('list_price', { precision: 18, scale: 6 }),
   referencePrice: numeric('reference_price', { precision: 18, scale: 6 }).notNull(),
   unitPrice: numeric('unit_price', { precision: 18, scale: 6 }).notNull(),
+  /** Toll (contract) products only: the quoted price per 1,000 units; unit_price = this ÷ 1000 (owner 03-12, 0070). */
+  pricePer1000: numeric('price_per_1000', { precision: 18, scale: 6 }),
   discountPercent: numeric('discount_percent', { precision: 9, scale: 4 }).notNull(),
   lineAmount: numeric('line_amount', { precision: 18, scale: 2 }).notNull(),
   rmCostSource: text('rm_cost_source').$type<CostSource>().notNull().default('MANUAL'),

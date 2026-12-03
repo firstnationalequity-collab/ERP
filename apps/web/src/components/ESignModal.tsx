@@ -1,6 +1,6 @@
 // E-signature dialog (rule 8): password re-entry, a fixed meaning, and a reason.
 // With `countersign`, a second person (QA Manager) signs at the same terminal with their own credentials.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Alert, Divider, Form, Input, Modal, Tag, Typography } from 'antd';
 import type { ESignRequest, SignatureMeaning, WitnessSignRequest } from '@albert/shared';
 import { errorText } from '../api/client';
@@ -29,6 +29,8 @@ interface Props {
   /** Ask for the reason of the change itself (default true). A countersign-only step has its own reason. */
   askReason?: boolean;
   okText?: string;
+  /** Extra fields shown above the signature (e.g. a number the signer confirms). */
+  children?: ReactNode;
   onCancel(): void;
   /** Throw to keep the dialog open and show the error. */
   onSubmit(result: ESignResult): Promise<void>;
@@ -43,7 +45,7 @@ interface Values {
 }
 
 export function ESignModal(props: Props) {
-  const { open, title, meaning, summary, ownSignature = true, countersign = 'none', countersignNote, countersignBy = 'QA Manager', askReason = true, okText, onCancel, onSubmit } = props;
+  const { open, title, meaning, summary, ownSignature = true, countersign = 'none', countersignNote, countersignBy = 'QA Manager', askReason = true, okText, children, onCancel, onSubmit } = props;
   const [form] = Form.useForm<Values>();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,6 +82,7 @@ export function ESignModal(props: Props) {
     <Modal open={open} title={title} okText={okText ?? 'Sign'} onOk={() => void submit()} onCancel={onCancel} confirmLoading={busy} destroyOnClose maskClosable={false}>
       {summary && <Typography.Paragraph>{summary}</Typography.Paragraph>}
       {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
+      {children && <div style={{ marginBottom: 12 }}>{children}</div>}
       <Form form={form} layout="vertical" requiredMark={false} autoComplete="off">
         {ownSignature && (
           <>

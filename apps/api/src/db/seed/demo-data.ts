@@ -44,7 +44,7 @@ import {
   vendors,
   warehouses,
 } from '../schema/masters';
-import { exchangeRates } from '../schema/fin';
+import { accounts, exchangeRates } from '../schema/fin';
 import { purchaseOrders } from '../schema/purch';
 import { authenticateToken, login, logout, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
 import { companyToday } from '../../core/dates';
@@ -57,6 +57,7 @@ import * as avl from '../../modules/masters/avl.service';
 import * as productsSvc from '../../modules/masters/products.service';
 import * as formulas from '../../modules/masters/formulas.service';
 import * as rates from '../../modules/finance/rates.service';
+import * as inventoryAccounts from '../../modules/finance/inventory-accounts.service';
 import * as orders from '../../modules/procurement/orders.service';
 import { assertDevTarget, demoUsername, runDevSeed, type DevSeedOptions } from './dev';
 
@@ -80,6 +81,8 @@ const CATEGORIES = [
   { code: 'DM-FG', name: 'Finished goods (demo)' },
 ] as const;
 type CategoryCode = (typeof CATEGORIES)[number]['code'];
+/** Inventory control account per demo category (0074), mapped by the demo Finance Manager. */
+const CATEGORY_ACCOUNTS: Record<CategoryCode, string> = { 'DM-API': '1313', 'DM-EXCIPIENT': '1313', 'DM-PACKING': '1312', 'DM-FG': '1316' };
 
 interface DemoItem {
   code: string;
@@ -253,6 +256,17 @@ async function ensureCategories(ctx: Ctx): Promise<Map<string, string>> {
     const created = await catalog.createCategory(wm, CreateCategoryRequest.parse(c));
     have.set(c.code, created.id);
     ctx.report.done.push(`category ${c.code}`);
+  }
+  const fm = await ctx.as('FINANCE_MANAGER');
+  const mapped = await inventoryAccounts.listInventoryAccounts(fm);
+  const accountIds = new Map((await db.select({ id: accounts.id, code: accounts.code }).from(accounts).where(eq(accounts.companyId, fm.companyId))).map((a) => [a.code, a.id]));
+  for (const c of CATEGORIES) {
+    const categoryId = have.get(c.code)!;
+    if (mapped.find((m) => m.itemCategoryId === categoryId)?.accountId) continue;
+    const accountId = accountIds.get(CATEGORY_ACCOUNTS[c.code]);
+    if (!accountId) throw new Error(`${COMMAND}: account ${CATEGORY_ACCOUNTS[c.code]} missing; run the seed first`);
+    await inventoryAccounts.mapInventoryAccount(fm, { itemCategoryId: categoryId, accountId, signature: ctx.sign(`Demo: ${c.code} stock account`) }, META);
+    ctx.report.done.push(`inventory account ${c.code} → ${CATEGORY_ACCOUNTS[c.code]}`);
   }
   return have;
 }

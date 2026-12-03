@@ -6,6 +6,7 @@ import { GmpItemTypes, ItemType } from '@albert/shared';
 import { databaseUrl } from '../config/env';
 import { runSeed } from '../db/seed/run';
 import { createTestUser } from '../test/factories';
+import { mappedCategorySql } from '../test/inventory-accounts';
 
 const client = new pg.Client({ connectionString: databaseUrl });
 let keeper1: string; // Warehouse Manager (master.item.manage)
@@ -81,7 +82,7 @@ beforeAll(async () => {
   qa = await createTestUser({ username: 'qam001', roleCodes: ['QA_MANAGER'] });
   await tx('1', async () => {
     uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    category = await one(`INSERT INTO master.item_categories (code, name) VALUES ('RM', 'Raw material') RETURNING id`);
+    category = await one(mappedCategorySql('RM', 'Raw material'));
   });
 });
 

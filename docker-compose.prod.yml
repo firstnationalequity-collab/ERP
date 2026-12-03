@@ -1,0 +1,117 @@
+# Production / staging stack (M10 item 6): api, web (nginx + SPA), postgres with a volume.
+# Staging and production run these same images; only the environment differs (architecture §2).
+# No secret is written here: every ${VAR:?} must come from the host environment or an env file kept outside
+# the repository (docs/operations.md "Secrets"). Compose refuses to start if one is missing.
+#
+#   docker compose -f docker-compose.prod.yml --env-file /etc/albert/prod.env up -d
+#   docker compose -f docker-compose.prod.yml --env-file /etc/albert/prod.env run --rm api node dist/migrate.js
+#
+# TLS: put the company's TLS proxy / load balancer in front of the web service (port WEB_PORT); the API is not
+# published, only reachable through nginx at /api.
+
+name: albert-erp
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-albert_erp}
+      TZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      retries: 10
+    networks: [backend]
+
+  api:
+    image: ${API_IMAGE:-albert-api:latest}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: "${DATABASE_URL:?set DATABASE_URL, e.g. postgres://user:password@db:5432/albert_erp}"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+      TRUST_PROXY_HOPS: "${TRUST_PROXY_HOPS:?set TRUST_PROXY_HOPS to the proxies in front of the API (nginx + your TLS proxy = 2)}"
+      COMPANY_TIMEZONE: Asia/Karachi
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      FBR_MODE: ${FBR_MODE:?set FBR_MODE (off, sandbox or production)}
+      FBR_BASE_URL: ${FBR_BASE_URL:-}
+      FBR_TOKEN: ${FBR_TOKEN:-}
+      FBR_SELLER_PROVINCE: ${FBR_SELLER_PROVINCE:-}
+      FBR_SALE_TYPE: ${FBR_SALE_TYPE:-}
+      FBR_TOLL_SALE_TYPE: ${FBR_TOLL_SALE_TYPE:-}
+      FBR_CREDIT_NOTE_TYPE: ${FBR_CREDIT_NOTE_TYPE:-}
+      FBR_SANDBOX_SCENARIO_ID: ${FBR_SANDBOX_SCENARIO_ID:-}
+      # Only for the one-off `node dist/bootstrap-admin.js`; leave unset for the running API.
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+    volumes:
+      - storage:/data/storage
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [backend, frontend]
+
+  web:
+    image: ${WEB_IMAGE:-albert-web:latest}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    read_only: true
+    tmpfs: [/tmp, /var/cache/nginx]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [frontend]
+
+  # Nightly backups (scripts/backup.sh) into the backups volume; copy that volume off the host (operations.md).
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_AT_UTC: ${BACKUP_AT_UTC:-19:30}   # 00:30 Asia/Karachi
+    volumes:
+      - backups:/backups
+      - ./scripts:/scripts:ro
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        while true; do
+          now=$$(date -u +%s); next=$$(date -u -d "today $$BACKUP_AT_UTC" +%s)
+          [ $$next -le $$now ] && next=$$(date -u -d "tomorrow $$BACKUP_AT_UTC" +%s)
+          sleep $$((next - now))
+          bash /scripts/backup.sh || echo "backup FAILED" >&2
+        done
+    networks: [backend]
+
+volumes:
+  pgdata:
+  storage:
+  backups:
+
+networks:
+  backend:
+    internal: true
+  frontend:

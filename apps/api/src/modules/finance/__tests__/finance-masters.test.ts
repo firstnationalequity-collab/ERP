@@ -138,17 +138,19 @@ describe('posting rules', () => {
     expect(search.body.items.length).toBeGreaterThan(0);
   });
 
-  it('adds a per-category inventory rule; refuses a role the event does not use, a duplicate, a header or inactive account', async () => {
+  it('adds a per-category rule; refuses an inventory rule (0074: mapped per category), a role the event does not use, a duplicate, a header or inactive account', async () => {
     const cat = await client.query<{ id: string }>(
       `WITH s AS (SELECT set_config('app.user_id', '1', true), set_config('app.company_id', '1', true))
        INSERT INTO master.item_categories (code, name) SELECT 'API', 'Active ingredients' FROM s RETURNING id`,
     );
     const categoryId = cat.rows[0]!.id;
-    const api = await post('fm', '/fin/accounts', { code: '1311', name: 'Stock - API', type: 'ASSET', parentId: acct['1300'] });
-    const ok = await post('fm', '/fin/posting-rules', { event: 'GRN_RECEIPT', accountRole: 'INVENTORY', itemCategoryId: categoryId, accountId: api.body.id });
+    const api = await post('fm', '/fin/accounts', { code: '5010', name: 'Cost of sales - API', type: 'EXPENSE', parentId: acct['5000'] });
+    expect(api.status).toBe(201);
+    const ok = await post('fm', '/fin/posting-rules', { event: 'DISPATCH', accountRole: 'COGS', itemCategoryId: categoryId, accountId: api.body.id });
     expect(ok.status).toBe(201);
-    expect(ok.body).toMatchObject({ accountCode: '1311', itemCategoryId: categoryId, isPlaceholder: false });
-    expectError(await post('fm', '/fin/posting-rules', { event: 'GRN_RECEIPT', accountRole: 'INVENTORY', itemCategoryId: categoryId, accountId: acct['1310'] }), 409, 'ALREADY_EXISTS');
+    expect(ok.body).toMatchObject({ accountCode: '5010', itemCategoryId: categoryId, isPlaceholder: false });
+    expectError(await post('fm', '/fin/posting-rules', { event: 'DISPATCH', accountRole: 'COGS', itemCategoryId: categoryId, accountId: acct['5100'] }), 409, 'ALREADY_EXISTS');
+    expectError(await post('fm', '/fin/posting-rules', { event: 'GRN_RECEIPT', accountRole: 'INVENTORY', itemCategoryId: categoryId, accountId: acct['1310'] }), 400, 'VALIDATION_FAILED');
     expectError(await post('fm', '/fin/posting-rules', { event: 'DISPATCH', accountRole: 'BANK', accountId: acct['1120'] }), 400, 'VALIDATION_FAILED');
     expectError(await post('fm', '/fin/posting-rules', { event: 'DISPATCH', accountRole: 'COGS', itemCategoryId: categoryId, accountId: acct['5000'] }), 400, 'VALIDATION_FAILED');
     expectError(await post('fm', '/fin/posting-rules', { event: 'DISPATCH', accountRole: 'COGS', itemCategoryId: '987654', accountId: acct['5100'] }), 400, 'VALIDATION_FAILED');

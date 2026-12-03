@@ -4,7 +4,9 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { databaseUrl, env } from '../../../config/env';
-import { companyToday } from '../../../core/dates';
+import { TEST_PASSWORD } from '../../../test/factories';
+import { glEqualsLedger } from '../../../test/gl-ledger';
+import { addDays, companyToday } from '../../../core/dates';
 import { runSeed } from '../../../db/seed/run';
 import { arCustomer, arDelivery, arGet, arOrder, arPatch, arPost, arPut, arProductFixture, arSign, assertArOk, postArFixtureInvoice, type ArProductFixture } from '../../../test/ar-delivery-fixtures';
 
@@ -171,16 +173,74 @@ it('refuses receipt allocation beyond open AR and settled-invoice reversal, then
   expect((await arGet('fm', `/fin/customer-ledger?customerId=${customerId}`)).body.total).toBe('118.00');
 });
 
-it('bills toll conversion per 1000 units and adds the recorded Albert material cost with the configured margin', async () => {
-  const customerId = await arCustomer('2000000', true);
-  const tollProduct = await arProductFixture({ price: '1000', taxRate: '18', qty: '1000', tollCustomerId: customerId, albertMaterialCost: '101' });
+it('re-checks the MRP on invoice lines: a lower MRP recorded after dispatch stops posting and new invoices', async () => {
+  const customerId = await arCustomer('10000');
+  const capped = await arProductFixture({ price: '10', taxRate: '18', priceCustomerId: customerId });
+  const first = await arDelivery(customerId, capped, '5');
+  const second = await arDelivery(customerId, capped, '5');
+  const draft = await arPost('ar', '/fin/sales-invoices', { customerId, date: today, deliveryLineIds: [first.lineId] });
+  assertArOk(draft, 201);
+  await arGet('qa', '/fin/sales-invoices'); // creates the QA Manager who countersigns the MRP
+  assertArOk(await arPost('sm', `/master/products/${capped.productId}/mrps`, {
+    uomId: capped.uomId, mrp: '9', effectiveFrom: today, notificationRef: 'SRO 1(I)/2026', reason: 'DRAP notification',
+    countersign: { username: 'ar_flow_qa', password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Checked against the SRO' },
+  }), 201);
+  assertRefused(await arPost('ar', `/fin/sales-invoices/${draft.body.id}/post`, {}, true), 422, 'PRICE_ABOVE_MRP');
+  expect((await arGet('ar', `/fin/sales-invoices/${draft.body.id}`)).body).toMatchObject({ status: 'DRAFT', journalId: null });
+  assertRefused(await arPost('ar', '/fin/sales-invoices', { customerId, date: today, deliveryLineIds: [second.lineId] }), 422, 'PRICE_ABOVE_MRP');
+});
+
+it('bills toll conversion at the sales-order price and adds the recorded Albert material cost with the configured margin', async () => {
+  // Review 03-12-2026: conversion = qty × the order's unit price (PKR 1 per unit × 1,000 = 1,000), the same amount the
+  // sales order and its credit check carry; the order is fully billed afterwards, so no unbilled exposure remains.
+  const customerId = await arCustomer('2000', true);
+  const tollProduct = await arProductFixture({ price: '1', taxRate: '18', qty: '1000', tollCustomerId: customerId, albertMaterialCost: '101' });
   assertArOk(await arPut('admin', '/core/settings/fin.toll_material_margin_pct', { value: '10', reason: 'AR test margin' }));
   const invoice = await postArFixtureInvoice(customerId, tollProduct, '1000');
   expect(invoice.posted.body).toMatchObject({ kind: 'TOLL_INVOICE', total: '1309.80',
     invoiceLines: [{ net: '1110.00', tax: '199.80', tollMaterials: [{ batchNo: tollProduct.lotNo, cost: '100.00', charge: '110.00' }] }] });
+  const order = await arGet('se', `/sales/orders/${invoice.orderId}`);
+  assertArOk(order);
+  expect(order.body.totalAmount).toBe('1000.00');
+  // Limit 2,000: open AR 1,309.80 + nothing unbilled + 1.00 passes; counting the billed order again would hold it.
+  const next = await arOrder(customerId, tollProduct, '1');
+  const confirmed = await arPost('se', `/sales/orders/${next.id}/confirm`);
+  assertArOk(confirmed);
+  expect(confirmed.body).toMatchObject({ status: 'CONFIRMED',
+    creditCheck: { openAr: '1309.80', unbilledOrders: '0.00', orderAmount: '1.00' } });
   const { rows } = await client.query(`SELECT a.code,l.credit FROM fin.journal_lines l JOIN fin.accounts a ON a.id=l.account_id
     WHERE l.entry_id=$1 AND l.credit>0 ORDER BY l.line_no`, [invoice.posted.body.journalId]);
   expect(rows).toEqual([{ code: '4200', credit: '1110.00' }, { code: '2210', credit: '199.80' }]);
+
+  // A re-released toll return lot (<batch>-R1) dispatched again is billed against its original closed batch
+  // (review 03-12-2026: it was looked up as batch "<batch>-R1" and refused BATCH_NOT_CLOSED).
+  const returned = await arPost('wm', `/sales/deliveries/${invoice.deliveryId}/returns`, {
+    pickId: invoice.pickId, locationId: tollProduct.returned, qty: '100', reason: 'Customer returned stock',
+  }, true);
+  assertArOk(returned, 201);
+  assertArOk(await arPost('qa', `/qa/return-lots/${returned.body.lotId}/release`, arSign('RELEASED'), true));
+  const again = await arOrder(customerId, tollProduct, '100');
+  const againConfirmed = await arPost('se', `/sales/orders/${again.id}/confirm`);
+  assertArOk(againConfirmed);
+  expect(againConfirmed.body.status).toBe('CONFIRMED');
+  const redelivery = await arPost('sk', '/sales/deliveries', { orderId: again.id, lines: [{ orderLineId: String(againConfirmed.body.lines[0].id), qty: '100' }] });
+  assertArOk(redelivery, 201);
+  const tollLineId = String(redelivery.body.lines[0].id);
+  assertArOk(await arPost('sk', `/sales/deliveries/${redelivery.body.id}/pick`, {
+    picks: [{ lineId: tollLineId, lotId: String(returned.body.lotId), locationId: tollProduct.returned, qty: '100' }],
+    reason: 'Re-dispatch the assessed return',
+  }));
+  assertArOk(await arPost('wm', `/sales/deliveries/${redelivery.body.id}/dispatch`, arSign(), true));
+
+  // Own products and toll conversion never share an invoice.
+  const own = await arDelivery(customerId, product, '1');
+  assertRefused(await arPost('ar', '/fin/sales-invoices', { customerId, date: today, deliveryLineIds: [own.lineId, tollLineId] }), 400, 'VALIDATION_FAILED');
+  const rebill = await arPost('ar', '/fin/sales-invoices', { customerId, date: today, deliveryLineIds: [tollLineId] });
+  assertArOk(rebill, 201);
+  expect(rebill.body).toMatchObject({ kind: 'TOLL_INVOICE', invoiceLines: [{
+    net: '111.00', batches: [{ lotNo: `${tollProduct.lotNo}-R1`, batchNo: tollProduct.lotNo }],
+    tollMaterials: [{ batchNo: tollProduct.lotNo, cost: '10.00', charge: '11.00' }],
+  }] });
 });
 
 it('downloads the posted invoice by checksum and refuses a corrupted file', async () => {
@@ -198,4 +258,35 @@ it('downloads the posted invoice by checksum and refuses a corrupted file', asyn
     await writeFile(filename, Buffer.from('Tampered invoice PDF'));
     assertRefused(await arGet('ar', path), 500, 'FILE_INTEGRITY_FAILED');
   } finally { await writeFile(filename, original); }
+});
+
+it('refuses a price credit above its line, an unmapped receipt bank, allocations to another customer or a later invoice, and reversal without the Finance key', async () => {
+  const customerId = await arCustomer('10000');
+  const other = await arCustomer('10000');
+  const invoice = await postArFixtureInvoice(customerId, product, '10'); // net 100.00 + tax 18.00
+  const lineId = invoice.posted.body.invoiceLines[0].id;
+  const price = (amount: string) => arPost('arsm', '/fin/credit-notes', {
+    invoiceId: invoice.id, date: today, reason: 'Price adjustment', lines: [{ kind: 'PRICE', invoiceLineId: lineId, amount }],
+  });
+  assertRefused(await price('100.01'), 400, 'VALIDATION_FAILED');
+  assertArOk(await price('60'), 201);
+  assertRefused(await price('40.01'), 400, 'VALIDATION_FAILED'); // cumulative with the open draft
+  assertArOk(await price('40'), 201);
+
+  const cash = (await client.query<{ id: string }>(`SELECT id FROM fin.accounts WHERE code='1110'`)).rows[0]!.id;
+  const receipt = (over: Record<string, unknown>) => arPost('ar', '/fin/customer-receipts', {
+    customerId, bankAccountId, bankReference: 'REFUSALS', date: today, amount: '10', whtAmount: '0',
+    allocations: [{ invoiceId: invoice.id, amount: '10' }], ...over,
+  });
+  assertRefused(await receipt({ bankAccountId: cash }), 400, 'VALIDATION_FAILED');
+  assertRefused(await receipt({ customerId: other }), 400, 'VALIDATION_FAILED');
+  assertRefused(await receipt({ date: addDays(today, -1) }), 400, 'VALIDATION_FAILED');
+
+  assertRefused(await arPost('ar', `/fin/sales-invoices/${invoice.id}/reverse`, arSign('REVERSED'), true), 403, 'FORBIDDEN');
+  assertRefused(await arPost('arsm', `/fin/sales-invoices/${invoice.id}/reverse`, arSign('REVERSED'), true), 403, 'FORBIDDEN');
+  expect((await arGet('ar', `/fin/sales-invoices/${invoice.id}`)).body).toMatchObject({ status: 'POSTED', open: '118.00' });
+});
+
+it('keeps the inventory GL equal to the own-stock ledger after every AR flow above (rule 5)', async () => {
+  await glEqualsLedger();
 });

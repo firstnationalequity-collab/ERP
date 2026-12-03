@@ -6,12 +6,14 @@ import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { PeriodCloseBlocker } from '@albert/shared';
 import { createApp } from '../../../app';
 import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { companyToday } from '../../../core/dates';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { rejectLotForTest } from '../../../test/lot-fixtures';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -95,6 +97,21 @@ async function draftReceipt(qty: string, unitPrice: string, vendorId: string) {
   });
   expect(grn.status).toBe(201);
   return { poId: po.body.id as string, grnId: grn.body.id as string };
+}
+
+type Blocker = PeriodCloseBlocker;
+/** Owner 2026-12-03: unposted documents block a period close. Cancel them as their owners would (with a reason). */
+const cancelRoutes: Record<string, [string, string]> = {
+  GRN: ['store', 'grns'], LANDED_COST: ['buyer', 'landed-costs'], VENDOR_INVOICE: ['acct', 'vendor-invoices'],
+  VENDOR_PAYMENT: ['ap', 'vendor-payments'], DEBIT_NOTE: ['acct', 'debit-notes'],
+};
+async function cancelUnposted(blockers: Blocker[]) {
+  for (const b of blockers.filter((row) => row.blocking)) {
+    const route = cancelRoutes[b.kind];
+    if (!route) throw new Error(`No cancel route in this test for ${b.kind} ${b.docNo}`);
+    const res = await call(route[0], 'post', `/purch/${route[1]}/${b.id}/cancel`, { reason: 'Cleared before month end' });
+    expect([b.docNo, res.status, res.body.error]).toEqual([b.docNo, 200, undefined]);
+  }
 }
 
 /** PO (approved) → GRN (posted) of a spare: lot APPROVED (no QC). */
@@ -181,7 +198,7 @@ beforeAll(async () => {
   }
   await inTx('1', async () => {
     ids.uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('NOS', 'Numbers') RETURNING id`);
-    ids.category = await one(`INSERT INTO master.item_categories (code, name) VALUES ('SP', 'Spares') RETURNING id`);
+    ids.category = await one(mappedCategorySql('SP', 'Spares'));
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);
     ids.loc = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'BAY', 'Receiving bay') RETURNING id`, [wh]);
   });
@@ -815,12 +832,16 @@ describe('rule 11: invoice, payment and debit-note reversals are refused while t
     const { rows: open } = await client.query<{ id: string }>(`SELECT id FROM core.fiscal_periods WHERE status = 'OPEN' AND start_date <= $1 ORDER BY start_date`, [TODAY]);
     for (const pr of open) {
       const path = `/core/fiscal-periods/${pr.id}`;
-      const checklist = await call('fm', 'get', `${path}/checklist`);
+      let checklist = await call('fm', 'get', `${path}/checklist`);
       expect(checklist.status).toBe(200);
-      if (checklist.body.blockers.length) {
-        const refused = await call('fm', 'post', `${path}/close`, { reason: 'Month end' });
-        expect([refused.status, refused.body.error.code]).toEqual([422, 'ACKNOWLEDGEMENT_REQUIRED']);
+      // Owner 2026-12-03: drafts left by earlier tests block the close, acknowledged or not; clear them first.
+      if (checklist.body.blockers.some((b: Blocker) => b.blocking)) {
+        const refused = await call('fm', 'post', `${path}/close`, { reason: 'Month end', acknowledged: true, checklistVersion: checklist.body.version });
+        expect([refused.status, refused.body.error.code]).toEqual([422, 'PERIOD_HAS_UNPOSTED']);
+        await cancelUnposted(checklist.body.blockers);
+        checklist = await call('fm', 'get', `${path}/checklist`);
       }
+      expect(checklist.body.blockers.filter((b: Blocker) => b.blocking)).toEqual([]);
       const res = await call('fm', 'post', `${path}/close`, {
         reason: 'Month end', acknowledged: checklist.body.blockers.length > 0, checklistVersion: checklist.body.version,
       });
@@ -849,13 +870,22 @@ describe('rule 11: invoice, payment and debit-note reversals are refused while t
   });
 });
 
-it('lists procurement drafts and match exceptions, and requires a current acknowledgement before closing', async () => {
+it('refuses to close over procurement drafts, pending documents and match exceptions, acknowledged or not, in the service and the database (owner 03-12)', async () => {
   const v = await vendor('V-CHECKLIST');
   const { grnId } = await draftReceipt('1', '100', v);
   const first = await received('1', '100', v);
   const second = await received('1', '100', v);
   const bill = await received('1', '100', v);
   const paid = await invoice(bill.poId, bill.grnLineId, '1', '100');
+  const types = new Map(((await call('buyer', 'get', '/purch/landed-cost-types')).body as { id: string; code: string }[]).map((t) => [t.code, t.id]));
+  const landed = await call('buyer', 'post', '/purch/landed-costs', {
+    grnId: bill.grnId, chargeTypeId: types.get('FREIGHT'), chargeDate: INV_DATE, amount: '10', vendorId: v,
+  });
+  expect([landed.status, landed.body.error]).toEqual([201, undefined]);
+  const note = await call('acct', 'post', '/purch/debit-notes', {
+    invoiceId: paid.id, reason: 'PRICE_CLAIM', dnDate: DN_DATE, lines: [{ invoiceLineId: paid.lines[0]!.id, amount: '5' }],
+  });
+  expect([note.status, note.body.error]).toEqual([201, undefined]);
   const create = (source: typeof first, unitPrice: string) => call('acct', 'post', '/purch/vendor-invoices', {
     invoiceType: 'GOODS', poId: source.poId, vendorInvoiceNo: `CHECK-${++invNo}`, invoiceDate: INV_DATE,
     lines: [{ grnLineId: source.grnLineId, qty: '1', unitPrice }],
@@ -877,9 +907,8 @@ it('lists procurement drafts and match exceptions, and requires a current acknow
     const path = `/core/fiscal-periods/${period.id}`;
     const current = await call('fm', 'get', `${path}/checklist`);
     expect(current.status).toBe(200);
-    expect((await call('fm', 'post', `${path}/close`, {
-      reason: 'Close earlier period', acknowledged: true, checklistVersion: current.body.version,
-    })).status).toBe(200);
+    await cancelUnposted(current.body.blockers);
+    expect((await call('fm', 'post', `${path}/close`, { reason: 'Close earlier period' })).status).toBe(200);
   }
   const id = rows.at(-1)!.id;
   const path = `/core/fiscal-periods/${id}`;
@@ -887,25 +916,41 @@ it('lists procurement drafts and match exceptions, and requires a current acknow
   const checklist = await call('fm', 'get', `${path}/checklist`);
   expect(checklist.status).toBe(200);
   expect(checklist.body.blockers).toEqual(expect.arrayContaining([
-    expect.objectContaining({ kind: 'GRN', id: grnId, status: 'DRAFT' }),
-    expect.objectContaining({ kind: 'VENDOR_INVOICE', id: draft.body.id, status: 'DRAFT' }),
-    expect.objectContaining({ kind: 'VENDOR_INVOICE', id: exception.body.id, status: 'MATCH_EXCEPTION' }),
-    expect.objectContaining({ kind: 'VENDOR_PAYMENT', id: payment.body.id, status: 'DRAFT' }),
+    expect.objectContaining({ kind: 'GRN', id: grnId, status: 'DRAFT', blocking: true }),
+    expect.objectContaining({ kind: 'LANDED_COST', id: landed.body.id, status: 'DRAFT', blocking: true }),
+    expect.objectContaining({ kind: 'VENDOR_INVOICE', id: draft.body.id, status: 'DRAFT', blocking: true }),
+    expect.objectContaining({ kind: 'VENDOR_INVOICE', id: exception.body.id, status: 'MATCH_EXCEPTION', blocking: true }),
+    expect.objectContaining({ kind: 'VENDOR_PAYMENT', id: payment.body.id, status: 'DRAFT', blocking: true }),
+    expect.objectContaining({ kind: 'DEBIT_NOTE', id: note.body.id, status: 'DRAFT', blocking: true }),
   ]));
   expect(checklist.body.blockers).not.toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'VENDOR_INVOICE', id: paid.id })]));
+  const grnNo = checklist.body.blockers.find((row: Blocker) => row.kind === 'GRN' && row.id === grnId).docNo as string;
+  // No acknowledgement overrides unposted documents (service).
   for (const body of [{ reason: 'Missing acknowledgement' },
-    { reason: 'Old acknowledgement', acknowledged: true, checklistVersion: '0'.repeat(64) }]) {
+    { reason: 'Acknowledged anyway', acknowledged: true, checklistVersion: checklist.body.version }]) {
     const refusal = await call('fm', 'post', `${path}/close`, body);
-    expect([refusal.status, refusal.body.error.code]).toEqual([422, 'ACKNOWLEDGEMENT_REQUIRED']);
+    expect([refusal.status, refusal.body.error.code]).toEqual([422, 'PERIOD_HAS_UNPOSTED']);
+    expect(refusal.body.error.details.unposted).toEqual(expect.arrayContaining([expect.objectContaining({ docNo: grnNo })]));
   }
-  const closed = await call('fm', 'post', `${path}/close`, {
-    reason: 'Reviewed all procurement blockers', acknowledged: true, checklistVersion: checklist.body.version,
-  });
-  expect(closed.status).toBe(200);
-  expect(closed.body.status).toBe('CLOSED');
+  // The database refuses the same, even for a direct status change with its history row (0069).
+  await client.query('BEGIN');
+  try {
+    await client.query(`SELECT set_config('app.user_id', $1, true), set_config('app.company_id', '1', true)`, [users.fm]);
+    await client.query(`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id, reason)
+      VALUES ('core.fiscal_periods', $1, 'OPEN', 'CLOSED', $2, 'Direct close')`, [id, users.fm]);
+    await expect(client.query(`UPDATE core.fiscal_periods SET status = 'CLOSED' WHERE id = $1`, [id])).rejects.toThrow(/PERIOD_HAS_UNPOSTED/);
+  } finally {
+    await client.query('ROLLBACK');
+  }
+  expect((await call('fm', 'get', `/core/fiscal-periods`)).body.find((p: { id: string }) => p.id === id).status).toBe('OPEN');
+
+  // Cleared (cancelled), the period closes with no acknowledgement and an unchanged audit reason.
+  await cancelUnposted(checklist.body.blockers);
+  expect((await call('fm', 'get', `${path}/checklist`)).body.blockers).toEqual([]);
+  const closed = await call('fm', 'post', `${path}/close`, { reason: 'Reviewed all procurement documents' });
+  expect([closed.status, closed.body.status]).toEqual([200, 'CLOSED']);
   const audit = await client.query<{ reason: string }>(
     "SELECT reason FROM core.status_history WHERE entity_table = 'core.fiscal_periods' AND entity_id = $1 ORDER BY id DESC LIMIT 1", [id],
   );
-  expect(audit.rows[0]!.reason).toContain('Acknowledged blockers');
-  expect(audit.rows[0]!.reason).toContain(checklist.body.blockers.find((row: { kind: string; id: string }) => row.kind === 'GRN' && row.id === grnId).docNo);
+  expect(audit.rows[0]!.reason).toBe('Reviewed all procurement documents');
 }, 30_000);

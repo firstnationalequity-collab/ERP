@@ -1,6 +1,6 @@
 // Production orders and the material requirement (M6 task 1; 0052): HTTP happy paths and every refusal; DB backstops
 // with raw SQL. Done-when (build-plan M6): the API quantity is computed from an assay of 98.2 %.
-// Also task 3 (issues, 0055) and task 4 (stages, line clearance, resource hours, 0056).
+// Also task 3 (issues, 0055), task 4 (stages, line clearance, resource hours, 0056) and extra issues (core enhancement 2, 0075).
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -13,6 +13,8 @@ import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import { type Actor } from '../../../core/transition/transition';
 import { createLot, postMovement } from '../../../engines/inventory';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
+import { moveLotForTest } from '../../../test/lot-fixtures';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -141,7 +143,7 @@ beforeAll(async () => {
     for (const [key, code] of [['tab', 'TAB'], ['kg', 'KG'], ['g', 'G'], ['pcs', 'PCS']] as const) {
       ids[key] = await one(`INSERT INTO master.uoms (code, name) VALUES ($1, $1) RETURNING id`, [code]);
     }
-    ids.cat = await one(`INSERT INTO master.item_categories (code, name) VALUES ('GEN', 'General') RETURNING id`);
+    ids.cat = await one(mappedCategorySql('GEN', 'General'));
     for (const code of ['TOLLCO', 'OTHERCO']) {
       ids[code] = await one(`INSERT INTO master.customers (code, name, ntn, is_toll_customer, status) VALUES ($1, $1, '1234567', true, 'ACTIVE') RETURNING id`, [code]);
       await history('master.customers', ids[code]!, null, 'ACTIVE');
@@ -615,6 +617,135 @@ describe('issue by scan with a dispensing checker; returns from the floor', () =
     ).rejects.toThrow(/changes only through its issues and returns/);
     await expect(inTx(userIds.store!, () => client.query(`DELETE FROM prod.material_issues WHERE id = $1`, [ids.issue1]))).rejects.toThrow();
     await expect(inTx(userIds.store!, () => client.query(`UPDATE prod.material_issues SET qty = 1 WHERE id = $1`, [ids.issue1]))).rejects.toThrow(/never changed/);
+  });
+});
+
+// ---------------------------------------------------------------- extra issue beyond the lot plan (core enhancement 2; 0075)
+
+describe('extra issue beyond the lot plan (owner 03-12-2026; 0075)', () => {
+  const sign = (meaning: string, reason = 'Weighed on balance B-02') => ({ password: TEST_PASSWORD, meaning, reason });
+  const pm = (over: Body = {}) => ({ username: 'po_pdm', password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Spillage at granulation', ...over });
+  const body = (barcode: string, qty: string, over: Body = {}) => ({
+    materialId: ids.xApiLine, barcode, qty, reason: 'Spillage at granulation', signature: sign('PERFORMED'), authorization: pm(), ...over,
+  });
+  const extra = (who: string, b: Body, orderId = ids.xOrder!) => post(who, `/prod/orders/${orderId}/extra-issues`, b);
+
+  beforeAll(async () => {
+    // 2 kg API (100 %) + 8 kg filler; API lots: 2 kg expiring first (planned), then 5 kg and 5 kg later.
+    const fg = await item('FG-XTR', 'FG', ids.tab!);
+    ids.xApi = await item('API-XTR', 'API', ids.kg!);
+    ids.xExc = await item('EXC-XTR', 'EXCIPIENT', ids.kg!);
+    const p = await product(fg);
+    await approvedFormula(p, '1000', [
+      { itemId: ids.xApi, qtyPerBatch: '2', uomId: ids.kg, isApi: true, assayBasis: 'AS_IS' },
+      { itemId: ids.xExc, qtyPerBatch: '8', uomId: ids.kg, isFiller: true },
+    ]);
+    ids.xLot1 = await receive(ids.xApi, '2', { assayPct: '100', expiry: 300 });
+    ids.xLot2 = await receive(ids.xApi, '5', { assayPct: '100', expiry: 500 });
+    ids.xLot3 = await receive(ids.xApi, '5', { assayPct: '100', expiry: 650 });
+    ids.xLotExc = await receive(ids.xExc, '20');
+    const o = await post('planner', '/prod/orders', newOrder({ productId: p, batchSize: '1000' }));
+    expectOk(await post('planner', `/prod/orders/${o.body.id}/release`));
+    ids.xOrder = o.body.id;
+    ids.xApiLine = o.body.materials.find((m: Body) => m.itemId === ids.xApi).id;
+    userIds.fm = await createTestUser({ username: 'po_fm', roleCodes: ['FINANCE_MANAGER'] });
+    tokens.fm = (await request(app).post('/api/v1/core/auth/login').send({ username: 'po_fm', password: TEST_PASSWORD })).body.accessToken;
+    await createTestUser({ username: 'po_qcx', roleCodes: ['QC_ANALYST'] });
+    tokens.qcx = (await request(app).post('/api/v1/core/auth/login').send({ username: 'po_qcx', password: TEST_PASSWORD })).body.accessToken;
+  });
+
+  it('PLAN_NOT_EXHAUSTED while the line still has planned material; the batch must be RELEASED or IN_PROCESS', async () => {
+    const res = await extra('store', body(ids.xLot2!, '1'));
+    expectError(res, 422, 'PLAN_NOT_EXHAUSTED');
+    expect(res.body.error.details.left).toEqual([{ lotId: expect.any(String), qty: '2.0000' }]);
+    const planned = await post('planner', '/prod/orders', newOrder({ batchSize: '1000' }));
+    expectError(await extra('store', body(ids.xLot2!, '1', { materialId: planned.body.materials[0].id }), planned.body.id), 409, 'INVALID_TRANSITION');
+    // Plan the line's material: the planned 2 kg is issued normally.
+    expectOk(await post('store', `/prod/orders/${ids.xOrder}/issues`, { barcode: ids.xLot1, qty: '2', signature: sign('PERFORMED') }), 201);
+  });
+
+  it('refuses the wrong meanings, a witness without prod.extra_issue.approve, self-authorisation, other roles, FEFO, another item and too much', async () => {
+    expectError(await extra('store', body(ids.xLot2!, '1', { signature: sign('APPROVED') })), 400, 'VALIDATION_FAILED');
+    expectError(await extra('store', body(ids.xLot2!, '1', { authorization: pm({ meaning: 'REVIEWED' }) })), 400, 'VALIDATION_FAILED');
+    expectError(await extra('store', body(ids.xLot2!, '1', { authorization: pm({ username: 'po_sup' }) })), 403, 'FORBIDDEN');
+    expectError(await extra('store', body(ids.xLot2!, '1', { authorization: pm({ username: 'po_store' }) })), 403, 'SEGREGATION_OF_DUTIES');
+    expectError(await extra('store', body(ids.xLot2!, '1', { authorization: pm({ password: 'wrong-password-1' }) })), 403, 'ESIGN_FAILED');
+    expectError(await extra('op', body(ids.xLot2!, '1')), 403, 'FORBIDDEN');
+    expectError(await extra('pdm', body(ids.xLot2!, '1')), 403, 'FORBIDDEN');
+    const fefo = await extra('store', body(ids.xLot3!, '1'));
+    expectError(fefo, 422, 'FEFO_VIOLATION');
+    expect(fefo.body.error.details.issueFirst).toBe(ids.xLot2);
+    expectError(await extra('store', body(ids.lotStarch!, '1')), 400, 'VALIDATION_FAILED');
+    expectError(await extra('store', body(ids.xLot2!, '6')), 422, 'INSUFFICIENT_STOCK');
+    expectError(await extra('store', body(ids.xLot2!, '1', { reason: 'x' })), 400, 'VALIDATION_FAILED');
+    const extras = await client.query(`SELECT count(*)::int AS n FROM prod.production_order_lots WHERE order_id = $1 AND is_extra`, [ids.xOrder]);
+    expect(extras.rows[0].n).toBe(0);
+  });
+
+  it('issues beyond the plan: an extra plan row, ISSUE + MATERIAL_ISSUE journal to the batch, PM signature; the checker still verifies', async () => {
+    const res = await extra('store', body(ids.xLot2!.toLowerCase(), '1.5'));
+    expectOk(res, 201);
+    expect(res.body).toMatchObject({ kind: 'ISSUE', status: 'ISSUED', extra: true, lotNo: ids.xLot2, qty: '1.5000', reason: 'Spillage at granulation', authorizedByName: expect.any(String) });
+    ids.xIssue = res.body.id;
+    const row = await client.query(
+      `SELECT p.planned_qty::text, p.issued_qty::text, p.potency_pct::text, s.meaning, s.user_id::text AS signer
+         FROM prod.production_order_lots p JOIN core.e_signatures s ON s.id = p.extra_esign_id WHERE p.order_id = $1 AND p.is_extra`,
+      [ids.xOrder],
+    );
+    expect(row.rows).toEqual([{ planned_qty: '1.5000', issued_qty: '1.5000', potency_pct: '100.0000', meaning: 'APPROVED', signer: userIds.pdm }]);
+    const j = await client.query(
+      `SELECT e.event, l.debit::text, l.credit::text FROM fin.journal_lines l JOIN fin.journal_entries e ON e.id = l.entry_id
+        WHERE l.production_order_id = $1 ORDER BY l.id`,
+      [ids.xOrder],
+    );
+    expect(j.rows.at(-1)).toEqual({ event: 'MATERIAL_ISSUE', debit: '15.00', credit: '0.00' });
+    // Stages wait for the dispensing checker as for any issue; a different person verifies it.
+    expectError(await post('store', `/prod/orders/${ids.xOrder}/issues/${ids.xIssue}/verify`, { signature: sign('REVIEWED') }), 403, 'FORBIDDEN');
+    expectOk(await post('op', `/prod/orders/${ids.xOrder}/issues/${ids.xIssue}/verify`, { signature: sign('REVIEWED', 'Checked 1.5 kg') }));
+    // Unused extra material goes back like any issue (the latest plan row of the lot).
+    expectOk(await post('store', `/prod/orders/${ids.xOrder}/returns`, { barcode: ids.xLot2, qty: '0.5', locationId: ids.loc, reason: 'Left after top-up' }), 201);
+    const back = await client.query(`SELECT issued_qty::text FROM prod.production_order_lots WHERE order_id = $1 AND is_extra`, [ids.xOrder]);
+    expect(back.rows[0].issued_qty).toBe('1.0000');
+  });
+
+  it('the "Extra issuances" report and the batch cost show it separately; values only with fin.costing.view', async () => {
+    const forFloor = await get('op', `/prod/extra-issues?orderId=${ids.xOrder}`);
+    expectOk(forFloor);
+    expect(forFloor.body).toEqual([expect.objectContaining({ batchNo: expect.any(String), lotNo: ids.xLot2, qty: '1.5000', value: null, status: 'VERIFIED', reason: 'Spillage at granulation', issuedOn: TODAY })]);
+    const forFinance = await get('fm', `/prod/extra-issues?from=${TODAY}&to=${TODAY}`);
+    expectOk(forFinance); // prod.view or fin.costing.view
+    expect(forFinance.body).toEqual([expect.objectContaining({ lotNo: ids.xLot2, value: '15.00', authorizedByName: expect.any(String), verifiedByName: expect.any(String) })]);
+    expectError(await get('qcx', '/prod/extra-issues'), 403, 'FORBIDDEN');
+    expectError(await get('op', `/prod/extra-issues?from=${day(1)}&to=${TODAY}`), 400, 'VALIDATION_FAILED');
+    expect((await get('op', `/prod/extra-issues?from=${day(1)}&to=${day(2)}`)).body).toEqual([]);
+    const cost = await get('fm', `/fin/reports/batch-cost?batchId=${ids.xOrder}&to=${TODAY}`);
+    expectOk(cost);
+    expect(cost.body.rows[0].cells).toMatchObject({ issued: '35.00', extraIssued: '15.00', returned: '5.00' });
+  });
+
+  it('LOT_NOT_APPROVED: an extra issue takes only APPROVED lots (a lot QA put on HOLD)', async () => {
+    const held = await receive(ids.xApi!, '5', { assayPct: '100', expiry: 200 });
+    await moveLotForTest(await one(`SELECT id FROM inv.lots WHERE lot_no = $1`, [held]), 'HOLD');
+    expectError(await extra('store', body(held, '1')), 422, 'LOT_NOT_APPROVED');
+  });
+
+  it('DB: an extra plan row needs the PM APPROVED signature on the batch (not the inserter\'s own), and is issued in full in its transaction', async () => {
+    const plan = await client.query<{ material_id: string; lot_id: string; extra_esign_id: string; a: string | null; w: string | null }>(
+      `SELECT material_id, lot_id, extra_esign_id, planned_assay_pct AS a, planned_water_pct AS w FROM prod.production_order_lots WHERE order_id = $1 AND is_extra`, [ids.xOrder],
+    );
+    const p = plan.rows[0]!;
+    const insert = (esign: string | null) =>
+      client.query(
+        `INSERT INTO prod.production_order_lots (order_id, material_id, lot_id, planned_qty, potency_pct, planned_assay_pct, planned_water_pct, is_extra, extra_reason, extra_esign_id)
+         VALUES ($1, $2, $3, 1, 100, $7, $8, $4, $5, $6)`,
+        [ids.xOrder, p.material_id, p.lot_id, esign !== null, esign !== null ? 'DB test' : null, esign, p.a, p.w],
+      );
+    await expect(inTx(userIds.store!, () => insert(null))).rejects.toThrow(/RECORD_LOCKED/);
+    await expect(inTx(userIds.pdm!, () => insert(p.extra_esign_id))).rejects.toThrow(/SEGREGATION_OF_DUTIES/);
+    await expect(inTx(userIds.store!, () => insert(p.extra_esign_id))).rejects.toThrow(/issued in full/);
+    const doer = await client.query<{ id: string }>(`SELECT doer_esign_id AS id FROM prod.material_issues WHERE id = $1`, [ids.xIssue]);
+    await expect(inTx(userIds.op!, () => insert(doer.rows[0]!.id))).rejects.toThrow(/ESIGN_REQUIRED/);
+    await expect(inTx(userIds.store!, () => client.query(`UPDATE prod.production_order_lots SET extra_reason = 'changed' WHERE order_id = $1 AND is_extra`, [ids.xOrder]))).rejects.toThrow(/RECORD_LOCKED/);
   });
 });
 

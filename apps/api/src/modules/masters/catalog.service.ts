@@ -207,6 +207,11 @@ export async function listCategories(auth: AuthContext, query: MasterListQuery):
   const rows = await repo.listCategories(db, where, paging(query));
   return page(rows.map(stamped), await repo.countWhere(db, itemCategories, where), query);
 }
+/** For Finance (inventory account map, 0074): every item category of the company, active or not, by code. */
+export async function itemCategoryRefs(q: Queryable, companyId: string): Promise<{ id: string; code: string; name: string; isActive: boolean }[]> {
+  return repo.allCategories(q, companyId);
+}
+
 export async function getCategory(auth: AuthContext, id: string): Promise<CategoryDto> {
   return stamped(found(await repo.findCategory(db, auth.companyId, id), 'Item category'));
 }

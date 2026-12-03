@@ -33,8 +33,12 @@ const statusFor: Partial<Record<ErrorCode, number>> = {
   PRICE_LIST_LOCKED: 409,
   QUOTATION_SUPERSEDED: 409,
   COST_RATE_IN_FORCE: 409,
+  INVENTORY_ACCOUNT_CHANGED: 409,
   /** A stored file no longer matches its recorded SHA-256: never serve it. */
   FILE_INTEGRITY_FAILED: 500,
+  RATE_LIMITED: 429,
+  PAYLOAD_TOO_LARGE: 413,
+  MALFORMED_BODY: 400,
 };
 
 /** Throw this from services. Business-rule codes default to HTTP 422. */
@@ -103,9 +107,30 @@ export const notFound: RequestHandler = (req, _res, next) => {
   next(new AppError('NOT_FOUND', `No route for ${req.method} ${req.path}`));
 };
 
-export const errorHandler: ErrorRequestHandler = (err: unknown, _req, res, _next) => {
-  if (err instanceof AppError) {
-    res.status(err.status).json({ error: { code: err.code, message: err.message, details: err.details } });
+/**
+ * Errors raised by Express / body-parser before a handler runs (bad JSON, body too large). They carry an HTTP
+ * status and a `type`; their message can quote the body, so it is never sent back.
+ */
+function fromHttpError(err: unknown): AppError | undefined {
+  if (!(err instanceof Error)) return undefined;
+  const { type, status } = err as Error & { type?: unknown; status?: unknown };
+  if (type === 'entity.too.large' || status === 413) return new AppError('PAYLOAD_TOO_LARGE', 'The request body is too large');
+  if (type === 'entity.parse.failed') return new AppError('MALFORMED_BODY', 'The request body is not valid JSON');
+  if (typeof type === 'string' && typeof status === 'number' && status >= 400 && status < 500) {
+    return new AppError('VALIDATION_FAILED', 'The request body could not be read');
+  }
+  return undefined;
+}
+
+// Every response below is built from a code and our own message: never a stack trace, SQL text, a query
+// parameter or a driver message (tested in __tests__/http-security.test.ts). Unknown errors are logged with
+// the request id, and the id is returned so support can find the log line.
+export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, _next) => {
+  const known = err instanceof AppError ? err : fromHttpError(err);
+  if (known) {
+    const retryAfter = (known.details as { retryAfterSeconds?: unknown } | undefined)?.retryAfterSeconds;
+    if (known.code === 'RATE_LIMITED' && typeof retryAfter === 'number') res.setHeader('Retry-After', String(retryAfter));
+    res.status(known.status).json({ error: { code: known.code, message: known.message, details: known.details } });
     return;
   }
   if (err instanceof ZodError) {
@@ -120,6 +145,7 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, _req, res, _next
     res.status(dbError.status).json({ error: { code: dbError.code, message: dbError.message } });
     return;
   }
-  logger.error({ err }, 'Unhandled error');
-  res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Something went wrong' } });
+  const requestId = typeof req.id === 'string' || typeof req.id === 'number' ? String(req.id) : undefined;
+  logger.error({ err, requestId }, 'Unhandled error');
+  res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'Something went wrong', details: { requestId } } });
 };

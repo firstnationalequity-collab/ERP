@@ -14,6 +14,7 @@ import { type Actor } from '../../../core/transition/transition';
 import { createLot, postMovement } from '../../../engines/inventory';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { fgExpiryDate, yieldPct } from '../outputs.service';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -171,7 +172,7 @@ beforeAll(async () => {
   await inTx('1', async () => {
     ids.tab = await one(`INSERT INTO master.uoms (code, name) VALUES ('TAB', 'Tablet') RETURNING id`);
     ids.kg = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.cat = await one(`INSERT INTO master.item_categories (code, name) VALUES ('GEN', 'General') RETURNING id`);
+    ids.cat = await one(mappedCategorySql('GEN', 'General'));
     ids.toll = await one(`INSERT INTO master.customers (code, name, ntn, is_toll_customer, status) VALUES ('TOLLOUT', 'Toll', '1234567', true, 'ACTIVE') RETURNING id`);
     await history('master.customers', ids.toll, null, 'ACTIVE');
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);

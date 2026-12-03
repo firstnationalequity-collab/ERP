@@ -389,3 +389,45 @@ describe('withholding tax needs a confirmed rate (0013)', () => {
     await expect(tx(fm, () => client.query(`UPDATE master.tax_codes SET wht_base = 'INCL_SALES_TAX' WHERE id = $1`, [st]))).rejects.toThrow(/only a withholding/);
   });
 });
+
+// Review of Codex PR #6 (03-12-2026): manual vouchers are guarded by the database too (0064), not only by the service.
+describe('manual journal vouchers in the database (0064)', () => {
+  function manualDraft(lines: [string, string, string][]): Promise<string> {
+    return tx(fm, async () => {
+      seq += 1;
+      const id = await one(
+        `INSERT INTO fin.journal_entries (doc_no, entry_date, source_type, narration, status)
+         VALUES ($1, '2026-11-18', 'MANUAL', 'manual db test', 'DRAFT') RETURNING id`,
+        [`JV-T-${seq}`],
+      );
+      await history('fin.journal_entries', id, null, 'DRAFT', fm);
+      let n = 0;
+      for (const [code, debit, credit] of lines) {
+        n += 1;
+        await client.query(`INSERT INTO fin.journal_lines (entry_id, line_no, account_id, debit, credit) VALUES ($1, $2, $3, $4, $5)`, [
+          id, n, acct[code], debit, credit,
+        ]);
+      }
+      return id;
+    });
+  }
+
+  it('marks the AR, AP, inventory and GRNI accounts as control accounts', async () => {
+    const { rows } = await client.query<{ code: string }>(`SELECT code FROM fin.accounts WHERE is_control ORDER BY code`);
+    expect(rows.map((r) => r.code)).toEqual(expect.arrayContaining(['1210', '1310', '2110', '2120']));
+  });
+
+  it('refuses to post a manual voucher on a control account, approved or not (CONTROL_ACCOUNT)', async () => {
+    for (const control of ['1210', '1310', '2110', '2120']) {
+      const id = await manualDraft([[control, '10', '0'], ['1110', '0', '10']]);
+      await expect(post(id)).rejects.toThrow(/CONTROL_ACCOUNT/);
+      expect((await entry(id)).status).toBe('DRAFT');
+    }
+  });
+
+  it('refuses to post a manual voucher without an approved JOURNAL approval', async () => {
+    const id = await manualDraft([['5300', '10', '0'], ['1110', '0', '10']]);
+    await expect(post(id)).rejects.toThrow(/approval is required/);
+    expect((await entry(id)).status).toBe('DRAFT');
+  });
+});

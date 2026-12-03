@@ -8,6 +8,30 @@ import { databaseUrl } from '../config/env';
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
 
+/** Migration files shipped with this build, in apply order. */
+export async function migrationFiles(): Promise<string[]> {
+  return (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
+}
+
+export interface MigrationStatus {
+  /** Files in this build not yet applied to the database. */
+  pending: string[];
+  /** Applied to the database but unknown to this build (the database is newer than the code). */
+  unknown: string[];
+}
+
+/** Compare the build's migration files with core.schema_migrations (for /ready and the deploy check). */
+export async function migrationStatus(q: Pick<pg.Pool, 'query'>): Promise<MigrationStatus> {
+  const files = await migrationFiles();
+  const res = await q.query<{ name: string }>('SELECT name FROM core.schema_migrations');
+  const applied = new Set(res.rows.map((r) => r.name));
+  const known = new Set(files);
+  return {
+    pending: files.filter((f) => !applied.has(f)),
+    unknown: [...applied].filter((f) => !known.has(f)).sort(),
+  };
+}
+
 export async function migrate(connectionString = databaseUrl): Promise<string[]> {
   const client = new pg.Client({ connectionString });
   await client.connect();
@@ -40,14 +64,4 @@ export async function migrate(connectionString = databaseUrl): Promise<string[]>
   }
   return applied;
 }
-
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  migrate()
-    .then((applied) => {
-      console.log(applied.length ? `Applied: ${applied.join(', ')}` : 'Database is up to date');
-    })
-    .catch((err: unknown) => {
-      console.error(err);
-      process.exit(1);
-    });
-}
+// Command line: db/migrate-cli.ts (kept apart so that importing this module, e.g. for /ready, never migrates).

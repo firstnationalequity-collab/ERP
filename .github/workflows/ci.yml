@@ -59,5 +59,17 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      # Production builds: the API bundles (dist/*.js) and the web app, whose chunk-size budget fails the build.
+      - name: Build
+        run: pnpm build
+
       - name: Test
         run: pnpm test
+
+      # M10 Done-when "restore from backup tested": back up the test database as the tests left it, restore it
+      # into a scratch database and compare every table's rows, triggers and constraints (scripts/restore-test.sh).
+      - name: Restore test
+        run: >-
+          docker run --rm --network host -v "$PWD/scripts:/scripts:ro"
+          -e SOURCE_DATABASE_URL=postgres://albert:albert@localhost:5432/albert_erp_test
+          postgres:16 bash /scripts/restore-test.sh

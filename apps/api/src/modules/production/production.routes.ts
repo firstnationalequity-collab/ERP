@@ -8,6 +8,8 @@ import {
   CheckOutputRequest,
   CreateProductionOrderRequest,
   GenerateBmrRequest,
+  ExtraIssueReportQuery,
+  ExtraIssueRequest,
   IssueMaterialRequest,
   ProductionOrderCancelRequest,
   ProductionOrderListQuery,
@@ -19,11 +21,12 @@ import {
   UpdateProductionOrderRequest,
   VerifyIssueRequest,
 } from '@albert/shared';
-import { requirePermission } from '../../core/rbac/require-permission';
+import { requireAnyPermission, requirePermission } from '../../core/rbac/require-permission';
 import { asyncHandler, authOf, requestMeta } from '../../core/auth/middleware';
 import { idempotent } from '../../core/idempotency/idempotency';
 import * as orders from './orders.service';
 import * as issues from './issues.service';
+import * as extraIssues from './extra-issues.service';
 import * as stages from './stages.service';
 import * as outputs from './outputs.service';
 import * as closes from './closes.service';
@@ -58,9 +61,16 @@ r.post('/orders/:id/cancel', VIEW, once, asyncHandler(async (req, res) => {
 
 // ---------------------------------------------------------------- material issue by scan + dispensing checker; returns (task 3)
 // Issue / return: the Storekeeper (inv.movement.post). Verify: a different user holding prod.stage.sign (checker).
+r.get('/extra-issues', requireAnyPermission('prod.view', 'fin.costing.view'), asyncHandler(async (req, res) => {
+  res.json(await extraIssues.extraIssueReport(authOf(req), ExtraIssueReportQuery.parse(req.query)));
+}));
 r.get('/orders/:id/issues', VIEW, asyncHandler(async (req, res) => { res.json(await issues.listIssues(authOf(req), idOf(req))); }));
 r.post('/orders/:id/issues', requirePermission('inv.movement.post'), once, asyncHandler(async (req, res) => {
   res.status(201).json(await issues.issueMaterial(authOf(req), idOf(req), IssueMaterialRequest.parse(req.body), requestMeta(req)));
+}));
+// Extra issue (0075): the Storekeeper with the Production Manager's authorisation at the same terminal.
+r.post('/orders/:id/extra-issues', requirePermission('inv.movement.post'), once, asyncHandler(async (req, res) => {
+  res.status(201).json(await issues.extraIssue(authOf(req), idOf(req), ExtraIssueRequest.parse(req.body), requestMeta(req)));
 }));
 r.post('/orders/:id/issues/:issueId/verify', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
   const issueId = z.string().regex(/^\d+$/, 'Invalid id').parse(req.params.issueId);

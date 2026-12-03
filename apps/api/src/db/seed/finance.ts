@@ -32,6 +32,12 @@ export const PLACEHOLDER_ACCOUNTS: readonly AccountSeed[] = [
   { code: '1240', name: 'Advance income tax (collected at import)', type: 'ASSET', parent: '1200' },
   { code: '1300', name: 'Stock in trade', type: 'ASSET', parent: '1000', header: true },
   { code: '1310', name: 'Stock - all item categories', type: 'ASSET', parent: '1300' },
+  // Core enhancement 1 (owner 03-12-2026; 0074): placeholder control accounts Finance maps item categories to.
+  { code: '1311', name: 'Stock - raw materials', type: 'ASSET', parent: '1300' },
+  { code: '1312', name: 'Stock - packing materials', type: 'ASSET', parent: '1300' },
+  { code: '1313', name: 'Stock - API and excipients', type: 'ASSET', parent: '1300' },
+  { code: '1314', name: 'Stock - consumables and spares', type: 'ASSET', parent: '1300' },
+  { code: '1316', name: 'Stock - finished goods', type: 'ASSET', parent: '1300' },
   { code: '1320', name: 'Work in process', type: 'ASSET', parent: '1300' },
   { code: '2000', name: 'Liabilities', type: 'LIABILITY', header: true },
   { code: '2100', name: 'Trade and other payables', type: 'LIABILITY', parent: '2000', header: true },

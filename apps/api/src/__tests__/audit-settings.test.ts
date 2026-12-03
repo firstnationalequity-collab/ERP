@@ -9,7 +9,7 @@ import { withTransaction } from '../db/client';
 import { runSeed } from '../db/seed/run';
 import { authenticateToken, txContext } from '../core/auth/auth.service';
 import { recordSignature, verifySignature } from '../core/esign/esign.service';
-import { fieldChanges } from '../core/audit/audit.service';
+import { fieldChanges, listAuditTables } from '../core/audit/audit.service';
 import { getSetting, registerSetting } from '../core/settings/app-settings.service';
 import { createTestUser, TEST_PASSWORD } from '../test/factories';
 import { ownFiscalPeriods } from '../test/clock';
@@ -52,6 +52,13 @@ afterAll(async () => {
 });
 
 describe('audit trail viewer', () => {
+  it('lists every audited table name once, sorted (index walk, M10): same as SELECT DISTINCT', async () => {
+    const { rows } = await client.query<{ t: string }>('SELECT DISTINCT table_name AS t FROM core.audit_log ORDER BY t');
+    const tables = await listAuditTables();
+    expect(tables.length).toBeGreaterThan(1);
+    expect(tables).toEqual(rows.map((r) => r.t));
+  });
+
   it('shows any change with who, when, why and the exact field changes (M1 "Done when")', async () => {
     const target = await createTestUser({ username: 'u_target', fullName: 'Before Name' });
     const edit = await request(app)

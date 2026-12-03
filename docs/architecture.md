@@ -271,6 +271,8 @@ Every business event calls the inventory engine and the posting engine inside on
 
 **FG lot valuation** (owner decision 2026-11-18, Q8, Option A): the FG lot is created in QUARANTINE when output is recorded at packing, valued at the actual cost of the materials issued to the batch so far. At batch close the difference between the actual batch cost and the value booked at output (conversion + true-up) is added to the lot as a value-only adjustment, in the same transaction as the close journal; stock that left the lot before close (e.g. samples) keeps its provisional value, and the adjustment applies to the stock still held.
 
+**Inventory control accounts per item category** (owner 03-12-2026; 0074): the INVENTORY account of every stock journal comes from `fin.inventory_account_map` (one account per item category, mapped by the Finance Manager with an e-signature), never from a posting rule; a category with no account refuses stock postings. A remap is append-only: when the category holds own stock, an `INVENTORY_RECLASS` journal dated that day moves its whole ledger value from the old to the new account (posted history unchanged); stock postings of the category dated before the remap are refused, and a reversal of an older journal is followed by a reclass onto the current account. Inventory accounts (`fin.is_inventory_account`) = mapped accounts plus accounts of INVENTORY posting rules made before 0074; the valuation reconciles each account on a date against the categories mapped to it that day.
+
 Accounts are not hard-coded: `posting_rules` maps (event, account role, item category) to an account, so Finance can change the chart without code. Each event uses the account roles listed in `PostingEventRoles` (`packages/shared/src/enums.ts`); a rule with no item category is the default for every category. Journal entries are created DRAFT and posted only when balanced (≥ 2 lines, debits = credits); posted lines never change (decisions 18-11-2026, M2 task 4).
 
 | Event | Stock effect | Debit | Credit |
@@ -337,6 +339,7 @@ Each module below lists its screens and the rules its services must enforce; end
 
 ### 7.4 Sales
 
+- Toll pricing (owner 2026-12-03; 0070): a toll (contract) product is quoted per 1,000 units; the sales-order line takes that price ÷ 1000 as its unit price (service and database), and the toll invoice bills dispatched quantity × the sales-order unit price (plus Albert-supplied material charges).
 - Screens: customers, quotations (with cost sheet: materials, conversion, overhead, margin per 1,000 units), sales orders, credit-hold queue, order book, delivery requests, customer ledger and ageing.
 - Rules: price comes from the approved quotation or price list; credit check on confirm = open AR + unbilled confirmed orders + this order vs credit limit; over limit → ON\_CREDIT\_HOLD for the Finance Manager.
 
@@ -371,13 +374,13 @@ Each module below lists its screens and the rules its services must enforce; end
 
 ### 7.9 Finished Goods and Dispatch
 
-- Screens: delivery orders from sales orders, FEFO pick list, pick by scan, gate pass, proof of delivery, returns receipt.
-- Rules: only RELEASED FG lots; a dispatch goes only to an ACTIVE customer (`CUSTOMER_NOT_ACTIVE`, engine + DB, 0019; owner 2026-11-18), while a return may come from an inactive one; dispatch posting creates the stock move, the COGS entry and the sales invoice draft; returns go into a new HOLD return lot linked to the original lot, at a returns area, valued at the original unit cost (§4, §6; owner 2026-11-18, Q9); a return never exceeds what was dispatched to that customer from the original lot (incl. its re-released return lots) less that customer's earlier returns, so every dispatch and return movement names the customer (0018); QA then re-releases the return lot (`qa.batch.release`, e-signature, mandatory assessment reason) or rejects it (`qa.lot.reject_fg`, e-signature, QA Manager only); the credit note (revenue, tax, receivable) is the sales module's.
+- Screens: delivery orders from sales orders, FEFO pick list, pick by scan, gate pass, proof of delivery (owner 2026-12-03: the signed dispatch + delivery note for now; customer-signed note upload later), returns receipt.
+- Rules: only RELEASED FG lots; a dispatch goes only to an ACTIVE customer (`CUSTOMER_NOT_ACTIVE`, engine + DB, 0019; owner 2026-11-18), while a return may come from an inactive one; dispatch posting creates the stock move and the COGS entry; Finance then creates the sales invoice from dispatched delivery lines (owner 2026-12-03; no draft at dispatch); returns go into a new HOLD return lot linked to the original lot, at a returns area, valued at the original unit cost (§4, §6; owner 2026-11-18, Q9); a return never exceeds what was dispatched to that customer from the original lot (incl. its re-released return lots) less that customer's earlier returns, so every dispatch and return movement names the customer (0018); QA then re-releases the return lot (`qa.batch.release`, e-signature, mandatory assessment reason) or rejects it (`qa.lot.reject_fg`, e-signature, QA Manager only); the credit note (revenue, tax, receivable) is the sales module's.
 
 ### 7.10 Finance
 
 - Screens: chart of accounts, journal vouchers, sales invoices, receipts, vendor invoices, payments, bank reconciliation, period close, batch cost sheet, trial balance, P&L, balance sheet, AR/AP ageing, customer margin, sales-tax register.
-- Rules: invoice only for dispatched quantity; an invoice is final only after FBR returns an invoice number (stored and printed with the FBR QR code); period close checks no DRAFT documents in the period.
+- Rules: invoice only for dispatched quantity; an invoice is final only after FBR returns an invoice number (stored and printed with the FBR QR code). Period close (owner 2026-12-03; 0069): refused with `PERIOD_HAS_UNPOSTED` (service and database, no acknowledgement overrides it) while any document dated in the period is DRAFT or pending approval (GRN, landed cost, vendor invoice, vendor payment, debit note, sales / toll invoice, credit note, customer receipt, journal voucher) or a vendor invoice is in MATCH_EXCEPTION (a CANCELLED journal voucher does not block: owner 2026-12-03, 0071, a manual JV moves DRAFT → CANCELLED by its creator or the Finance Manager with a reason and never posts); open batches with WIP at the period end are shown as a warning the closer must acknowledge (the acknowledged list is kept in the close audit).
 
 ### 7.11 FBR integration
 

@@ -34,6 +34,10 @@ export const ErrorCodes = [
   'NUMBER_SERIES_MISSING',
   'APPROVAL_RULE_MISSING',
   'POSTING_RULE_MISSING',
+  'INVENTORY_ACCOUNT_NOT_MAPPED',
+  'INVENTORY_ACCOUNT_REMAPPED',
+  'INVENTORY_ACCOUNT_CHANGED',
+  'PLAN_NOT_EXHAUSTED',
   'APPROVER_ROLE_NOT_ALLOWED',
   'FILE_TOO_LARGE',
   'FILE_TYPE_NOT_ALLOWED',
@@ -80,6 +84,8 @@ export const ErrorCodes = [
   'AMOUNT_EXCEEDS_OPEN',
   /** A warning the actor must acknowledge first, e.g. a vendor's filer status checked too long ago (owner 2026-11-26; 0032). */
   'ACKNOWLEDGEMENT_REQUIRED',
+  /** A period does not close while documents dated in it are unposted (owner 2026-12-03; 0069). */
+  'PERIOD_HAS_UNPOSTED',
   /** A return debit note is not reversed: its lot is no longer REJECTED (the return emptied it: RETURNED; or destroyed) (owner 2026-11-27; 0033). */
   'LOT_RETURN_NOT_REVERSIBLE',
   'CREDIT_LIMIT_EXCEEDED',
@@ -148,6 +154,8 @@ export const ErrorCodes = [
   'TOLL_SUPPLIER_REQUIRED',
   /** A CUSTOMER-supplied line of a toll batch is short of the customer's approved stock: release is blocked (422). */
   'TOLL_MATERIAL_SHORT',
+  /** Owner 2026-12-03 (0070): a toll (contract) product is quoted per 1,000 units; the order line takes price ÷ 1000 (422). */
+  'TOLL_PRICE_PER_1000_REQUIRED',
   /** Release check (M6 task 2): a material is short of APPROVED stock, or only held in lots that are not approved (422). */
   'MATERIAL_NOT_AVAILABLE',
   /** Issue by scan (M6 task 3; 0055): the scanned lot is not in the batch's lot plan (422). */
@@ -188,6 +196,12 @@ export const ErrorCodes = [
   'FILLER_INSUFFICIENT',
   'OPEN_DEVIATION',
   'DUPLICATE_REQUEST',
+  /** Too many requests or password attempts from this IP / for this username; details.retryAfterSeconds (429). */
+  'RATE_LIMITED',
+  /** The request body is larger than the configured limit (413). */
+  'PAYLOAD_TOO_LARGE',
+  /** The request body is not valid JSON (400). */
+  'MALFORMED_BODY',
   'INTERNAL_ERROR',
 ] as const;
 export type ErrorCode = (typeof ErrorCodes)[number];

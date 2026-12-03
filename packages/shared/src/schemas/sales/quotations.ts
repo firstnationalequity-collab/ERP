@@ -13,6 +13,8 @@ const qty = decimalString(14, 4, 'Quantity').refine((v) => /[1-9]/.test(v), 'Qua
 /** A cost-sheet amount per 1,000 of the line's unit: money NUMERIC(18,2), zero or more. */
 const per1000 = (label: string) => decimalString(16, 2, label);
 const unitPrice = unitRate('Unit price').refine((v) => /[1-9]/.test(v), 'Unit price must be above zero');
+/** Toll (contract) products are quoted per 1,000 units (owner 03-12, 0070); at most 3 decimals so ÷ 1000 is exact. */
+const pricePer1000 = decimalString(12, 3, 'Price per 1,000').refine((v) => /[1-9]/.test(v), 'Price per 1,000 must be above zero');
 const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency: 3-letter ISO code');
 
 /**
@@ -78,8 +80,12 @@ export interface FormulaCostDto {
 }
 
 const line = z
-  .object({ itemId: id, uomId: id, qty, unitPrice, costSheet: CostSheet, notes: optText(500) })
+  .object({ itemId: id, uomId: id, qty, unitPrice: unitPrice.optional(), pricePer1000: pricePer1000.optional(), costSheet: CostSheet, notes: optText(500) })
   .strict()
+  .refine((l) => (l.unitPrice === undefined) !== (l.pricePer1000 === undefined), {
+    path: ['unitPrice'],
+    message: 'Give the unit price (own products) or the price per 1,000 (toll products)',
+  })
   .refine((l) => ['rmCost', 'pmCost', 'conversionCost', 'overheadCost'].some((k) => /[1-9]/.test(l.costSheet[k as keyof CostSheet])), {
     path: ['costSheet'],
     message: 'Fill in the cost sheet (RM, PM, conversion or overhead)',
@@ -143,6 +149,8 @@ export interface QuotationLineDto {
   /** What the discount is measured against: the list price, else the sheet price. */
   referencePrice: string;
   unitPrice: string;
+  /** Toll products: the quoted price per 1,000 units (unitPrice = this ÷ 1000); null for own products. */
+  pricePer1000: string | null;
   /** (reference − quoted) / reference × 100, never below 0. */
   discountPercent: string;
   lineAmount: string;

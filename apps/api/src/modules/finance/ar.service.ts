@@ -138,12 +138,15 @@ async function buildInvoice(tx: Tx, auth: AuthContext, customer: SalesCustomerRe
   const taxCodes = await purchTaxCodes(tx, auth.companyId, [...products.values()].flatMap((row) => row.taxCodeId ? [row.taxCodeId] : []));
   const picks = await invoicePicks(tx, auth.companyId, request.deliveryLineIds);
   const lots = await lotsByIds(tx, auth.companyId, picks.map((pick) => pick.lotId));
+  // A re-released customer-return lot (<lot>-R<n>) belongs to the batch of its original lot (review 03-12-2026).
+  const parents = await lotsByIds(tx, auth.companyId, [...lots.values()].flatMap((lot) => lot.parentLotId ? [lot.parentLotId] : []));
   const batches = new Map<string, InvoiceBatch[]>();
   for (const pick of picks) {
     const lot = lots.get(pick.lotId);
     if (!lot) throw new AppError('VALIDATION_FAILED', 'The delivered lot record is missing');
+    const origin = lot.parentLotId ? parents.get(lot.parentLotId) ?? lot : lot;
     const rows = batches.get(pick.lineId) ?? [];
-    rows.push({ lotNo: lot.lotNo, batchNo: lot.mfrBatchNo ?? lot.lotNo, qty: pick.qty });
+    rows.push({ lotNo: lot.lotNo, batchNo: origin.mfrBatchNo ?? origin.lotNo, qty: pick.qty });
     batches.set(pick.lineId, rows);
   }
   const closedBatches = new Map((toll ? await billableBatches(tx, auth.companyId, [...new Set([...batches.values()].flat().map((row) => row.batchNo))]) : [])
@@ -170,7 +173,9 @@ async function buildInvoice(tx: Tx, auth: AuthContext, customer: SalesCustomerRe
         }
       }
     }
-    const conversion = new Decimal(toll ? origin.baseQty : origin.qty).times(origin.unitPrice).times(origin.exchangeRate).div(toll ? 1000 : 1);
+    // Own and toll lines bill qty × the sales-order unit price, the same basis as the order amount and its
+    // credit exposure (review 03-12-2026: the "per 1,000" basis is the quotation cost sheet's, not the price's).
+    const conversion = new Decimal(origin.qty).times(origin.unitPrice).times(origin.exchangeRate);
     const net = round(round(conversion).plus(total(materialCharges.map((m) => m.charge))));
     if (!net.gt(0)) throw new AppError('VALIDATION_FAILED', 'The invoiced amount must be positive');
     if (!toll) await checkMrp(tx, { ...origin, unitPrice: new Decimal(origin.unitPrice).times(origin.exchangeRate).toFixed(6),

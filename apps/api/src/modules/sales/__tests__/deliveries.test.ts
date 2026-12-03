@@ -58,7 +58,7 @@ async function transaction<T>(actor: string, work: () => Promise<T>) {
 async function glEqualsLedger() {
   const gl = (await client.query<{ v: string }>(
     `SELECT COALESCE(sum(l.debit - l.credit), 0)::numeric(18,2)::text AS v FROM fin.journal_lines l JOIN fin.journal_entries e ON e.id = l.entry_id
-      WHERE e.status IN ('POSTED', 'REVERSED') AND l.account_id IN (SELECT account_id FROM fin.posting_rules WHERE account_role = 'INVENTORY')`,
+      WHERE e.status IN ('POSTED', 'REVERSED') AND fin.is_inventory_account(e.company_id, l.account_id)`,
   )).rows[0]!.v;
   const ledger = (await client.query<{ v: string }>(
     `SELECT COALESCE(sum(m.value), 0)::numeric(18,2)::text AS v FROM inv.stock_movements m JOIN inv.lots l ON l.id = m.lot_id WHERE l.owner_type = 'OWN'`,

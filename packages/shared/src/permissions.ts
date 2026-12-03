@@ -99,6 +99,7 @@ export const Permissions = {
   'prod.output.verify': qaAction('Verify a signed output/yield entry with e-signature (checker; creates the FG lot)'),
   'prod.batch.close': action('Submit batch close (Supervisor)'),
   'prod.batch.approve_close': action('Approve batch close with e-signature (Production Manager)'),
+  'prod.extra_issue.approve': qaAction('Authorise an extra issue of material to a batch beyond its lot plan, with e-signature and reason (Production Manager; 0075)'),
 
   // qa
   'qa.view': view('View deviations and batch releases'),
@@ -143,6 +144,7 @@ export const Permissions = {
   'fin.bank.reconcile': action('Bank reconciliation'),
   'fin.rate.manage': action('Maintain daily exchange rates (Finance Manager; owner 2026-11-25, Q4)'),
   'fin.cost_rate.manage': action('Maintain dated cost rates per production line: machine-hour, labour-hour, overhead % (Finance Manager; M6, 0059)'),
+  'fin.inventory_account.map': action('Map an item category to its inventory control account; a remap posts the reclassification, with an e-signature (Finance Manager; 0074)'),
   'fin.costing.view': view('Batch cost and margin'),
   'fin.report.view': view('Financial statements and ledgers'),
 

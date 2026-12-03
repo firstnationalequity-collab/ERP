@@ -5,11 +5,11 @@ import type { JournalEntryDetailDto, JournalEntryDto, JournalImpactQuery, Journa
 import { txContext, type RequestMeta } from '../../core/auth/auth.service';
 import { withTransaction, type Tx } from '../../db/client';
 import { recordSignature, verifySignature } from '../../core/esign/esign.service';
-import { createManualJournal, JOURNAL_TABLE, postManualJournal, reverseManualJournal } from '../../engines/posting/posting.engine';
+import { cancelManualJournal, createManualJournal, JOURNAL_TABLE, postManualJournal, reverseManualJournal } from '../../engines/posting/posting.engine';
 import * as approvalRepo from '../../core/approvals/approvals.repo';
-import { registerApprovalHandler, startApproval } from '../../core/approvals/approvals.service';
+import { cancelApproval, registerApprovalHandler, startApproval } from '../../core/approvals/approvals.service';
 import { getCustomer, getVendor } from '../masters/parties.service';
-import type { CreateManualJournal, ReverseManualJournal } from '@albert/shared';
+import type { CancelManualJournal, CreateManualJournal, ReverseManualJournal } from '@albert/shared';
 import { db } from '../../db/client';
 import { likePattern, listWhere } from '../../db/list';
 import { journalEntries } from '../../db/schema/fin';
@@ -161,6 +161,18 @@ export async function post(auth: AuthContext, id: string) {
     const [approval] = await approvalRepo.recentApprovalsOf(tx, auth.companyId, JOURNAL_TABLE, id);
     if (approval?.status !== 'APPROVED') throw new AppError('INVALID_TRANSITION', 'Approve the voucher before posting it');
     await postManualJournal(tx, auth, id);
+  });
+  return getJournal(auth, id);
+}
+
+/** Owner 03-12-2026 (0071): DRAFT → CANCELLED by the creator or the Finance Manager; a waiting approval is withdrawn. */
+export async function cancel(auth: AuthContext, id: string, input: CancelManualJournal) {
+  await withTransaction(txContext(auth, input.reason), async (tx) => {
+    const entry = await repo.findJournalEntry(tx, auth.companyId, id, true);
+    if (!entry || entry.sourceType !== 'MANUAL' || entry.reversalOf) throw new AppError('NOT_FOUND', 'Manual journal voucher not found');
+    if (entry.status !== 'DRAFT') throw new AppError('INVALID_TRANSITION', `Journal ${entry.docNo} is ${entry.status}; only a DRAFT voucher is cancelled`);
+    await cancelApproval(tx, auth, JOURNAL_TABLE, id, input.reason);
+    await cancelManualJournal(tx, auth, id, input.reason);
   });
   return getJournal(auth, id);
 }

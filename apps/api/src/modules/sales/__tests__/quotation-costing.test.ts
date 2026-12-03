@@ -16,6 +16,7 @@ import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import { type Actor } from '../../../core/transition/transition';
 import { createLot, postMovement, reverseMovements } from '../../../engines/inventory';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -137,7 +138,7 @@ beforeAll(async () => {
     for (const [key, code] of [['tab', 'TAB'], ['pack', 'PACK10'], ['kg', 'KG'], ['g', 'G'], ['pcs', 'PCS']] as const) {
       ids[key] = await one(`INSERT INTO master.uoms (code, name) VALUES ($1, $1) RETURNING id`, [code]);
     }
-    ids.cat = await one(`INSERT INTO master.item_categories (code, name) VALUES ('GEN', 'General') RETURNING id`);
+    ids.cat = await one(mappedCategorySql('GEN', 'General'));
     ids.cust = await one(`INSERT INTO master.customers (code, name, ntn, status) VALUES ('CITY', 'City Pharmacy', '1234567', 'ACTIVE') RETURNING id`);
     await history('master.customers', ids.cust!, null, 'ACTIVE');
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('RMS', 'RM store') RETURNING id`);

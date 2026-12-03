@@ -125,6 +125,13 @@ export async function setAdjustedQty(tx: Tx, materialId: string, qty: string): P
   await tx.update(productionOrderMaterials).set({ adjustedQty: qty }).where(eq(productionOrderMaterials.id, materialId));
 }
 
+/** 0075: one extra lot-plan row (an extra issue), returned for the issue row that consumes it. */
+export async function insertExtraLotPlan(tx: Tx, row: typeof productionOrderLots.$inferInsert): Promise<ProductionOrderLotRow> {
+  const [created] = await tx.insert(productionOrderLots).values(row).returning();
+  if (!created) throw new Error('extra lot plan insert returned no row');
+  return created;
+}
+
 export async function insertLotPlan(
   tx: Tx,
   rows: (typeof productionOrderLots.$inferInsert)[],

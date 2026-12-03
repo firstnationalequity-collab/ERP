@@ -21,6 +21,7 @@ import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 
 import { arCustomer, arGet, arGetPdf, arPost, arProductFixture, arSign, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
+import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -177,7 +178,7 @@ async function expectJournal(sourceType: string, sourceId: string, event: Postin
 async function glEqualsLedger(): Promise<void> {
   const { rows: gl } = await client.query<{ v: string }>(
     `SELECT COALESCE(sum(l.debit - l.credit), 0)::text AS v FROM fin.journal_lines l JOIN fin.journal_entries e ON e.id = l.entry_id
-      WHERE e.status IN ('POSTED', 'REVERSED') AND l.account_id IN (SELECT account_id FROM fin.posting_rules WHERE account_role = 'INVENTORY')`,
+      WHERE e.status IN ('POSTED', 'REVERSED') AND fin.is_inventory_account(e.company_id, l.account_id)`,
   );
   const { rows: led } = await client.query<{ v: string }>(
     `SELECT COALESCE(sum(m.value), 0)::text AS v FROM inv.stock_movements m JOIN inv.lots l ON l.id = m.lot_id WHERE l.owner_type = 'OWN'`,
@@ -221,7 +222,7 @@ beforeAll(async () => {
   }
   await inTx('1', async () => {
     ids.uom = await one(`INSERT INTO master.uoms (code, name) VALUES ('KG', 'Kilogram') RETURNING id`);
-    ids.category = await one(`INSERT INTO master.item_categories (code, name) VALUES ('API', 'Active ingredients') RETURNING id`);
+    ids.category = await one(mappedCategorySql('API', 'Active ingredients'));
     const wh = await one(`INSERT INTO master.warehouses (code, name) VALUES ('MAIN', 'Main store') RETURNING id`);
     ids.loc = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'QUAR', 'Quarantine bay') RETURNING id`, [wh]);
   });
@@ -523,6 +524,7 @@ it('balances the trial balance and inventory reconciliation after the full M3 to
   const balances = new Map((inventory.body as FinanceReportResult).rows.map((row) => [row.key, row.cells.value]));
   expect(balances.get('difference')).toBe('0.00');
   expect(balances.get('stock')).toBe(balances.get('gl'));
+  await glEqualsLedger();
 }, 60_000);
 
 it('reconciles dashboard sales, receivables, payables, bank and stock with M3–M8 reports', async () => {
@@ -805,3 +807,33 @@ it('finds exact and prefix document numbers without leaking unauthorized records
   expect(await find('qa', traceBatch.number)).toContainEqual({ kind:'LOT', id:traceBatch.lotId, number:traceBatch.number });
   expect(await find('wm','%_')).toEqual([]);
 });
+
+it('review of PR #8: sales include toll conversion and material charges; receivables = ageing and GL AR less advances', async () => {
+  const tollCustomer = await arCustomer('100000', true);
+  const toll = await arProductFixture({ price: '1', taxRate: '18', qty: '1000', tollCustomerId: tollCustomer, albertMaterialCost: '101' });
+  const tollInvoice = await postArFixtureInvoice(tollCustomer, toll, '1000');
+  expect(tollInvoice.posted.body.kind).toBe('TOLL_INVOICE');
+  const banks = await arGet('ar', '/fin/receipt-banks');
+  assertArOk(banks);
+  // Part paid with customer WHT, plus an advance (receipt above the allocation).
+  const receipt = await arPost('ar', '/fin/customer-receipts', {
+    customerId: tollCustomer, bankAccountId: String(banks.body[0].id), bankReference: 'DASH-REVIEW', date: TODAY,
+    amount: '500', whtAmount: '20', allocations: [{ invoiceId: tollInvoice.id, amount: '400' }],
+  });
+  assertArOk(receipt, 201);
+  assertArOk(await arPost('ar', `/fin/customer-receipts/${receipt.body.id}/post`, {}, true));
+
+  const d = (await arGet('fm', '/dashboard')).body as ManagementDashboard;
+  const tb = await arGet('fm', `/fin/reports/trial-balance?from=2026-07-01&to=${TODAY}`);
+  assertArOk(tb);
+  const closing = (code: string) => new Decimal((tb.body as FinanceReportResult).rows.find((r) => r.cells.code === code)?.cells.closing ?? '0');
+  expect(d.sales?.year).toBe(closing('4100').plus(closing('4200')).negated().toFixed(2));
+  const ageing = await arGet('fm', '/fin/ar-ageing');
+  assertArOk(ageing);
+  const buckets = Decimal.sum(0, ...ageing.body.totals.map((row: { amount: string }) => row.amount));
+  const advances = Decimal.sum(0, ...ageing.body.advances.map((row: { amount: string }) => row.amount));
+  expect(advances.toFixed(2)).not.toBe('0.00');
+  expect(d.receivables?.total).toBe(buckets.toFixed(2));
+  expect(d.receivables?.buckets).toEqual(ageing.body.totals.map((row: { amount: string }) => row.amount));
+  expect(new Decimal(d.receivables!.total).minus(advances).toFixed(2)).toBe(closing('1210').toFixed(2));
+}, 60_000);
