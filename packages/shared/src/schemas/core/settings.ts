@@ -69,6 +69,8 @@ export type PeriodCloseBlocker = {
   date: string;
   status: string;
   wip: string | null;
+  /** true = an unposted document: the period cannot close (PERIOD_HAS_UNPOSTED); false = a warning to acknowledge (open batch WIP). */
+  blocking: boolean;
 };
 export interface PeriodCloseChecklist {
   blockers: PeriodCloseBlocker[];

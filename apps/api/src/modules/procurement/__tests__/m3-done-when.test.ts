@@ -504,6 +504,7 @@ it('balances the trial balance and inventory reconciliation after the full M3 to
   const balances = new Map((inventory.body as FinanceReportResult).rows.map((row) => [row.key, row.cells.value]));
   expect(balances.get('difference')).toBe('0.00');
   expect(balances.get('stock')).toBe(balances.get('gl'));
+  await glEqualsLedger();
 }, 60_000);
 
 it('reconciles dashboard sales, receivables, payables, bank and stock with M3–M8 reports', async () => {

@@ -115,10 +115,17 @@ export async function closePeriod(auth: AuthContext, id: string, reason: string,
     await assertInOrder(tx, auth.companyId, period, 'CLOSED');
     if (period.status !== 'OPEN') throw new AppError('INVALID_TRANSITION', 'Only an open period can be closed');
     const current = await checklist(tx, period);
-    if (current.blockers.length && (!acknowledged || (checklistVersion && checklistVersion !== current.version))) {
-      throw new AppError('ACKNOWLEDGEMENT_REQUIRED', 'Review and acknowledge the current period close blockers', current);
+    // Owner 2026-12-03: unposted documents dated in the period block the close outright (no acknowledgement);
+    // open batches with WIP are a warning the closer acknowledges. The database refuses the same (0069).
+    const unposted = current.blockers.filter((b) => b.blocking);
+    if (unposted.length) {
+      throw new AppError('PERIOD_HAS_UNPOSTED', 'Post or cancel the documents dated in this period before closing it', { unposted });
     }
-    const auditReason = current.blockers.length ? `${reason}\nAcknowledged blockers: ${JSON.stringify(current.blockers)}` : reason;
+    const warnings = current.blockers.filter((b) => !b.blocking);
+    if (warnings.length && (!acknowledged || (checklistVersion && checklistVersion !== current.version))) {
+      throw new AppError('ACKNOWLEDGEMENT_REQUIRED', 'Review and acknowledge the open batches with WIP', current);
+    }
+    const auditReason = warnings.length ? `${reason}\nAcknowledged open batches with WIP: ${JSON.stringify(warnings)}` : reason;
     if (auditReason !== reason) await repo.setCloseAuditReason(tx, auditReason);
     await transition(tx, FiscalPeriodMoves, { entityId: id, to: 'CLOSED', actor: auth, reason: auditReason });
   });

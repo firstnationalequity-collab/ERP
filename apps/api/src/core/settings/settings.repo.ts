@@ -103,7 +103,8 @@ export async function findPeriod(q: Queryable, companyId: string, id: string, lo
 
 export async function periodCloseBlockers(q: Queryable, companyId: string, from: string, to: string) {
   const { rows } = await q.execute<import('@albert/shared').PeriodCloseBlocker>(sql`
-    SELECT b.kind, b.doc_id AS id, b.doc_no AS "docNo", b.doc_date::text AS date, b.status, b.wip
+    SELECT b.kind, b.doc_id AS id, b.doc_no AS "docNo", b.doc_date::text AS date, b.status, b.wip,
+           b.kind <> 'PROD_ORDER' AS blocking
       FROM core.period_close_blockers(${companyId}::bigint, ${from}::date, ${to}::date) b
      ORDER BY b.kind, b.doc_date, b.doc_id`);
   return rows;

@@ -87,3 +87,13 @@ export async function inventoryReportLots(q: Queryable, companyId: string, input
     ORDER BY l.lot_no, l.id LIMIT ${input.limit ?? 1} OFFSET ${input.offset ?? 0}`);
   return rows;
 }
+
+/** Own-stock ledger value per item category on a date (for the inventory-to-GL reconciliation per account). */
+export async function ownStockValueByCategory(q: Queryable, companyId: string, to: string) {
+  const { rows } = await q.execute<{ categoryId: string; value: string }>(sql`
+    SELECT i.category_id::text AS "categoryId", sum(m.value)::text AS value
+    FROM inv.stock_movements m JOIN inv.lots l ON l.id = m.lot_id JOIN master.items i ON i.id = l.item_id
+    WHERE m.company_id = ${companyId} AND m.movement_date <= ${to}::date AND l.owner_type = 'OWN'
+    GROUP BY i.category_id`);
+  return rows;
+}

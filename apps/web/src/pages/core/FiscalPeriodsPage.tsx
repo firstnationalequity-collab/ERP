@@ -105,7 +105,7 @@ export function FiscalPeriodsPage() {
 }
 
 const blockerNames: Record<string, string> = {
-  GRN: 'Goods receipt', VENDOR_INVOICE: 'Vendor invoice', VENDOR_PAYMENT: 'Vendor payment',
+  GRN: 'Goods receipt', LANDED_COST: 'Landed cost', VENDOR_INVOICE: 'Vendor invoice', VENDOR_PAYMENT: 'Vendor payment', DEBIT_NOTE: 'Debit note',
   SALES_INVOICE: 'Sales invoice', TOLL_INVOICE: 'Toll invoice', CREDIT_NOTE: 'Credit note',
   CUSTOMER_RECEIPT: 'Customer receipt', JOURNAL: 'Journal voucher', PROD_ORDER: 'Open batch with WIP',
 };
@@ -122,7 +122,9 @@ function ClosePeriodModal({ period, onClose, onClosed }: { period: FiscalPeriodD
     refetchOnMount: 'always',
   });
   const data = checklist.data;
-  const blocked = !!data?.blockers.length;
+  // Owner 2026-12-03: unposted documents block the close; open batches with WIP need an acknowledgement.
+  const unposted = data?.blockers.filter((row) => row.blocking) ?? [];
+  const warned = !!data?.blockers.some((row) => !row.blocking);
   const acknowledged = !!data && data.version === acknowledgedVersion;
   async function close({ reason }: { reason: string }) {
     if (!data) return;
@@ -143,20 +145,23 @@ function ClosePeriodModal({ period, onClose, onClosed }: { period: FiscalPeriodD
   return (
     <Modal open width={800} title={`Close ${period.name}`} onCancel={onClose} onOk={() => form.submit()}
       okText="Close period" confirmLoading={busy} okButtonProps={{ danger: true,
-        disabled: !data || checklist.isFetching || checklist.isError || (blocked && !acknowledged) }}>
+        disabled: !data || checklist.isFetching || checklist.isError || unposted.length > 0 || (warned && !acknowledged) }}>
       {checklist.isError && <Alert showIcon type="error" message={errorText(checklist.error)} />}
       {error && <Alert showIcon type="error" message={error} />}
+      {unposted.length > 0 && <Alert showIcon type="error" style={{ marginBottom: 12 }}
+        message={`${unposted.length} unposted document(s) dated in this period. Post or cancel them before closing.`} />}
       <Table<PeriodCloseBlocker> loading={checklist.isFetching} dataSource={data?.blockers ?? []}
         size="small" rowKey={(row) => `${row.kind}:${row.id}`} pagination={{ pageSize: 12 }}
         locale={{ emptyText: 'No period close blockers' }} columns={[
           { title: 'Type', render: (_, row) => blockerNames[row.kind] ?? row.kind },
+          { title: 'Effect', render: (_, row) => row.blocking ? 'Blocks close' : 'Warning' },
           { title: 'Document', dataIndex: 'docNo' },
           { title: 'Date', render: (_, row) => formatDate(row.date) },
           { title: 'Status', render: (_, row) => <StatusTag status={row.status} /> },
           { title: 'WIP (PKR)', render: (_, row) => row.wip === null ? '' : formatDecimal(row.wip, 2), align: 'right' },
         ]} />
-      {blocked && <Checkbox checked={acknowledged} onChange={(event) => setAcknowledgedVersion(event.target.checked ? data?.version : undefined)}>
-        I acknowledge the listed blockers.
+      {warned && unposted.length === 0 && <Checkbox checked={acknowledged} onChange={(event) => setAcknowledgedVersion(event.target.checked ? data?.version : undefined)}>
+        I acknowledge the open batches with WIP listed above.
       </Checkbox>}
       <Form form={form} layout="vertical" onFinish={close} style={{ marginTop: 16 }}>
         <Form.Item name="reason" label="Reason for closing" rules={[{ required: true, whitespace: true, min: 3 }]}>

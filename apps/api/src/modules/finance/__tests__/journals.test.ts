@@ -160,6 +160,28 @@ describe('manual journal vouchers', () => {
     expectError(await post('acc', base, { ...await draft(), date: '2026-07-15' }), 422, 'PERIOD_CLOSED');
   });
 
+  it('locks a submitted voucher: its lines and data cannot change in the database (RECORD_LOCKED)', async () => {
+    const created = await post('acc', base, await draft());
+    expect(created.status).toBe(201);
+    expect((await post('acc', `${base}/${created.body.id}/submit`)).body.approvalStatus).toBe('PENDING');
+    const { rows } = await client.query<{ id: string }>(`SELECT id FROM fin.accounts WHERE code = '5300'`);
+    const attempt = async (sqlText: string, params: unknown[]) => {
+      await client.query('BEGIN');
+      try {
+        await client.query(`SELECT set_config('app.user_id', '1', true), set_config('app.company_id', '1', true)`);
+        await client.query(sqlText, params);
+      } finally {
+        await client.query('ROLLBACK');
+      }
+    };
+    await expect(attempt(`INSERT INTO fin.journal_lines (entry_id, line_no, account_id, debit) VALUES ($1, 9, $2, 1)`,
+      [created.body.id, rows[0]!.id])).rejects.toThrow(/RECORD_LOCKED/);
+    await expect(attempt(`UPDATE fin.journal_lines SET debit = 1 WHERE entry_id = $1 AND line_no = 1`, [created.body.id]))
+      .rejects.toThrow(/RECORD_LOCKED/);
+    await expect(attempt(`UPDATE fin.journal_entries SET narration = 'changed' WHERE id = $1`, [created.body.id]))
+      .rejects.toThrow(/RECORD_LOCKED/);
+  });
+
   it('refuses approval by the creator even when they hold the Finance Manager role', async () => {
     const created = await post('dual', base, await draft());
     const submitted = await post('dual', `${base}/${created.body.id}/submit`);
