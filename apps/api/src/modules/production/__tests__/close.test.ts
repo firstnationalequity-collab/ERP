@@ -529,6 +529,14 @@ describe('batch manufacturing record', () => {
     const released = await qaRelease(order);
     expectOk(released);
     expect(released.body).toMatchObject({ status: 'RELEASED_FOR_SALE', lotStatus: 'RELEASED' });
+    // The released lot carries its batch cost (conversion added at close); dispatch is valued at that cost.
+    const adjustment = (await client.query<{ debit: string }>(
+      `SELECT l.debit FROM fin.journal_entries e JOIN fin.journal_lines l ON l.entry_id = e.id
+        WHERE e.event = 'FG_COST_ADJUSTMENT' AND e.source_type = 'PROD_ORDER' AND e.source_id = $1 AND l.debit > 0`, [order],
+    )).rows;
+    expect(adjustment).toHaveLength(1);
+    expect(new Decimal(adjustment[0]!.debit).gt(0)).toBe(true);
+    const unitCost = (await client.query<{ unit_cost: string }>('SELECT unit_cost FROM inv.lots WHERE id = $1', [lot.id])).rows[0]!.unit_cost;
     const customer = await inTx('1', async () => {
       const id = await one(`INSERT INTO master.customers (code,name,ntn,status) VALUES ('M7-DSP','M7 Dispatch','7654321','ACTIVE') RETURNING id`);
       await history('master.customers', id, null, 'ACTIVE');
@@ -541,6 +549,7 @@ describe('batch manufacturing record', () => {
         date: TODAY, refDocType: 'TEST_DELIVERY', refDocId: order,
       });
       expect(movement.qty).toBe('-2.0000');
+      expect(movement.value).toBe(new Decimal(unitCost).mul(2).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).neg().toFixed(2));
       await postStockJournal(tx, store, { movements: [movement], narration: 'QA released dispatch' });
       const firstReturn = await createReturnLot(tx, store, { originalLotId: lot.id });
       const secondReturn = await createReturnLot(tx, store, { originalLotId: lot.id });

@@ -16,7 +16,7 @@ Current milestone: **M6 — Production** (task 8 open) and **M7 — QA & Dispatc
 | M10 Hardening & staging | Not started | | | |
 | M11 UAT & go-live | Not started | | | |
 
-## Handoff (03-12-2026, Codex PRs #1–#4 recorded; review of #1–#4 in progress)
+## Handoff (03-12-2026, Codex PRs #1–#4 recorded and reviewed)
 
 **State:** We work on `main`, one commit per task, pushed. API tests need the Docker DB (`docker compose up -d`). `pnpm typecheck` clean; 923 tests green after M6 task 6 (862 API, 31 web, 30 shared). Task details: `docs/progress-log.md`.
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
@@ -37,7 +37,8 @@ Current milestone: **M6 — Production** (task 8 open) and **M7 — QA & Dispatc
 **M7 (Codex):**
 - [x] A. (PR #3, 0061) Deviations OPEN → UNDER_REVIEW → CLOSED (QA Manager conclusion); QA release / reject of FG lots and re-release of return lots with the DB release checklist (passing reviewed QC, no open OOS, batch closed, deviations closed, CURRENT BMR, signer separation); out-of-range yield closes only with a closed yield deviation. QA → Deviations, Batch release.
 - [x] B. (PR #4, 0062) Delivery orders from SOs, FEFO pick by scan (override reason), signed dispatch (Warehouse Manager, `fg.gatepass.approve`, picker ≠ dispatcher, Idempotency-Key), delivery note PDF, customer returns into HOLD lots. Rule 2 wording changed (PENDING OWNER).
-- [ ] Review of PRs #1–#4 against CLAUDE.md (03-12): esign change, rewritten tests, rule 2 in service + DB, DB release checks, glEqualsLedger. Then M6 task 8 and the M7 Done-when test + demo check.
+- [x] Review of PRs #1–#4 (03-12): esign change read-only and safe; PR #3 test rewrites keep every refusal (now via the real batch workflow); lift HOLD + release = two QA-keyed, history-logged moves, DB requires the batch decision in the same tx; rule 2 FG reservation limited to delivery picks in service + DB; DB release checklist enforced (`qa.assert_batch_release`). Fixed: dispatch-at-adjusted-cost assertion (close.test) and GL = ledger after delivery dispatch / return (deliveries.test). /check-rules clean.
+- [ ] Next: M6 task 8 (Done-when test, /check-rules), M7 Done-when test + browser demo check; review M8 PRs #5–#7.
 - Not in PRs #3–#4 (build plan M7): check gate pass / proof of delivery and "dispatch creates the sales invoice draft" (may be in M8 PR #5).
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).

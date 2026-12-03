@@ -54,6 +54,17 @@ async function transaction<T>(actor: string, work: () => Promise<T>) {
     throw err;
   }
 }
+/** Inventory GL equals Σ own-stock ledger value after delivery dispatches and customer returns (rule 5). */
+async function glEqualsLedger() {
+  const gl = (await client.query<{ v: string }>(
+    `SELECT COALESCE(sum(l.debit - l.credit), 0)::numeric(18,2)::text AS v FROM fin.journal_lines l JOIN fin.journal_entries e ON e.id = l.entry_id
+      WHERE e.status IN ('POSTED', 'REVERSED') AND l.account_id IN (SELECT account_id FROM fin.posting_rules WHERE account_role = 'INVENTORY')`,
+  )).rows[0]!.v;
+  const ledger = (await client.query<{ v: string }>(
+    `SELECT COALESCE(sum(m.value), 0)::numeric(18,2)::text AS v FROM inv.stock_movements m JOIN inv.lots l ON l.id = m.lot_id WHERE l.owner_type = 'OWN'`,
+  )).rows[0]!.v;
+  expect(gl).toBe(ledger);
+}
 const one = async (sql: string, args: string[] = []) => (await client.query<{ id: string }>(sql, args)).rows[0]!.id;
 async function salesOrder(args: { customer?: string; item?: string; qty?: string; confirm?: boolean } = {}) {
   const draft = await creditOrder(args.customer, args.item, args.qty);
@@ -191,6 +202,7 @@ it('partially delivers, reserves and ships the remainder, balances stock against
   ok(returned, 201);
   error(await returnFrom(first.id, pickId, '11'), 422, 'RETURN_EXCEEDS_DISPATCH');
   expect(returned.body).toMatchObject({ lotNo: `${own.lotNo}-R1`, lotStatus: 'HOLD' });
+  await glEqualsLedger();
   expect((await get('qa', '/qa/return-lots')).body).toContainEqual(expect.objectContaining({ lotId: returned.body.lotId, lotStatus: 'HOLD' }));
 });
 
@@ -247,6 +259,7 @@ it('refuses the wrong toll owner and ships toll stock with zero value and no dis
   ok(await dispatch('wm', d.id, 'dispatch-m7b-toll'));
   expect((await client.query("SELECT value FROM inv.stock_movements WHERE ref_doc_type='DELIVERY_ORDER' AND ref_doc_id=$1", [d.id])).rows).toEqual([{ value: '0.00' }]);
   expect((await client.query("SELECT id FROM fin.journal_entries WHERE source_type='DELIVERY_ORDER' AND source_id=$1", [d.id])).rows).toEqual([]);
+  await glEqualsLedger();
 });
 
 it('requires a reason to change FEFO and keeps the reason with the picked lot', async () => {
