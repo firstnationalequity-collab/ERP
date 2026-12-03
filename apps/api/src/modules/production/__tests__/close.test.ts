@@ -352,6 +352,7 @@ describe('batch manufacturing record', () => {
         'Machine hours  1.0000', 'Labour hours  2.0000', 'IPC mass confirmed',
         'Output  990.0000 TAB', 'Yield  99.0000%', '98.0000% to 101.0000%', 'Within range', 'Test cls_sup2',
         'Conversion cost  PKR 990.00', 'Final batch cost  PKR 1727.50', 'Test cls_pdm', 'Deviations', 'None recorded',
+        'Extra issuances (beyond the lot plan)', 'No extra issuances',
       ]) expect(body, fragment).toContain(fragment);
       const response = await pdf('op', order, generated.body.id);
       expect(response.status).toBe(200);
@@ -365,9 +366,25 @@ describe('batch manufacturing record', () => {
 
   it('requires a reason to supersede, keeps the old PDF and records the close in the new version', async () => {
     const { order } = await batch();
+    // An extra issue (0075) has its own BMR section with the reason and the Production Manager's authorisation.
+    const filler = (await get('op', `/prod/orders/${order}`)).body.materials.find((m: { isFiller: boolean }) => m.isFiller);
+    const extra = await post('store', `/prod/orders/${order}/extra-issues`, {
+      materialId: filler.id, barcode: ids.bmrFillerLot, qty: '0.5', reason: 'Spillage at compression', signature: sign('PERFORMED', 'Weighed'),
+      authorization: { username: 'cls_pdm', password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Top-up authorised' },
+    });
+    expectOk(extra, 201);
+    expectOk(await post('op2', `/prod/orders/${order}/issues/${extra.body.id}/verify`, { signature: sign('REVIEWED', 'Weight checked') }));
     await output(order, '1000');
     expectError(await create(order, 'First generation'), 400, 'VALIDATION_FAILED');
-    const first = await create(order);
+    const spy = vi.spyOn(pdfmake, 'createPdf');
+    let first: Awaited<ReturnType<typeof create>>;
+    try {
+      first = await create(order);
+      const body = JSON.stringify(spy.mock.calls[0]![0].content);
+      for (const fragment of ['Extra issuances (beyond the lot plan)', 'Spillage at compression', 'Test cls_pdm', '0.5000 KG']) expect(body, fragment).toContain(fragment);
+    } finally {
+      spy.mockRestore();
+    }
     expectOk(first, 201);
     const firstPdf = await pdf('op', order, first.body.id);
     expect(firstPdf.status).toBe(200);

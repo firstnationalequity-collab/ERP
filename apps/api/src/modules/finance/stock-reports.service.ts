@@ -4,6 +4,7 @@ import type { AuthContext } from '../../core/auth/auth.service';
 import { AppError } from '../../core/errors';
 import { inventoryValue, ownStockValueByCategory, stockLedger, stockValuation, productionMaterialCosts } from '../../engines/inventory';
 import { batchCosts } from '../production/batch-costs.service';
+import { extraIssuedValues } from '../production/extra-issues.service';
 import { ReportDecimal, amount, col, detail, limitRows, reportDates, subtotal } from './reports.service';
 import { inventoryAccountOfCategories, inventoryGlBalance, inventoryGlByAccount } from './reports.repo';
 
@@ -80,10 +81,11 @@ async function accountReconciliation(q: Queryable, companyId: string, to: string
 async function batchReport(q: Queryable, auth: AuthContext, from: string, to: string, batchId?: string): Promise<FinanceReportResult> {
   const rows = limitRows(await batchCosts(q, auth, from, to, batchId));
   const materials = await productionMaterialCosts(q, auth.companyId, rows.map((b) => b.id), to);
+  const extras = await extraIssuedValues(q, auth.companyId, rows.map((b) => b.id), to);
   return {
     columns: [col('batchNo', 'Batch no.'), col('product', 'Product'), col('source', 'Production order'), col('status', 'Cost status'),
       col('closedOn', 'Close date', 'date'), col('ownership', 'Ownership'),
-      col('issued', 'Materials issued', 'money'), col('returned', 'Material returns', 'money'),
+      col('issued', 'Materials issued', 'money'), col('extraIssued', 'of which extra issues', 'money'), col('returned', 'Material returns', 'money'),
       col('conversion', 'Conversion cost', 'money'), col('adjustment', 'FG value adjustment', 'money'),
       col('variance', 'Production variance', 'money'), col('cost', 'Final batch cost', 'money'),
       col('outputQty', 'Output quantity', 'quantity'), col('unitCost', 'Final cost per unit (PKR)'), col('yieldPct', 'Yield (%)', 'quantity')],
@@ -94,7 +96,7 @@ async function batchReport(q: Queryable, auth: AuthContext, from: string, to: st
         key: b.id, source: { type: 'PROD_ORDER', id: b.id },
         cells: { batchNo: b.batchNo, product: b.product, source: b.batchNo, status: b.closedOn ? 'Closed' : 'Open',
           closedOn: b.closedOn ?? '', ownership: b.toll ? 'Toll' : 'Albert',
-          issued: amount(materialsForBatch?.issued ?? 0), returned: amount(materialsForBatch?.returned ?? 0),
+          issued: amount(materialsForBatch?.issued ?? 0), extraIssued: amount(extras.get(b.id) ?? 0), returned: amount(materialsForBatch?.returned ?? 0),
           conversion: b.conversion ?? '', adjustment: b.adjustment ?? '', variance: b.variance ?? '',
           cost: b.cost ?? '', outputQty: outputQty ?? '', yieldPct: outputQty ? b.yieldPct ?? '' : '',
           unitCost: b.cost !== null && outputQty ? new ReportDecimal(b.cost).div(outputQty).toFixed(6) : '' },

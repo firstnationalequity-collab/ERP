@@ -56,6 +56,7 @@ export async function renderBatchRecord(
   ]);
   const signatures = await signatureManifestations(tx, companyId, [
     ...issues.flatMap((i) => [i.doerEsignId, i.verifyEsignId]),
+    ...plan.flatMap((p) => (p.extraEsignId ? [p.extraEsignId] : [])),
     ...stages.map((s) => s.signEsignId),
     ...clearances.flatMap((c) => [c.doerEsignId, c.checkEsignId]),
     output.doerEsignId, output.checkEsignId,
@@ -98,7 +99,8 @@ export async function renderBatchRecord(
     const difference = new Decimal(filler.theoreticalQty).minus(filler.adjustedQty).toFixed(4);
     fillerText = `${item?.code ?? filler.itemId} · Theoretical ${filler.theoreticalQty}, adjusted ${filler.adjustedQty}, reduction ${difference} ${item?.uomCode ?? ''}`;
   }
-  const movementRows = issues.map((i): TableCell[] => {
+  const isExtraIssue = (i: (typeof issues)[number]) => i.kind === 'ISSUE' && planById.get(i.orderLotId)!.isExtra;
+  const movementRows = issues.filter((i) => !isExtraIssue(i)).map((i): TableCell[] => {
     const planned = planById.get(i.orderLotId)!;
     const material = materialById.get(planned.materialId)!;
     const item = items.get(material.itemId);
@@ -108,6 +110,22 @@ export async function renderBatchRecord(
       i.kind === 'ISSUE' ? signedBy(i.doerEsignId) : recordedBy(i.createdBy, i.createdAt),
       i.kind === 'ISSUE' ? signedBy(i.verifyEsignId) : 'No checker recorded',
       i.reason ?? '',
+    ];
+  });
+  // Extra issuances (0075): beyond the lot plan, with the reason and the Production Manager's authorisation.
+  const extraRows = issues.filter(isExtraIssue).map((i): TableCell[] => {
+    const planned = planById.get(i.orderLotId)!;
+    const material = materialById.get(planned.materialId)!;
+    const item = items.get(material.itemId);
+    return [
+      `Line ${material.lineNo}
+${item?.code ?? material.itemId}
+${lotName(planned.lotId)}`,
+      `${i.qty} ${item?.uomCode ?? ''}`,
+      planned.extraReason ?? '',
+      signedBy(planned.extraEsignId),
+      signedBy(i.doerEsignId),
+      signedBy(i.verifyEsignId),
     ];
   });
   const stageById = new Map(stages.map((s) => [s.id, s]));
@@ -155,6 +173,10 @@ export async function renderBatchRecord(
       entry('Filler compensation', [fillerText]),
       section('Material issues and returns'),
       table(['Movement / lot', 'Quantity', 'Doer', 'Checker', 'Return reason'], [94, 64, '*', '*', 86], movementRows),
+      section('Extra issuances (beyond the lot plan)'),
+      extraRows.length
+        ? table(['Line / lot', 'Quantity', 'Reason', 'Authorised by (Production Manager)', 'Doer', 'Checker'], [70, 52, '*', 90, 80, 80], extraRows)
+        : 'No extra issuances',
       section('Line clearances'),
       clearanceRows.length ? table(['Stage / line', 'Cleared by', 'Checked by', 'Outcome and notes'], [115, '*', '*', 128], clearanceRows) : 'No line clearances recorded',
       section('Stage sign-offs and resource hours'),

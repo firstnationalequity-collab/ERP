@@ -365,6 +365,11 @@ async function materialLines(q: Queryable, companyId: string, formula: Productio
   return out;
 }
 
+/** For an extra issue (0075): the APPROVED lots a material line may use today, FEFO (usableLots). */
+export function lineLotsForExtraIssue(q: Queryable, companyId: string, order: repo.ProductionOrderRow, m: repo.ProductionOrderMaterialRow, asOf: string): Promise<FefoCandidate[]> {
+  return usableLots(q, companyId, order, m, asOf);
+}
+
 /** The APPROVED lots a material line may use, FEFO (lineOwner: own lots or the toll customer's, never both). */
 async function usableLots(q: Queryable, companyId: string, order: repo.ProductionOrderRow, m: repo.ProductionOrderMaterialRow, asOf: string): Promise<FefoCandidate[]> {
   const owner = lineOwner(order, m);

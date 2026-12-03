@@ -1,8 +1,9 @@
 // Dispensing (M6 task 3; 0055): the Storekeeper scans a planned lot, enters the weighed quantity and signs (PERFORMED);
 // a different person verifies the weighing (REVIEWED). Unused material goes back with a reason. The lot plan decides
-// what may be issued (FEFO within a line, never more than planned).
+// what may be issued (FEFO within a line, never more than planned). An extra issue (core enhancement 2; 0075) goes
+// beyond the plan once a line's planned lots are fully issued: reason + the Production Manager's witness signature.
 import { useState } from 'react';
-import { Alert, App, Button, Input, Modal, Space, Table, Tag, Typography } from 'antd';
+import { Alert, App, Button, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MaterialIssueDto, ProductionOrderDto } from '@albert/shared';
 import { api, errorText, newIdempotencyKey } from '../../api/client';
@@ -22,6 +23,9 @@ export function IssuesPanel({ order, onChanged }: { order: ProductionOrderDto; o
   const [signing, setSigning] = useState(false);
   const [verifying, setVerifying] = useState<MaterialIssueDto | null>(null);
   const [returning, setReturning] = useState(false);
+  const [extra, setExtra] = useState(false);
+  const [extraLine, setExtraLine] = useState<string | undefined>();
+  const [extraReason, setExtraReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const canIssue = can('inv.movement.post') && (order.status === 'RELEASED' || order.status === 'IN_PROCESS');
   const reload = async () => {
@@ -36,6 +40,7 @@ export function IssuesPanel({ order, onChanged }: { order: ProductionOrderDto; o
           <Input autoFocus placeholder="Scan lot label" value={barcode} onChange={(e) => setBarcode(e.target.value)} style={{ width: 220 }} aria-label="Lot barcode" />
           <Input placeholder="Weighed quantity" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value.trim())} style={{ width: 160 }} aria-label="Quantity" />
           <Button type="primary" disabled={!barcode.trim() || !qty} onClick={() => setSigning(true)}>Issue and sign</Button>
+          <Button disabled={!barcode.trim() || !qty} onClick={() => { setExtraLine(undefined); setExtraReason(''); setExtra(true); }}>Extra issue…</Button>
           {order.status === 'IN_PROCESS' && <Button onClick={() => setReturning(true)}>Return to store</Button>}
         </Space>
       )}
@@ -49,7 +54,15 @@ export function IssuesPanel({ order, onChanged }: { order: ProductionOrderDto; o
         locale={{ emptyText: 'Nothing issued yet' }}
         columns={[
           { title: 'Line', dataIndex: 'materialLineNo', width: 50 },
-          { title: 'Material', render: (_, i) => `${i.itemCode} — ${i.itemName}` },
+          {
+            title: 'Material',
+            render: (_, i) => (
+              <>
+                {i.itemCode} — {i.itemName}{' '}
+                {i.extra && i.kind === 'ISSUE' && <Tag color="purple" title={`${i.reason ?? ''} · authorised by ${i.authorizedByName ?? ''}`}>EXTRA</Tag>}
+              </>
+            ),
+          },
           { title: 'Lot', dataIndex: 'lotNo' },
           { title: 'Qty', align: 'right', render: (_, i) => `${i.kind === 'RETURN' ? '−' : ''}${formatDecimal(i.qty)} ${i.uomCode}` },
           { title: 'By', render: (_, i) => i.doneByName ?? i.doneBy },
@@ -84,6 +97,42 @@ export function IssuesPanel({ order, onChanged }: { order: ProductionOrderDto; o
           await reload();
         }}
       />
+      <ESignModal
+        open={extra}
+        title={`Extra issue: ${qty} of lot ${barcode} to ${order.batchNo}`}
+        meaning="PERFORMED"
+        summary="Beyond the lot plan, once the line's planned lots are fully issued. You sign that you weighed and dispensed it; the Production Manager authorises it here with their own password. FEFO and the lot's status and expiry still apply, and a checker verifies it."
+        countersign="required"
+        countersignBy="Production Manager"
+        okText="Issue extra"
+        onCancel={() => setExtra(false)}
+        onSubmit={async ({ signature, countersign }) => {
+          if (!extraLine) throw new Error('Choose the material line');
+          if (extraReason.trim().length < 3) throw new Error('Give the reason for the extra issue');
+          await api(`/prod/orders/${order.id}/extra-issues`, {
+            method: 'POST',
+            body: { materialId: extraLine, barcode: barcode.trim(), qty, reason: extraReason.trim(), signature, authorization: countersign },
+            idempotencyKey: newIdempotencyKey(),
+          });
+          setExtra(false);
+          setBarcode('');
+          setQty('');
+          void message.success('Extra issue posted');
+          await reload();
+        }}
+      >
+        <Space direction="vertical" style={{ width: '100%', marginBottom: 12 }}>
+          <Select
+            placeholder="Material line"
+            value={extraLine}
+            onChange={setExtraLine}
+            style={{ width: '100%' }}
+            aria-label="Material line"
+            options={order.materials.map((m) => ({ value: m.id, label: `${m.lineNo}. ${m.itemCode} — ${m.itemName}` }))}
+          />
+          <Input.TextArea placeholder="Reason for the extra issue (spillage, rejected weighing …)" value={extraReason} onChange={(e) => setExtraReason(e.target.value)} maxLength={500} aria-label="Extra issue reason" />
+        </Space>
+      </ESignModal>
       <ESignModal
         open={verifying !== null}
         title={verifying ? `Verify ${formatDecimal(verifying.qty)} ${verifying.uomCode} of lot ${verifying.lotNo}` : ''}

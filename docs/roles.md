@@ -76,6 +76,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `prod.output.verify` | action | Verify a signed output/yield entry with e-signature (checker ≠ doer); creates the FG lot in QUARANTINE and posts FG_OUTPUT. QA-controlled (owner Q17, 2026-11-19) | new (owner 2026-11-18) |
 | `prod.batch.close` | action | Submit batch close (Supervisor) | existing |
 | `prod.batch.approve_close` | action | Approve batch close with e-signature (Production Manager) | new |
+| `prod.extra_issue.approve` | action (QA-controlled) | Authorise an extra issue beyond the lot plan: witness e-signature (APPROVED) + reason at the Storekeeper's terminal | new (core enhancement 2, 0075; Production Manager) |
 | `qa.view` | view | View deviations and batch releases | new |
 | `qa.deviation.manage` | action | Raise and investigate deviations | existing |
 | `qa.deviation.close` | action | Close deviations | existing |
@@ -141,7 +142,7 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 12 | Planner | `prod.view`, `sales.view`, `inv.stock.view`, `master.view` | `prod.order.manage` |
 | 13 | Production Operator | `prod.view` | `prod.stage.sign` |
 | 14 | Production Supervisor | `prod.view`, `inv.stock.view` | `prod.stage.sign`, `prod.output.verify`, `prod.batch.close` |
-| 15 | Production Manager | `dash.department.view`, `prod.view`, `qa.view`, `inv.stock.view`, `master.view` | `prod.batch.approve_close`, `prod.order.cancel_released`, `qa.deviation.manage`, `master.formula.manage`, `master.production_line.manage` |
+| 15 | Production Manager | `dash.department.view`, `prod.view`, `qa.view`, `inv.stock.view`, `master.view` | `prod.batch.approve_close`, `prod.extra_issue.approve`, `prod.order.cancel_released`, `qa.deviation.manage`, `master.formula.manage`, `master.production_line.manage` |
 | 16 | QC Analyst | `qa.trace.view`, `qc.view`, `inv.stock.view`, `master.view` | `qc.result.enter`, `qc.spec.manage` |
 | 17 | QC Manager | `dash.department.view`, `qa.trace.view`, `qc.view`, `inv.stock.view`, `master.view` | `qc.result.review`, `qc.lot.change_status`, `qc.coa.issue`, `qc.spec.approve`, `qc.oos.close`, `qc.lot.correct_dates` |
 | 18 | QA Officer | `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `master.view` | `qa.deviation.manage`, `qa.line_clearance.verify` |

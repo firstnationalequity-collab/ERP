@@ -97,6 +97,7 @@ export const Permissions = {
   'prod.output.verify': qaAction('Verify a signed output/yield entry with e-signature (checker; creates the FG lot)'),
   'prod.batch.close': action('Submit batch close (Supervisor)'),
   'prod.batch.approve_close': action('Approve batch close with e-signature (Production Manager)'),
+  'prod.extra_issue.approve': qaAction('Authorise an extra issue of material to a batch beyond its lot plan, with e-signature and reason (Production Manager; 0075)'),
 
   // qa
   'qa.view': view('View deviations and batch releases'),

@@ -17,3 +17,16 @@ Must be refused:
 - The Accountant opening "Map" (no button; the API answers 403).
 - A stock posting of DM-PACKING dated before the day it was remapped.
 - A wrong password on the e-signature.
+
+## 2. Extra issuance to a batch
+
+1. As **demo.storekeeper**, open a RELEASED or IN_PROCESS batch (Production orders → Dispensing) and issue its planned lots of one material line in full.
+2. Scan another APPROVED lot of that material, enter a quantity and click **Extra issue…**. Choose the line, give the reason, sign (PERFORMED); **demo.production_manager** enters their username and password in the same dialog (APPROVED).
+3. The issue shows an EXTRA tag; a different person verifies it as for any issue. Its journal debits the batch's WIP.
+4. Production → Extra issuances lists it with the reason and who authorised and checked it (values for Finance). Finance → Reports → Batch cost shows it under "of which extra issues"; the regenerated BMR has an "Extra issuances" section.
+
+Must be refused:
+- An extra issue while the line's planned lots still have quantity to issue (PLAN_NOT_EXHAUSTED).
+- A later-expiring lot while an earlier one is usable (FEFO), a lot on HOLD or in QUARANTINE, more than the lot's free stock.
+- An authoriser who is not a Production Manager, or the Storekeeper authorising their own issue.
+- A batch that is PLANNED, closed or cancelled.

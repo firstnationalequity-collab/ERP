@@ -11,19 +11,21 @@
 //   Cr WIP), up to what is still issued from that lot; no checker (agent default, verification list).
 // The DB keeps the lot plan's issued quantity from these rows (0055).
 import { Decimal } from 'decimal.js';
-import type { IssueMaterialRequest, MaterialIssueDto, MaterialIssueStatus, ReturnMaterialRequest, VerifyIssueRequest } from '@albert/shared';
+import type { ExtraIssueRequest, IssueMaterialRequest, MaterialIssueDto, MaterialIssueStatus, ReturnMaterialRequest, VerifyIssueRequest } from '@albert/shared';
 import { MaterialIssueStatus as IssueStatuses } from '@albert/shared';
 import { db, withTransaction, type Tx } from '../../db/client';
 import { AppError } from '../../core/errors';
 import { companyToday } from '../../core/dates';
 import { txContext, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
-import { recordSignature, verifySignature } from '../../core/esign/esign.service';
+import { recordSignature, signatureManifestations, verifySignature, verifyWitness } from '../../core/esign/esign.service';
+import { permissionKeysForUser } from '../../core/auth/auth.repo';
 import { defineTransitions, recordInitialStatus, systemActor, transition } from '../../core/transition/transition';
 import { userNames } from '../../core/access/access.service';
-import { lotStock, lotsByIds, postMovement, type Lot } from '../../engines/inventory';
+import { lotIdsOfItems, lotStock, lotsByIds, postMovement, type Lot } from '../../engines/inventory';
 import { postStockJournal } from '../../engines/posting';
 import { productionItemNames } from '../masters/production-refs.service';
-import { PROD_ORDER_DOC, PRODUCTION_ORDER_TABLE, ProductionOrderMoves } from './orders.service';
+import { lineLotsForExtraIssue, PROD_ORDER_DOC, PRODUCTION_ORDER_TABLE, ProductionOrderMoves } from './orders.service';
+import { lotPotency } from './potency';
 import * as repo from './production.repo';
 
 export const MATERIAL_ISSUE_TABLE = 'prod.material_issues';
@@ -95,6 +97,120 @@ export async function issueMaterial(auth: AuthContext, orderId: string, input: I
     return issue.id;
   });
   return getIssue(auth, orderId, id);
+}
+
+/** What the Storekeeper and the authorising Production Manager sign for: batch, line, lot and quantity. */
+export const extraIssueSubject = (orderId: string, materialId: string, barcode: string, qty: string) =>
+  `EXTRA_ISSUE:${orderId}:${materialId}:${barcode.trim().toUpperCase()}:${new Decimal(qty).toFixed(4)}`;
+
+/**
+ * Extra issue (core enhancement 2, owner 03-12-2026; 0075): more of a material line than its lot plan holds, once the
+ * line's planned lots are fully issued (PLAN_NOT_EXHAUSTED). The Storekeeper signs PERFORMED; the Production Manager
+ * (prod.extra_issue.approve, a different person) authorises at the same terminal, APPROVED, with the reason. Only the
+ * plan limit is bypassed: the lot must be an APPROVED, unexpired lot of the line's item and owner with free stock, the
+ * earliest-expiring one (FEFO_VIOLATION); the movement re-checks status and expiry at use. One transaction: an extra
+ * lot-plan row, the ISSUE movement + MATERIAL_ISSUE journal, the issue row ISSUED (the dispensing checker verifies it
+ * as any issue). The database re-checks the signature, the key and that the extra row is issued in full.
+ */
+export async function extraIssue(auth: AuthContext, orderId: string, input: ExtraIssueRequest, meta: RequestMeta): Promise<MaterialIssueDto> {
+  if (input.signature.meaning !== 'PERFORMED') throw new AppError('VALIDATION_FAILED', 'The person who dispenses signs with the meaning PERFORMED');
+  if (input.authorization.meaning !== 'APPROVED') throw new AppError('VALIDATION_FAILED', 'The Production Manager authorises with the meaning APPROVED');
+  await withTransaction(txContext(auth), (tx) => pickExtraLot(tx, auth, orderId, input));
+  const subject = extraIssueSubject(orderId, input.materialId, input.barcode, input.qty);
+  const proof = await verifySignature(auth, input.signature, meta, subject);
+  const authorizer = await verifyWitness(auth, input.authorization, meta, subject);
+  const id = await withTransaction(txContext(auth, `Extra issue: ${input.reason}`), async (tx) => {
+    const { order, material, lot, candidate } = await pickExtraLot(tx, auth, orderId, input);
+    if (!(await permissionKeysForUser(tx, authorizer.userId)).includes('prod.extra_issue.approve')) {
+      throw new AppError('FORBIDDEN', `${authorizer.fullName} does not hold prod.extra_issue.approve; the Production Manager authorises an extra issue`);
+    }
+    const qty = new Decimal(input.qty).toFixed(4);
+    let potencyPct: string | null = null;
+    if (material.isApi) {
+      const potency = lotPotency(material.assayBasis ?? 'AS_IS', lot.assayPct, lot.waterPct);
+      if (!potency) throw new AppError('VALIDATION_FAILED', `Lot ${lot.lotNo} has no assay (and water) result for this API line`);
+      potencyPct = potency.toDecimalPlaces(4, Decimal.ROUND_HALF_UP).toFixed(4);
+    }
+    const authorization = await recordSignature(tx, authorizer, { table: PRODUCTION_ORDER_TABLE, id: order.id }, ['APPROVED']);
+    const planRow = await repo.insertExtraLotPlan(tx, {
+      orderId: order.id,
+      materialId: material.id,
+      lotId: lot.id,
+      plannedQty: qty,
+      potencyPct,
+      plannedAssayPct: material.isApi ? lot.assayPct : null,
+      plannedWaterPct: material.isApi ? lot.waterPct : null,
+      isExtra: true,
+      extraReason: input.reason,
+      extraEsignId: authorization.id,
+    });
+    const locationId = input.locationId ?? (await sourceLocation(tx, auth, lot, qty, candidate.locations.length === 1 ? candidate.locations[0]!.locationId : undefined));
+    const doc = { refDocType: PROD_ORDER_DOC, refDocId: order.id };
+    const movement = await postMovement(tx, auth, { type: 'ISSUE', lotId: lot.id, locationId, qty, date: companyToday(), ...doc });
+    await postStockJournal(tx, auth, {
+      movements: [movement],
+      narration: `Extra issue of lot ${lot.lotNo} to batch ${order.batchNo}: ${input.reason}`.slice(0, 500),
+      dimensions: { productionOrderId: order.id },
+    });
+    const sig = await recordSignature(tx, proof, { table: PRODUCTION_ORDER_TABLE, id: order.id }, ['PERFORMED']);
+    const issue = await repo.insertIssue(tx, {
+      orderId: order.id,
+      orderLotId: planRow.id,
+      kind: 'ISSUE',
+      qty,
+      locationId,
+      movementId: movement.id,
+      doerEsignId: sig.id,
+      reason: null,
+      status: 'ISSUED',
+    });
+    await recordInitialStatus(tx, MaterialIssueMoves, { entityId: issue.id, to: 'ISSUED', actor: auth });
+    if (order.status === 'RELEASED') {
+      await transition(tx, ProductionOrderMoves, { entityId: order.id, to: 'IN_PROCESS', actor: systemActor(auth.companyId) });
+    }
+    return issue.id;
+  });
+  return getIssue(auth, orderId, id);
+}
+
+/** The lot an extra issue takes, with every refusal (batch status, line, plan left, lot usable, FEFO, quantity). */
+async function pickExtraLot(tx: Tx, auth: AuthContext, orderId: string, input: ExtraIssueRequest) {
+  const order = await repo.lockOrder(tx, auth.companyId, orderId);
+  if (!order) throw new AppError('NOT_FOUND', 'Production order not found');
+  if (order.status !== 'RELEASED' && order.status !== 'IN_PROCESS') {
+    throw new AppError('INVALID_TRANSITION', `Batch ${order.batchNo} is ${order.status}; material is issued to a RELEASED or IN_PROCESS batch`, { status: order.status });
+  }
+  const material = (await repo.materialsOf(tx, [order.id])).find((m) => m.id === input.materialId);
+  if (!material) throw new AppError('VALIDATION_FAILED', `Material line ${input.materialId} is not batch ${order.batchNo}'s`, { field: 'materialId' });
+  const plan = await repo.lockLotPlan(tx, order.id);
+  const open = plan.filter((r) => r.materialId === material.id && !r.isExtra && remaining(r).gt(0));
+  if (open.length) {
+    const lots = await lotsByIds(tx, auth.companyId, open.map((r) => r.lotId));
+    throw new AppError('PLAN_NOT_EXHAUSTED', `Line ${material.lineNo} still has planned material to issue (lot ${lots.get(open[0]!.lotId)?.lotNo ?? open[0]!.lotId}: ${remaining(open[0]!).toFixed(4)}); issue it first`, {
+      left: open.map((r) => ({ lotId: r.lotId, qty: remaining(r).toFixed(4) })),
+    });
+  }
+  const barcode = input.barcode.trim().toUpperCase();
+  const candidates = await lineLotsForExtraIssue(tx, auth.companyId, order, material, companyToday());
+  const candidate = candidates.find((c) => c.lotNo.toUpperCase() === barcode);
+  if (!candidate) {
+    const ofItem = await lotsByIds(tx, auth.companyId, await lotIdsOfItems(tx, auth.companyId, [material.itemId]));
+    const lot = [...ofItem.values()].find((l) => l.lotNo.toUpperCase() === barcode);
+    if (!lot) throw new AppError('VALIDATION_FAILED', `Lot ${input.barcode} is not a lot of line ${material.lineNo}'s material`, { barcode: input.barcode });
+    if (lot.status !== 'APPROVED') throw new AppError('LOT_NOT_APPROVED', `Lot ${lot.lotNo} is ${lot.status}; only APPROVED lots are issued`, { lotId: lot.id, status: lot.status });
+    throw new AppError('INSUFFICIENT_STOCK', `Lot ${lot.lotNo} cannot be issued to this line: expired, retest due, another owner's, or no free stock`, { lotId: lot.id });
+  }
+  const before = (a: string | null, b: string | null) => a !== null && (b === null || a < b);
+  const earlier = candidates.find((c) => c.lotId !== candidate.lotId && before(c.expiryDate, candidate.expiryDate));
+  if (earlier) throw new AppError('FEFO_VIOLATION', `Issue lot ${earlier.lotNo} first (it expires earlier)`, { issueFirst: earlier.lotNo });
+  if (new Decimal(input.qty).gt(candidate.available)) {
+    throw new AppError('INSUFFICIENT_STOCK', `Lot ${candidate.lotNo} has ${candidate.available} free; ${new Decimal(input.qty).toFixed(4)} requested`, {
+      available: candidate.available,
+      requested: new Decimal(input.qty).toFixed(4),
+    });
+  }
+  const lot = (await lotsByIds(tx, auth.companyId, [candidate.lotId])).get(candidate.lotId)!;
+  return { order, material, lot, candidate };
 }
 
 /** The dispensing checker: a different user verifies the weighing with an e-signature (REVIEWED). */
@@ -227,6 +343,7 @@ async function toDtos(companyId: string, rows: repo.MaterialIssueRow[]): Promise
   const lots = await lotsByIds(db, companyId, plan.map((p) => p.lotId));
   const names = await productionItemNames(db, companyId, materials.map((m) => m.itemId));
   const users = await userNames(db, rows.flatMap((r) => [r.createdBy, ...(r.verifiedBy ? [r.verifiedBy] : [])]));
+  const authorized = await signatureManifestations(db, companyId, plan.map((p) => p.extraEsignId));
   return rows.map((r) => {
     const p = plan.find((x) => x.id === r.orderLotId);
     const m = materials.find((x) => x.id === p?.materialId);
@@ -244,7 +361,9 @@ async function toDtos(companyId: string, rows: repo.MaterialIssueRow[]): Promise
       qty: r.qty,
       uomCode: n?.uomCode ?? '',
       locationId: r.locationId,
-      reason: r.reason,
+      reason: r.reason ?? (p?.isExtra ? p.extraReason : null),
+      extra: p?.isExtra ?? false,
+      authorizedByName: p?.extraEsignId ? (authorized.get(p.extraEsignId)?.name ?? null) : null,
       doneBy: r.createdBy,
       doneByName: users.get(r.createdBy) ?? null,
       doneAt: r.createdAt.toISOString(),

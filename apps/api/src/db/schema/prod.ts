@@ -52,6 +52,10 @@ export const productionOrderLots = prod.table('production_order_lots', {
   plannedAssayPct: numeric('planned_assay_pct', { precision: 9, scale: 4 }),
   plannedWaterPct: numeric('planned_water_pct', { precision: 9, scale: 4 }),
   issuedQty: numeric('issued_qty', { precision: 18, scale: 4 }).notNull().default('0'),
+  /** 0075: an extra issue beyond the plan, authorised by the Production Manager (e-signature + reason). */
+  isExtra: boolean('is_extra').notNull().default(false),
+  extraReason: text('extra_reason'),
+  extraEsignId: bigintString('extra_esign_id'),
   ...auditColumns(),
 });
 

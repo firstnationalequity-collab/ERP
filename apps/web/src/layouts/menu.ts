@@ -32,6 +32,7 @@ export const MENU: MenuEntry[] = [
   { key: 'vendor-ledger', label: 'Vendor ledger', path: '/purch/vendor-ledger', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
   { key: 'ap-ageing', label: 'AP ageing', path: '/purch/ap-ageing', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
   { key: 'prod-orders', label: 'Production orders', path: '/prod/orders', group: 'Production', anyOf: ['prod.view'] },
+  { key: 'prod-extra-issues', label: 'Extra issuances', path: '/prod/extra-issues', group: 'Production', anyOf: ['prod.view', 'fin.costing.view'] },
   { key: 'qc-specs', label: 'Specifications', path: '/qc/specs', group: 'Quality control', anyOf: ['qc.view'] },
   { key: 'qc-samples', label: 'Sample queue', path: '/qc/samples', group: 'Quality control', anyOf: ['qc.view'] },
   { key: 'qc-review', label: 'Results review', path: '/qc/review', group: 'Quality control', anyOf: ['qc.view'] },
