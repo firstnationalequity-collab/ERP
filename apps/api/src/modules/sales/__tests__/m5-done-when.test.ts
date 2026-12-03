@@ -219,5 +219,7 @@ describe('M5 Done when: an over-limit order waits on ON_CREDIT_HOLD until the Fi
     );
     expect(audit[0]!.n).toBeGreaterThan(0);
     expectError(await patch('se', `/sales/orders/${o.body.id}`, { customerId: ids.cust, lines: [{ itemId: ids.fg, uomId: ids.tab, qty: '1' }] }), 409, 'RECORD_LOCKED');
-  });
+    // End to end through ~40 HTTP calls: ~3.3 s locally, slower on the CI runner (timed out at the 5 s default
+    // on 03-12-2026). Same explicit budget style as the other Done-when tests (m3-done-when 60 s).
+  }, 60_000);
 });
