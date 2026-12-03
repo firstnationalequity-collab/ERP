@@ -1,3 +1,4 @@
+import { lazy, Suspense, type ComponentType } from 'react';
 import { Spin } from 'antd';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext';
@@ -5,49 +6,88 @@ import { LoginPage } from './auth/LoginPage';
 import { ChangePasswordPage } from './auth/ChangePasswordPage';
 import { AppLayout } from './layouts/AppLayout';
 import { RequirePermission } from './components/RequirePermission';
-import { TraceabilityPage, LotSummaryPage } from './pages/TraceabilityPage';
 import { HomePage } from './pages/HomePage';
-import { InboxPage } from './pages/core/InboxPage';
-import { UsersPage } from './pages/core/UsersPage';
-import { RolesPage } from './pages/core/RolesPage';
-import { ApprovalRulesPage } from './pages/core/ApprovalRulesPage';
-import { NumberSeriesPage } from './pages/core/NumberSeriesPage';
-import { FiscalPeriodsPage } from './pages/core/FiscalPeriodsPage';
-import { AuditPage } from './pages/core/AuditPage';
-import { CategoriesPage, ConversionsPage, LocationsPage, ProductionLinesPage, TaxCodesPage, UomsPage, WarehousesPage } from './pages/master/CatalogPages';
-import { ItemsPage } from './pages/master/ItemsPage';
-import { CustomersPage, VendorsPage } from './pages/master/PartiesPages';
-import { ApprovedSourcesPage } from './pages/master/ApprovedSourcesPage';
-import { ProductsPage } from './pages/master/ProductsPage';
-import { FormulasPage } from './pages/master/FormulasPage';
-import { PriceListsPage } from './pages/master/PriceListsPage';
-import { PriceLookupPage } from './pages/sales/PriceLookupPage';
-import { AccountsPage, CostCentersPage, JournalsPage, PostingRulesPage } from './pages/fin/FinancePages';
-import { ExchangeRatesPage } from './pages/fin/ExchangeRatesPage';
-import { CostRatesPage } from './pages/fin/CostRatesPage';
-import { ArDocumentsPage } from './pages/fin/ArDocumentsPage';
-import { ArReportsPage } from './pages/fin/ArReportsPage';
-import { FbrSubmissionsPage } from './pages/fin/FbrSubmissionsPage';
-import { FinanceReportsPage } from './pages/fin/FinanceReportsPage';
-import { PurchaseOrdersPage, RequisitionsPage } from './pages/purch/PurchasingPages';
-import { QuotationsPage } from './pages/sales/QuotationsPage';
-import { CustomerReturnsPage, DeliveriesPage } from './pages/sales/DeliveriesPage';
-import { SalesOrdersPage } from './pages/sales/SalesOrdersPage';
-import { ProductionOrdersPage } from './pages/prod/ProductionOrdersPage';
-import { GrnPage } from './pages/purch/GrnPage';
-import { LandedCostPage } from './pages/purch/LandedCostPage';
-import { VendorInvoicesPage } from './pages/purch/VendorInvoicesPage';
-import { VendorPaymentsPage } from './pages/purch/VendorPaymentsPage';
-import { DebitNotesPage } from './pages/purch/DebitNotesPage';
-import { ApAgeingPage, VendorLedgerPage } from './pages/purch/PayablesPages';
-import { SpecsPage } from './pages/qc/SpecsPage';
-import { SamplesPage } from './pages/qc/SamplesPage';
-import { DispositionPage } from './pages/qc/DispositionPage';
-import { ExpiredLotsPage } from './pages/qa/ExpiredLotsPage';
-import { DeviationsPage } from './pages/qa/DeviationsPage';
-import { BatchReleasePage } from './pages/qa/BatchReleasePage';
-import { CoaPage } from './pages/qc/CoaPage';
-import { OosPage } from './pages/qc/OosPage';
+
+// Code split by module (M10 item 7): each module's screens are one chunk, loaded the first time one of its
+// pages opens. Login, layout and the home dashboard stay in the main bundle.
+const core = () => import('./pages/core');
+const master = () => import('./pages/master');
+const sales = () => import('./pages/sales');
+const fin = () => import('./pages/fin');
+const purch = () => import('./pages/purch');
+const prod = () => import('./pages/prod');
+const qc = () => import('./pages/qc');
+const qa = () => import('./pages/qa');
+
+type PropsOf<C> = C extends ComponentType<infer P> ? P : never;
+
+/** A named export of a lazily loaded module chunk, as a component. */
+function page<M, K extends keyof M>(load: () => Promise<M>, name: K) {
+  return lazy(async () => ({ default: (await load())[name] as M[K] & ComponentType<PropsOf<M[K]>> }));
+}
+
+const InboxPage = page(core, 'InboxPage');
+const UsersPage = page(core, 'UsersPage');
+const RolesPage = page(core, 'RolesPage');
+const ApprovalRulesPage = page(core, 'ApprovalRulesPage');
+const NumberSeriesPage = page(core, 'NumberSeriesPage');
+const FiscalPeriodsPage = page(core, 'FiscalPeriodsPage');
+const AuditPage = page(core, 'AuditPage');
+const CategoriesPage = page(master, 'CategoriesPage');
+const ConversionsPage = page(master, 'ConversionsPage');
+const LocationsPage = page(master, 'LocationsPage');
+const ProductionLinesPage = page(master, 'ProductionLinesPage');
+const TaxCodesPage = page(master, 'TaxCodesPage');
+const UomsPage = page(master, 'UomsPage');
+const WarehousesPage = page(master, 'WarehousesPage');
+const ItemsPage = page(master, 'ItemsPage');
+const CustomersPage = page(master, 'CustomersPage');
+const VendorsPage = page(master, 'VendorsPage');
+const ApprovedSourcesPage = page(master, 'ApprovedSourcesPage');
+const ProductsPage = page(master, 'ProductsPage');
+const FormulasPage = page(master, 'FormulasPage');
+const PriceListsPage = page(master, 'PriceListsPage');
+const PriceLookupPage = page(sales, 'PriceLookupPage');
+const QuotationsPage = page(sales, 'QuotationsPage');
+const CustomerReturnsPage = page(sales, 'CustomerReturnsPage');
+const DeliveriesPage = page(sales, 'DeliveriesPage');
+const SalesOrdersPage = page(sales, 'SalesOrdersPage');
+const AccountsPage = page(fin, 'AccountsPage');
+const CostCentersPage = page(fin, 'CostCentersPage');
+const JournalsPage = page(fin, 'JournalsPage');
+const PostingRulesPage = page(fin, 'PostingRulesPage');
+const ExchangeRatesPage = page(fin, 'ExchangeRatesPage');
+const CostRatesPage = page(fin, 'CostRatesPage');
+const ArDocumentsPage = page(fin, 'ArDocumentsPage');
+const ArReportsPage = page(fin, 'ArReportsPage');
+const FbrSubmissionsPage = page(fin, 'FbrSubmissionsPage');
+const FinanceReportsPage = page(fin, 'FinanceReportsPage');
+const PurchaseOrdersPage = page(purch, 'PurchaseOrdersPage');
+const RequisitionsPage = page(purch, 'RequisitionsPage');
+const GrnPage = page(purch, 'GrnPage');
+const LandedCostPage = page(purch, 'LandedCostPage');
+const VendorInvoicesPage = page(purch, 'VendorInvoicesPage');
+const VendorPaymentsPage = page(purch, 'VendorPaymentsPage');
+const DebitNotesPage = page(purch, 'DebitNotesPage');
+const ApAgeingPage = page(purch, 'ApAgeingPage');
+const VendorLedgerPage = page(purch, 'VendorLedgerPage');
+const ProductionOrdersPage = page(prod, 'ProductionOrdersPage');
+const SpecsPage = page(qc, 'SpecsPage');
+const SamplesPage = page(qc, 'SamplesPage');
+const DispositionPage = page(qc, 'DispositionPage');
+const CoaPage = page(qc, 'CoaPage');
+const OosPage = page(qc, 'OosPage');
+const ExpiredLotsPage = page(qa, 'ExpiredLotsPage');
+const DeviationsPage = page(qa, 'DeviationsPage');
+const BatchReleasePage = page(qa, 'BatchReleasePage');
+const TraceabilityPage = page(qa, 'TraceabilityPage');
+const LotSummaryPage = page(qa, 'LotSummaryPage');
+
+const pageLoading = (
+  <div style={{ padding: 48, display: 'grid', placeItems: 'center' }}>
+    <Spin />
+  </div>
+);
 
 export function App() {
   const { user, restoring } = useAuth();
@@ -65,6 +105,7 @@ export function App() {
 
   return (
     <AppLayout>
+      <Suspense fallback={pageLoading}>
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/change-password" element={<ChangePasswordPage forced={false} />} />
@@ -131,6 +172,7 @@ export function App() {
         <Route path="/admin/number-series" element={<RequirePermission anyOf={['core.settings.manage']}><NumberSeriesPage /></RequirePermission>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </AppLayout>
   );
 }

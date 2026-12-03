@@ -45,9 +45,19 @@ export async function auditEntries(q: Queryable, f: AuditFilter, limit: number, 
   return { rows, total: total?.n ?? 0 };
 }
 
+/**
+ * The audited table names. A plain DISTINCT reads the whole audit log (the largest table); this walks the
+ * (table_name, record_id) index one table name at a time instead (M10 item 7), same result.
+ */
 export async function auditTables(q: Queryable): Promise<string[]> {
-  const rows = await q.selectDistinct({ t: auditLog.tableName }).from(auditLog).orderBy(asc(auditLog.tableName));
-  return rows.map((r) => r.t);
+  const res = await q.execute<{ t: string }>(sql`
+    WITH RECURSIVE names AS (
+      SELECT min(table_name) AS t FROM core.audit_log
+      UNION ALL
+      SELECT (SELECT min(a.table_name) FROM core.audit_log a WHERE a.table_name > names.t) FROM names WHERE names.t IS NOT NULL
+    )
+    SELECT t FROM names WHERE t IS NOT NULL ORDER BY t`);
+  return res.rows.map((r) => r.t);
 }
 
 export async function statusHistoryOf(q: Queryable, companyId: string, table: string, recordId: string) {
