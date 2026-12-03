@@ -19,7 +19,8 @@ import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import { runSeed } from '../../../db/seed/run';
 import { addDays, companyToday } from '../../../core/dates';
 import { type Actor } from '../../../core/transition/transition';
-import { createLot, createReturnLot, postMovement } from '../../../engines/inventory';
+import { createLot, createReturnLot, postMovement, reserveDeliveryPick } from '../../../engines/inventory';
+import { requestSample } from '../../qc/sample-requests.service';
 import { postStockJournal } from '../../../engines/posting';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { moveLotForTest } from '../../../test/lot-fixtures';
@@ -71,11 +72,11 @@ async function actorOf(user: string): Promise<Actor> {
   return { userId: userIds[user]!, companyId: '1', permissions: new Set(keys) };
 }
 
-async function item(code: string, type: string, baseUom: string, shelfLifeMonths: number | null = null): Promise<string> {
+async function item(code: string, type: string, baseUom: string, shelfLifeMonths: number | null = null, qcRequired = false): Promise<string> {
   const id = await inTx(userIds.wm!, async () => {
     const i = await one(
-      `INSERT INTO master.items (code, name, type, category_id, base_uom_id, status, qc_required, shelf_life_months) VALUES ($1, $1, $2, $3, $4, 'DRAFT', false, $5) RETURNING id`,
-      [code, type, ids.cat, baseUom, shelfLifeMonths],
+      `INSERT INTO master.items (code, name, type, category_id, base_uom_id, status, qc_required, shelf_life_months) VALUES ($1, $1, $2, $3, $4, 'DRAFT', $6, $5) RETURNING id`,
+      [code, type, ids.cat, baseUom, shelfLifeMonths, qcRequired],
     );
     await history('master.items', i, null, 'DRAFT', userIds.wm);
     return i;
@@ -124,26 +125,30 @@ async function runBatch(productId: string, issues: [string, string][], line = id
   const o = await post('planner', '/prod/orders', { productId, plannedDate: TODAY, batchSize: '1000' });
   expectOk(o, 201);
   expectOk(await post('planner', `/prod/orders/${o.body.id}/release`));
+  await workBatch(o.body.id as string, issues, line);
+  return { order: o.body.id, batchNo: o.body.batchNo };
+}
+/** On a RELEASED order: issues and verifies each [lotNo, qty]; clears the line where needed and signs every stage. */
+async function workBatch(order: string, issues: [string, string][], line: string): Promise<void> {
   for (const [lotNo, qty] of issues) {
-    const iss = await post('store', `/prod/orders/${o.body.id}/issues`, { barcode: lotNo, qty, signature: sign('PERFORMED', 'Weighed') });
+    const iss = await post('store', `/prod/orders/${order}/issues`, { barcode: lotNo, qty, signature: sign('PERFORMED', 'Weighed') });
     expectOk(iss, 201);
-    expectOk(await post('op2', `/prod/orders/${o.body.id}/issues/${iss.body.id}/verify`, { signature: sign('REVIEWED', 'Weight checked') }));
+    expectOk(await post('op2', `/prod/orders/${order}/issues/${iss.body.id}/verify`, { signature: sign('REVIEWED', 'Weight checked') }));
   }
-  const stages = ((await get('op', `/prod/orders/${o.body.id}/stages`)).body as BatchStagesDto).stages;
+  const stages = ((await get('op', `/prod/orders/${order}/stages`)).body as BatchStagesDto).stages;
   for (const s of stages) {
     if (s.lineClearanceRequired) {
-      const clearance = await post('op', `/prod/orders/${o.body.id}/stages/${s.id}/clearances`, {
+      const clearance = await post('op', `/prod/orders/${order}/stages/${s.id}/clearances`, {
         productionLineId: line, notes: 'Line cleared before compression', signature: sign('PERFORMED'),
       });
       expectOk(clearance, 201);
       const clearanceId = (clearance.body as BatchStagesDto).stages.find((stage) => stage.id === s.id)!.clearances[0]!.id;
-      expectOk(await post('ipqa', `/prod/orders/${o.body.id}/clearances/${clearanceId}/verify`, { signature: sign('REVIEWED') }));
+      expectOk(await post('ipqa', `/prod/orders/${order}/clearances/${clearanceId}/verify`, { signature: sign('REVIEWED') }));
     }
-    expectOk(await post('op', `/prod/orders/${o.body.id}/stages/${s.id}/sign`, {
+    expectOk(await post('op', `/prod/orders/${order}/stages/${s.id}/sign`, {
       productionLineId: line, machineHours: '1', labourHours: '2', ipcNotes: s.ipcRequired ? 'IPC mass confirmed' : undefined, signature: sign('PERFORMED'),
     }));
   }
-  return { order: o.body.id, batchNo: o.body.batchNo };
 }
 /** Records (op) and verifies (sup2) the output. */
 async function output(order: string, qty: string, doer = 'op', checker = 'sup2'): Promise<void> {
@@ -910,5 +915,133 @@ describe('FG lot empty at close (LOT_EMPTY) and toll batches', () => {
   it('the batch with yield out of range is still refused at close (no deviation path until M7)', async () => {
     expect((await get('sup', `/prod/orders/${ids.lowOrder}/close`)).body.blockers[0]).toMatch(/outside 98\.0000–101\.0000 %/);
     expectError(await submit('sup', ids.lowOrder!), 422, 'YIELD_OUT_OF_RANGE');
+  });
+});
+
+// Build-plan Done-when for M6 (release blocked if any material is not approved; API quantity from an assay of 98.2 %)
+// and M7 (unreleased FG cannot be picked; QA release blocked by an open deviation), on one batch from GRN to release.
+describe('M6 and M7 Done when, end to end', () => {
+  const fgStatus = async (lotId: string) => (await client.query<{ status: string }>('SELECT status FROM inv.lots WHERE id = $1', [lotId])).rows[0]!.status;
+  const pick = async (lotId: string, itemId: string) => {
+    const store = await actorOf('store');
+    return withTransaction({ userId: store.userId, companyId: '1' }, (tx) => reserveDeliveryPick(tx, store, {
+      lotId, qty: '1', refDocType: 'DELIVERY_ORDER', refDocId: '1', itemId, ownerCustomerId: null,
+    })).then(() => 'OK', (err: { code?: string; message?: string }) => `${err.code ?? 'ERROR'}: ${err.message ?? ''}`);
+  };
+  // The engine's lot check refuses first (an UNDER_TEST FG lot), before any delivery is looked at.
+  const unreleased = /^LOT_NOT_RELEASED: Lot .* is UNDER_TEST; only RELEASED finished goods/;
+
+  it('M6: release waits for QC approval of the API lot; API quantity from its 98.2 % assay; the FG lot is left to QA', async () => {
+    const api = await item('API-DW', 'API', ids.kg!, null, true);
+    const filler = await item('FILLER-DW', 'EXCIPIENT', ids.kg!);
+    const fgItem = await item('FG-DW', 'FG', ids.tab!, 24);
+    ids.dwFgItem = fgItem;
+    ids.dwProduct = await product(fgItem);
+    await approveFgSpec(fgItem);
+    const spec = await post('qc', '/qc/specs', { itemId: api });
+    expectOk(spec, 201);
+    expectOk(await call('put', 'qc', `/qc/specs/${spec.body.id}/tests`, {
+      tests: [{ name: 'Assay', resultType: 'NUMERIC', minValue: '98', maxValue: '102', unit: '%', isAssay: true }],
+    }));
+    expectOk(await post('qc', `/qc/specs/${spec.body.id}/submit`));
+    expectOk(await post('qcm', `/qc/specs/${spec.body.id}/approve`, { signature: sign('APPROVED') }));
+    await approvedFormula(ids.dwProduct, [
+      { itemId: api, qtyPerBatch: '10', uomId: ids.kg, isApi: true, assayBasis: 'AS_IS' },
+      { itemId: filler, qtyPerBatch: '50', uomId: ids.kg, isFiller: true },
+    ], [{ name: 'DW Compression', lineClearanceRequired: true, ipcRequired: true }]);
+    const line = await post('pdm', '/master/production-lines', { code: 'DW-LINE', name: 'Done-when line' });
+    expectOk(line, 201);
+    ids.dwLine = line.body.id;
+    expectOk(await post('fm', '/fin/cost-rates', { productionLineId: ids.dwLine, effectiveFrom: TODAY, machineRate: '500', labourRate: '200', overheadPct: '10' }), 201);
+
+    // GRN of the QC-required API: QUARANTINE with its sample request; the filler (no QC) is APPROVED at receipt.
+    const store = await actorOf('store');
+    const apiLot = await withTransaction({ userId: store.userId, companyId: '1' }, async (tx) => {
+      const lot = await createLot(tx, store, { source: 'GRN', itemId: api, lotNo: 'DW-API-1', unitCost: '12.5', expiryDate: addDays(TODAY, 700) });
+      const m = await postMovement(tx, store, { type: 'RECEIPT', lotId: lot.id, locationId: ids.loc!, qty: '500', date: TODAY, refDocType: 'GRN', refDocId: String(++seq) });
+      await postStockJournal(tx, store, { movements: [m], narration: 'Done-when receipt' });
+      const sample = await requestSample(tx, store, { lotId: lot.id, source: 'GRN', refDocId: String(seq) });
+      return { id: lot.id, status: lot.status, requestId: sample.id };
+    });
+    expect(apiLot.status).toBe('QUARANTINE');
+    const fillerLot = await receive(filler, '1000');
+
+    // Release blocked while the API is held only in a lot that is not approved; nothing reserved, still PLANNED.
+    const o = await post('planner', '/prod/orders', { productId: ids.dwProduct, plannedDate: TODAY, batchSize: '1000' });
+    expectOk(o, 201);
+    const order = o.body.id as string;
+    const blocked = await get('planner', `/prod/orders/${order}/release-check`);
+    expect([blocked.body.canRelease, blocked.body.problems.map((p: Body) => p.code)]).toEqual([false, ['MATERIAL_NOT_AVAILABLE']]);
+    expectError(await post('planner', `/prod/orders/${order}/release`), 422, 'MATERIAL_NOT_AVAILABLE');
+    expect(await statusOf(order)).toBe('PLANNED');
+    expect((await client.query(`SELECT 1 FROM inv.stock_reservations WHERE ref_doc_type = 'PROD_ORDER' AND ref_doc_id = $1`, [order])).rows).toEqual([]);
+
+    // QC: sample, assay 98.2 %, review, approve: the lot carries the assay it was approved at.
+    const taken = await request(app).post(`/api/v1/qc/samples/${apiLot.requestId}/take`)
+      .set('Authorization', `Bearer ${tokens.qc}`).set('Idempotency-Key', 'm6-done-when-sample')
+      .send({ locationId: ids.loc, testQty: '1' });
+    expectOk(taken);
+    expectOk(await post('qc', `/qc/samples/${apiLot.requestId}/results`, { results: [{ specTestId: taken.body.tests[0].id, numericValue: '98.2' }] }));
+    expectOk(await post('qcm', `/qc/samples/${apiLot.requestId}/review`, { signature: sign('REVIEWED') }));
+    const approved = await post('qcm', `/qc/lots/${apiLot.id}/approve`, { signature: sign('APPROVED') });
+    expectOk(approved);
+    expect(approved.body.lotStatus).toBe('APPROVED');
+
+    // API = 10 kg × 100 / 98.2 = 10.1833 kg; the filler gives up the excess: 60 − 10.1833 = 49.8167 kg.
+    const released = await post('planner', `/prod/orders/${order}/release`);
+    expectOk(released);
+    expect(released.body.materials.map((m: Body) => m.adjustedQty)).toEqual(['10.1833', '49.8167']);
+    await workBatch(order, [['DW-API-1', '10.1833'], [fillerLot, '49.8167']], ids.dwLine!);
+    await output(order, '990');
+    const fg = await lotOf(o.body.batchNo as string);
+    expect(await fgStatus(fg.id)).toBe('QUARANTINE');
+    const sample = await sampleOutput(fg.id);
+    expectOk(await enterFgResult(sample));
+    expectOk(await reviewFgResult(sample.requestId));
+    expectError(await post('qcm', `/qc/lots/${fg.id}/approve`, { signature: sign('APPROVED') }), 422, 'FG_LOT_QA_DECIDES');
+    expect(await fgStatus(fg.id)).toBe('UNDER_TEST');
+
+    const submitted = await submit('sup', order);
+    expectOk(submitted);
+    expectOk(await decide('pdm', submitted.body.approvalId, 'approve'));
+    expect(await statusOf(order)).toBe('AWAITING_QA');
+    expect(await wipOf(order)).toBe('0.00');
+    await glEqualsLedger();
+    ids.dwOrder = order;
+    ids.dwLot = fg.id;
+  });
+
+  it('M7: the unreleased FG lot cannot be picked; QA release waits for the open deviation to close', async () => {
+    const order = ids.dwOrder!;
+    const lotId = ids.dwLot!;
+    expect(await pick(lotId, ids.dwFgItem!)).toMatch(unreleased);
+    expectOk(await post('sup', `/prod/orders/${order}/bmr`, {}), 201);
+    const deviation = await post('pdm', '/qa/deviations', { orderId: order, category: 'PROCESS', description: 'Compression speed changed mid-batch' });
+    expectOk(deviation, 201);
+    expectError(await qaRelease(order), 422, 'OPEN_DEVIATIONS');
+    await expect(moveLotForTest(lotId, 'RELEASED')).rejects.toThrow(/OPEN_DEVIATIONS/);
+    expect(await fgStatus(lotId)).toBe('UNDER_TEST');
+    expect(await pick(lotId, ids.dwFgItem!)).toMatch(unreleased);
+
+    expectOk(await post('ipqa', `/qa/deviations/${deviation.body.id}/review`, { impactAssessment: 'Within validated range', capa: 'Lock the speed setting' }));
+    expectOk(await post('qam', `/qa/deviations/${deviation.body.id}/close`, { signature: sign('APPROVED') }));
+    const released = await qaRelease(order);
+    expectOk(released);
+    expect(released.body).toMatchObject({ status: 'RELEASED_FOR_SALE', lotStatus: 'RELEASED' });
+    // Released: the lot check passes (a pick now needs only its delivery, 0062), and the lot can be dispatched.
+    expect(await pick(lotId, ids.dwFgItem!)).not.toMatch(unreleased);
+    const customer = await inTx('1', async () => {
+      const id = await one(`INSERT INTO master.customers (code,name,ntn,status) VALUES ('M7-DW','M7 Done when','7654322','ACTIVE') RETURNING id`);
+      await history('master.customers', id, null, 'ACTIVE');
+      return id;
+    });
+    const store = await actorOf('store');
+    await withTransaction({ userId: store.userId, companyId: '1' }, async (tx) => {
+      const movement = await postMovement(tx, store, {
+        type: 'DISPATCH', lotId, locationId: ids.fgLoc!, qty: '10', customerId: customer, date: TODAY, refDocType: 'TEST_DELIVERY', refDocId: order,
+      });
+      await postStockJournal(tx, store, { movements: [movement], narration: 'Released dispatch' });
+    });
+    await glEqualsLedger();
   });
 });
