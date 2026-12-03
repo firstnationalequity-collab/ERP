@@ -33,14 +33,14 @@ cleanup() {
 trap cleanup EXIT
 
 log "1/5 backup of the source"
-DATABASE_URL="$SOURCE_DATABASE_URL" BACKUP_DIR="$workdir" BACKUP_RETENTION_DAYS=1 BACKUP_PREFIX=restore_test "$here/backup.sh" > /dev/null
+DATABASE_URL="$SOURCE_DATABASE_URL" BACKUP_DIR="$workdir" BACKUP_RETENTION_DAYS=1 BACKUP_PREFIX=restore_test bash "$here/backup.sh" > /dev/null
 dump="$(ls "$workdir"/restore_test_*.dump)"
 
 log "2/5 scratch database $scratch"
 q "$ADMIN_DATABASE_URL" "CREATE DATABASE \"$scratch\"" > /dev/null
 
 log "3/5 restore"
-RESTORE_DATABASE_URL="$scratch_url" "$here/restore.sh" "$dump" > /dev/null
+RESTORE_DATABASE_URL="$scratch_url" bash "$here/restore.sh" "$dump" > /dev/null
 
 log "4/5 compare source and restored copy"
 # Exact row count of every table in the ERP schemas (and pg-boss), as one sorted text.
