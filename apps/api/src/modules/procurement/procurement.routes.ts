@@ -8,6 +8,7 @@ import {
   ApAgeingQuery,
   BillableQuery,
   ConvertPrRequest,
+  AuthorizePrExcessRequest,
   CreateVendorInvoiceRequest,
   CreateVendorPaymentRequest,
   CreateDebitNoteRequest,
@@ -89,6 +90,10 @@ r.post('/prs/:id/cancel', requirePermission('purch.pr.manage'), once, asyncHandl
 // Ordering a requisition creates a PO: the PO key.
 r.post('/prs/:id/convert', requirePermission('purch.po.manage'), once, asyncHandler(async (req, res) => {
   res.status(201).json(await prs.convertPr(authOf(req), idOf(req), ConvertPrRequest.parse(req.body)));
+}));
+r.post('/prs/:id/lines/:lineId/authorize-excess', requirePermission('purch.po.authorize_excess'), once, asyncHandler(async (req, res) => {
+  const lineId = z.string().regex(/^[1-9]\d{0,17}$/).parse(req.params.lineId);
+  res.json(await prs.authorizeExcess(authOf(req), idOf(req), lineId, AuthorizePrExcessRequest.parse(req.body), requestMeta(req)));
 }));
 
 // ---------------------------------------------------------------- purchase orders (purch.po.manage; approval in the inbox)

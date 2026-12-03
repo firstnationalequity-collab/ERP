@@ -1,3 +1,4 @@
+import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 // M3 task 2: exchange rates (owner Q4), purchase requisitions (owner Q6) and purchase orders with the approval
 // matrix, the AVL block and PO segregation — the happy path and every refusal, through the real HTTP endpoints,
 // plus the database guards of 0023.
@@ -107,7 +108,7 @@ async function approvalOf(poId: string) {
   return rows[0]!;
 }
 
-const localPo = (vendorId: string, lines: { itemId: string; qty: string; unitPrice: string }[]) => ({
+const localPo = (vendorId: string, lines: { itemId: string; qty: string; unitPrice: string; prLineId?: string }[]) => ({
   poDate: PO_DATE,
   vendorId,
   poType: 'LOCAL',
@@ -275,7 +276,7 @@ describe('purchase requisitions: department approval before conversion', () => {
     expect((await call('buyer', 'post', `/purch/prs/${pr.id}/submit`)).status).toBe(409);
   });
 
-  it('orders chosen lines on a DRAFT PO; CONVERTED once every line is ordered; a line is ordered once', async () => {
+  it('orders chosen lines on a DRAFT PO, converts when fully covered, and refuses over-ordering', async () => {
     const pr = (await call('buyer', 'get', `/purch/prs/${ids.pr}`)).body;
     const [apiLine, rmLine, spareLine] = pr.lines as { id: string }[];
     const header = { poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR' };
@@ -317,12 +318,20 @@ describe('purchase requisitions: department approval before conversion', () => {
       lines: [{ itemId: ids.api, qty: '10.5', unitPrice: '1500', prLineId: po.lines[0].prLineId }],
     });
     expect(dropped.status).toBe(400);
+    expect((await call('pm', 'post', `/purch/prs/${ids.pr}/lines/${po.lines[0].prLineId}/authorize-excess`, {
+      qty: '1.5', ...sign('APPROVED', 'Supplier pack size'),
+    })).status).toBe(200);
     const kept = await call('buyer', 'patch', `/purch/pos/${ids.poFromPr}`, {
       ...header,
       lines: po.lines.map((l: { itemId: string; prLineId: string }) => ({ itemId: l.itemId, qty: '12', unitPrice: '100', prLineId: l.prLineId })),
     });
-    expect(kept.status).toBe(200);
+    expect(kept.status, JSON.stringify(kept.body.error)).toBe(200);
     expect(kept.body.totalAmount).toBe('2400.00');
+    expect((await call('buyer', 'get', `/purch/prs/${ids.pr}`)).body.status).toBe('SUBMITTED');
+    expect((await call('buyer', 'patch', `/purch/pos/${ids.poFromPr}`, {
+      ...header, lines: po.lines.map((l: { itemId: string; prLineId: string; qty: string; unitPrice: string }) =>
+        ({ itemId: l.itemId, prLineId: l.prLineId, qty: l.qty, unitPrice: l.unitPrice })),
+    })).status).toBe(200);
     // Database: a converted requisition's line cannot leave every PO.
     await expect(raw(`DELETE FROM purch.po_lines WHERE po_id = $1`, [ids.poFromPr])).rejects.toThrow(/must stay on a purchase order/);
   });
@@ -339,7 +348,7 @@ describe('purchase orders: AVL block and header rules', () => {
   });
 
   it('lets a non-GMP item (SPARE) be bought from any active vendor', async () => {
-    const res = await call('buyer', 'post', '/purch/pos', localPo(ids.other!, [{ itemId: ids.spare!, qty: '1', unitPrice: '5000' }]));
+    const res = await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.other!, [{ itemId: ids.spare!, qty: '1', unitPrice: '5000' }]));
     expect(res.status).toBe(201);
   });
 
@@ -356,9 +365,56 @@ describe('purchase orders: AVL block and header rules', () => {
   });
 });
 
+it('serializes split POs, refuses unauthorised excess in service and DB, and frees quantity on cancellation', async () => {
+  const pr = await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Procurement', lines: [{ itemId: ids.rm, qty: '10' }] });
+  expect(pr.status).toBe(201);
+  await submitAndApproveRequisition(pr.body.id);
+  const lineId: string = pr.body.lines[0].id;
+  const order = (qty: string) => call('buyer', 'post', `/purch/prs/${pr.body.id}/convert`, {
+    poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR',
+    lines: [{ prLineId: lineId, qty, unitPrice: '1' }],
+  });
+  const first = await order('6');
+  expect(first.status).toBe(201);
+  expect((await order('5')).status).toBe(409);
+  await expect(raw('UPDATE purch.po_lines SET qty=11,line_amount=11 WHERE id=$1', [first.body.lines[0].id], users.buyer))
+    .rejects.toThrow(/exceeds requisition/);
+  const split = await Promise.all([order('4'), order('4')]);
+  expect(split.map((res) => res.status).sort()).toEqual([201, 409]);
+  const second = split.find((res) => res.status === 201)!;
+  const url = `/purch/prs/${pr.body.id}/lines/${lineId}/authorize-excess`;
+  const excess = { qty: '2', ...sign('APPROVED', 'Supplier pack size changed') };
+  expect((await call('fm', 'post', url, excess)).status).toBe(403);
+  const badSign = await call('pm', 'post', url, { ...excess, signature: { ...excess.signature, password: 'wrong' } });
+  expect([badSign.status, badSign.body.error.code]).toEqual([403, 'ESIGN_FAILED']);
+  expect((await call('pm', 'post', url, excess)).body.lines[0].authorizedExcessQty).toBe('2.0000');
+  expect((await order('2')).status).toBe(201);
+  expect((await order('1')).status).toBe(409);
+  expect((await call('buyer', 'post', `/purch/pos/${second.body.id}/cancel`, { reason: 'Vendor cannot deliver' })).status).toBe(200);
+  expect((await order('4')).status).toBe(201);
+});
+
+it('permits standalone non-GMP POs only with the setting and a reason', async () => {
+  const spare = localPo(ids.vendor!, [{ itemId: ids.spare!, qty: '1', unitPrice: '10' }]);
+  const reason = 'Emergency replacement';
+  expect((await call('buyer', 'post', '/purch/pos', { ...spare, noPrReason: reason })).status).toBe(400);
+  await raw(`INSERT INTO core.settings (key,value) VALUES ('purch.po.allow_without_pr','true')
+    ON CONFLICT (company_id,key) DO UPDATE SET value=EXCLUDED.value`);
+  try {
+    expect((await call('buyer', 'post', '/purch/pos', spare)).status).toBe(400);
+    const ok = await call('buyer', 'post', '/purch/pos', { ...spare, noPrReason: reason });
+    expect(ok.status).toBe(201);
+    expect(ok.body.noPrReason).toBe(reason);
+    const material = localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '1', unitPrice: '10' }]);
+    expect((await call('buyer', 'post', '/purch/pos', { ...material, noPrReason: reason })).status).toBe(400);
+  } finally {
+    await raw(`UPDATE core.settings SET value='false' WHERE key='purch.po.allow_without_pr'`);
+  }
+});
+
 describe('purchase orders: submit, approval matrix and segregation', () => {
   it('submits a local PO (rate 1), routes it to the Purchase Manager (≤ 500,000) and locks it', async () => {
-    const po = (await call('buyer', 'post', '/purch/pos', localPo(ids.vendor!, [{ itemId: ids.api!, qty: '100', unitPrice: '2500' }]))).body;
+    const po = (await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.vendor!, [{ itemId: ids.api!, qty: '100', unitPrice: '2500' }]))).body;
     ids.localPo = po.id;
     const sub = await call('buyer', 'post', `/purch/pos/${po.id}/submit`);
     expect(sub.status).toBe(200);
@@ -388,7 +444,7 @@ describe('purchase orders: submit, approval matrix and segregation', () => {
   });
 
   it('refuses the PO creator as approver, even when they also hold the approver role (rule 9)', async () => {
-    const po = (await call('buyerpm', 'post', '/purch/pos', localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '10', unitPrice: '100' }]))).body;
+    const po = (await orderAgainstRequisition(app, tokens['buyerpm']!, localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '10', unitPrice: '100' }]))).body;
     await call('buyer2', 'post', `/purch/pos/${po.id}/submit`); // submitted by someone else
     const approval = await approvalOf(po.id);
     const res = await call('buyerpm', 'post', `/core/approvals/${approval.id}/approve`, sign('APPROVED'));
@@ -400,7 +456,7 @@ describe('purchase orders: submit, approval matrix and segregation', () => {
 
   it('needs Finance’s rate on the PO date for an import PO; above 5,000,000 PKR it goes to Purchase Manager then Finance Manager', async () => {
     const body = { poDate: '2026-11-19', vendorId: ids.foreign, poType: 'IMPORT', currency: 'USD', incoterm: 'CIF', lines: [{ itemId: ids.api, qty: '1000', unitPrice: '25.00' }] };
-    const po = (await call('buyer', 'post', '/purch/pos', body)).body;
+    const po = (await orderAgainstRequisition(app, tokens['buyer']!, body)).body;
     expect(po.totalAmount).toBe('25000.00');
     const missing = await call('buyer', 'post', `/purch/pos/${po.id}/submit`);
     expect(missing.status).toBe(422);
@@ -427,7 +483,7 @@ describe('purchase orders: submit, approval matrix and segregation', () => {
   });
 
   it('a rejection returns the PO to DRAFT with the reason; it can be fixed and submitted again', async () => {
-    const po = (await call('buyer', 'post', '/purch/pos', localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '10', unitPrice: '50' }]))).body;
+    const po = (await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '10', unitPrice: '50' }]))).body;
     await call('buyer', 'post', `/purch/pos/${po.id}/submit`);
     const approval = await approvalOf(po.id);
     expect((await call('pm', 'post', `/core/approvals/${approval.id}/reject`, sign('REJECTED', 'Price too high'))).status).toBe(200);
@@ -438,12 +494,12 @@ describe('purchase orders: submit, approval matrix and segregation', () => {
       [po.id],
     );
     expect(rows).toEqual([{ reason: 'Price too high' }]);
-    expect((await call('buyer', 'patch', `/purch/pos/${po.id}`, localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '10', unitPrice: '45' }]))).status).toBe(200);
+    expect((await call('buyer', 'patch', `/purch/pos/${po.id}`, localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '10', unitPrice: '45', prLineId: po.lines[0].prLineId }]))).status).toBe(200);
     expect((await call('buyer', 'post', `/purch/pos/${po.id}/submit`)).body.status).toBe('PENDING_APPROVAL');
   });
 
   it('refuses the approval when the source was blocked while the PO waited (service and database)', async () => {
-    const po = (await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.foreign, poType: 'IMPORT', currency: 'USD', incoterm: 'FOB', lines: [{ itemId: ids.api, qty: '1', unitPrice: '10' }] })).body;
+    const po = (await orderAgainstRequisition(app, tokens['buyer']!, { poDate: PO_DATE, vendorId: ids.foreign, poType: 'IMPORT', currency: 'USD', incoterm: 'FOB', lines: [{ itemId: ids.api, qty: '1', unitPrice: '10' }] })).body;
     expect((await call('buyer', 'post', `/purch/pos/${po.id}/submit`)).status).toBe(200);
     await inTx(users.qa!, async () => {
       await history('master.approved_sources', ids.foreignSource!, 'APPROVED', 'BLOCKED', users.qa!);
@@ -466,7 +522,7 @@ describe('purchase orders: submit, approval matrix and segregation', () => {
 
 describe('exchange rate lookup (owner 2026-11-25, answer 3)', () => {
   const eurPo = async (poDate: string) =>
-    (await call('buyer', 'post', '/purch/pos', { poDate, vendorId: ids.foreign, poType: 'IMPORT', currency: 'EUR', incoterm: 'FOB', lines: [{ itemId: ids.spare, qty: '1', unitPrice: '10' }] })).body;
+    (await orderAgainstRequisition(app, tokens['buyer']!, { poDate, vendorId: ids.foreign, poType: 'IMPORT', currency: 'EUR', incoterm: 'FOB', lines: [{ itemId: ids.spare, qty: '1', unitPrice: '10' }] })).body;
 
   it('takes the latest rate on or before the PO date, up to fin.rate.max_age_days (3) old, and keeps its date', async () => {
     await call('fm', 'post', '/fin/exchange-rates', { currency: 'EUR', rateDate: '2026-11-13', rate: '300.0000', source: 'SBP' });
@@ -474,7 +530,7 @@ describe('exchange rate lookup (owner 2026-11-25, answer 3)', () => {
     const friday = await eurPo('2026-11-19'); // 3 days after the 16th: allowed
     const sub = await call('buyer', 'post', `/purch/pos/${friday.id}/submit`);
     expect(sub.body).toMatchObject({ exchangeRate: '301.500000', exchangeRateDate: '2026-11-16' });
-    const local = (await call('buyer', 'post', '/purch/pos', localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '1', unitPrice: '10' }]))).body;
+    const local = (await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '1', unitPrice: '10' }]))).body;
     expect((await call('buyer', 'post', `/purch/pos/${local.id}/submit`)).body).toMatchObject({ exchangeRate: '1.000000', exchangeRateDate: PO_DATE });
   });
 
@@ -536,7 +592,7 @@ describe('purchase orders: cancel', () => {
   });
 
   it('cancels a pending PO with its approval, and an approved PO, only with a reason', async () => {
-    const po = (await call('buyer', 'post', '/purch/pos', localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '1', unitPrice: '10' }]))).body;
+    const po = (await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '1', unitPrice: '10' }]))).body;
     await call('buyer', 'post', `/purch/pos/${po.id}/submit`);
     expect((await call('buyer', 'post', `/purch/pos/${po.id}/cancel`, {})).status).toBe(400);
     expect((await call('pm', 'post', `/purch/pos/${po.id}/cancel`, { reason: 'No longer needed' })).status).toBe(403);
@@ -548,7 +604,7 @@ describe('purchase orders: cancel', () => {
   });
 
   it('refuses cancelling a PO that has receipts (service and database)', async () => {
-    const po = (await call('buyer', 'post', '/purch/pos', localPo(ids.vendor!, [{ itemId: ids.spare!, qty: '10', unitPrice: '10' }]))).body;
+    const po = (await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.vendor!, [{ itemId: ids.spare!, qty: '10', unitPrice: '10' }]))).body;
     await call('buyer', 'post', `/purch/pos/${po.id}/submit`);
     await call('pm', 'post', `/core/approvals/${(await approvalOf(po.id)).id}/approve`, sign('APPROVED'));
     // A real receipt (task 3 GRN): period, location, then the Storekeeper posts 4 of 10.
@@ -579,12 +635,13 @@ describe('BULK / FG purchase setting (owner 2026-11-25, answer 6)', () => {
     const fgPo = () => call('buyer', 'post', '/purch/pos', localPo(ids.other!, [{ itemId: ids.fg!, qty: '1', unitPrice: '1' }]));
     const off = await fgPo();
     expect([off.status, off.body.error.message]).toEqual([400, expect.stringMatching(/purch.allow_bulk_fg_purchase is off/)]);
-    const spare = (await call('buyer', 'post', '/purch/pos', localPo(ids.other!, [{ itemId: ids.spare!, qty: '1', unitPrice: '1' }]))).body;
+    const spare = (await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.other!, [{ itemId: ids.spare!, qty: '1', unitPrice: '1' }]))).body;
     await expect(raw(`UPDATE purch.po_lines SET item_id = $2 WHERE po_id = $1`, [spare.id, ids.fg])).rejects.toThrow(/made here, not bought/);
     await setAllow(true);
     try {
-      expect((await fgPo()).status).toBe(201);
-      await raw(`UPDATE purch.po_lines SET item_id = $2 WHERE po_id = $1`, [spare.id, ids.fg]);
+      const ordered = await orderAgainstRequisition(app, tokens.buyer!, localPo(ids.other!, [{ itemId: ids.fg!, qty: '1', unitPrice: '1' }]));
+      expect(ordered.status).toBe(201);
+      expect((await client.query('SELECT item_id FROM purch.po_lines WHERE po_id=$1', [ordered.body.id])).rows[0]?.item_id).toBe(ids.fg);
     } finally {
       await setAllow(false);
     }
@@ -596,7 +653,7 @@ describe('purchase orders: database guards (0023)', () => {
     const sevenDecimals = await call('buyer', 'post', '/purch/pos', localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '3', unitPrice: '0.0350001' }]));
     expect(sevenDecimals.status).toBe(400); // a unit price is a rate NUMERIC(18,6) (owner 2026-11-25)
     // A printed label at 0.035 PKR is ordered at its real price; the line amount rounds to 2 decimals, half-up.
-    const labels = (await call('buyer', 'post', '/purch/pos', localPo(ids.vendor!, [
+    const labels = (await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.vendor!, [
       { itemId: ids.rm!, qty: '10000', unitPrice: '0.035' },
       { itemId: ids.rm!, qty: '3', unitPrice: '0.035' },
     ]))).body;
@@ -606,7 +663,7 @@ describe('purchase orders: database guards (0023)', () => {
     ]);
     expect(labels.totalAmount).toBe('350.11');
     await expect(raw(`UPDATE purch.po_lines SET line_amount = 0.10 WHERE po_id = $1 AND line_no = 2`, [labels.id])).rejects.toThrow(/check/i);
-    const ok = (await call('buyer', 'post', '/purch/pos', localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '3.3333', unitPrice: '0.35' }]))).body;
+    const ok = (await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '3.3333', unitPrice: '0.35' }]))).body;
     expect(ok.lines[0].lineAmount).toBe('1.17'); // 1.166655 half-up
     await expect(raw(`UPDATE purch.po_lines SET line_amount = 1.16 WHERE po_id = $1`, [ok.id])).rejects.toThrow(/check/i);
     await expect(raw(`UPDATE purch.purchase_orders SET currency = 'USD' WHERE id = $1`, [ok.id])).rejects.toThrow(/check/i);
@@ -615,8 +672,12 @@ describe('purchase orders: database guards (0023)', () => {
   });
 
   it('refuses a raw submit of a non-AVL line, a PO created straight as APPROVED, and deleting a PO', async () => {
-    const po = (await call('buyer', 'post', '/purch/pos', localPo(ids.other!, [{ itemId: ids.spare!, qty: '1', unitPrice: '1' }]))).body;
-    await raw(`INSERT INTO purch.po_lines (po_id, line_no, item_id, qty, unit_price, line_amount) VALUES ($1, 2, $2, 1, 1, 1)`, [po.id, ids.rm], users.buyer);
+    const po = (await orderAgainstRequisition(app, tokens['buyer']!, localPo(ids.other!, [{ itemId: ids.spare!, qty: '1', unitPrice: '1' }]))).body;
+    const pr = await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Procurement', lines: [{ itemId: ids.rm, qty: '1' }] });
+    expect(pr.status).toBe(201);
+    await submitAndApproveRequisition(pr.body.id);
+    await raw(`INSERT INTO purch.po_lines (po_id, line_no, item_id, qty, unit_price, line_amount, pr_line_id)
+      VALUES ($1, 2, $2, 1, 1, 1, $3)`, [po.id, ids.rm, pr.body.lines[0].id], users.buyer);
     await raw(`UPDATE purch.purchase_orders SET total_amount = 2 WHERE id = $1`, [po.id], users.buyer);
     await expect(
       inTx(users.buyer!, async () => {

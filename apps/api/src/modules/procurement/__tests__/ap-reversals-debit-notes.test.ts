@@ -1,3 +1,4 @@
+import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 // M3 task 5b (0032; owner answers 2026-11-26): WHT base per code and filer / non-filer rates, the stale filer-status
 // warning the approver acknowledges, the bank reference at posting, vendor invoice and payment reversal, and debit
 // notes (price claim, short supply, return of a rejected lot) in the vendor ledger and AP ageing. Happy paths and
@@ -84,7 +85,7 @@ async function vendor(code: string, o: VendorOpts = {}): Promise<string> {
 
 /** A draft receipt against an approved local PO. */
 async function draftReceipt(qty: string, unitPrice: string, vendorId: string) {
-  const po = await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty, unitPrice }] });
+  const po = await orderAgainstRequisition(app, tokens['buyer']!, { poDate: PO_DATE, vendorId, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty, unitPrice }] });
   expect(po.status).toBe(201);
   await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`);
   const { rows } = await client.query<{ id: string }>(`SELECT id FROM core.approvals WHERE doc_table = 'purch.purchase_orders' AND doc_id = $1 ORDER BY id DESC LIMIT 1`, [po.body.id]);

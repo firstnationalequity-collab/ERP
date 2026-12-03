@@ -1,3 +1,4 @@
+import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 // M3 task 3 + owner answers 2026-11-25 (0028: rates, qc_required, shelf life, cancel, reversal). GRN from PO → lots in QUARANTINE, receipt movement + GRN_RECEIPT journal, QC sample request, PO
 // received; labels. Happy paths and every refusal, through the real HTTP endpoints, plus the 0027 database guards.
 import { createGrnThroughGate, recordTestGatePass } from '../../../test/gate-pass-fixtures';
@@ -108,7 +109,7 @@ async function approvedPo(
 ): Promise<{ id: string; docNo: string; lineIds: string[] }> {
   const creator = opts.creator ?? 'buyer';
   const imp = opts.currency && opts.currency !== 'PKR';
-  const res = await call(creator, 'post', '/purch/pos', {
+  const res = await orderAgainstRequisition(app, tokens[creator]!, {
     poDate: PO_DATE,
     vendorId: opts.vendorId ?? ids.vendor,
     poType: imp ? 'IMPORT' : 'LOCAL',
@@ -396,7 +397,7 @@ describe('GRN refusals', () => {
     expect((await post('buyer', draft.body.id)).status).toBe(403);
     expect((await call('qa', 'get', '/purch/grns')).status).toBe(403); // no purch.view
 
-    const pending = await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty: '1', unitPrice: '1' }] });
+    const pending = await orderAgainstRequisition(app, tokens['buyer']!, { poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty: '1', unitPrice: '1' }] });
     const res = await recordTestGatePass(app, pending.body.id);
     expect([res.status, res.body.error.code]).toEqual([409, 'INVALID_TRANSITION']);
   });

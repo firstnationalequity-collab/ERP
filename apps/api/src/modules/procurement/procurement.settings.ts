@@ -3,6 +3,11 @@ import { z } from 'zod';
 import type { Queryable } from '../../db/client';
 import { getSetting, registerSetting } from '../../core/settings/app-settings.service';
 
+const ALLOW_WITHOUT_PR = 'purch.po.allow_without_pr';
+registerSetting({ key: ALLOW_WITHOUT_PR, description: 'Allow standalone POs for non-GMP items with a recorded reason',
+  schema: z.boolean(), defaultValue: false });
+export const allowPoWithoutPr = (q: Queryable, companyId: string) => getSetting<boolean>(q, companyId, ALLOW_WITHOUT_PR);
+
 /**
  * Owner 2026-11-25 (answer 6): BULK and FG items are made here and not bought, unless this is switched on.
  * Mirrored in the database by purch.assert_item_purchasable (0025).

@@ -4,6 +4,7 @@ import {
   RequestingDepartment,
   purchaseRequisitionRule,
   type ConvertPrRequest,
+  type AuthorizePrExcessRequest,
   type CreatePrRequest,
   type Page,
   type PoDto,
@@ -15,7 +16,8 @@ import { Decimal } from 'decimal.js';
 import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { AppError } from '../../core/errors';
 import { companyToday } from '../../core/dates';
-import { txContext, type AuthContext } from '../../core/auth/auth.service';
+import { txContext, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
+import { recordSignature, verifySignature } from '../../core/esign/esign.service';
 import { defineTransitions, recordInitialStatus, transition } from '../../core/transition/transition';
 import { nextDocNo } from '../../core/settings/numbering.service';
 import { assertPurchItems, purchItems } from '../masters/purch-refs.service';
@@ -70,16 +72,15 @@ registerApprovalHandler(PR_APPROVAL, {
  */
 export async function freePrLinesOfCancelledPo(tx: Tx, auth: AuthContext, poId: string, poDocNo: string): Promise<void> {
   const prIds = await repo.freePrLinks(tx, poId);
+  await refreshRequisitionCoverage(tx, auth, prIds, `Purchase order ${poDocNo} cancelled: its lines may be ordered again`);
+}
+
+export async function refreshRequisitionCoverage(tx: Tx, auth: AuthContext, prIds: string[], reason: string): Promise<void> {
   for (const prId of prIds) {
     const pr = await lockPr(tx, auth.companyId, prId);
-    if (pr.status === 'CONVERTED') {
-      await transition(tx, RequisitionMoves, {
-        entityId: prId,
-        to: 'SUBMITTED',
-        actor: auth,
-        reason: `Purchase order ${poDocNo} cancelled: its lines may be ordered again`,
-      });
-    }
+    const complete = await repo.unorderedPrLineCount(tx, prId) === 0;
+    if (pr.status === 'CONVERTED' && !complete) await transition(tx, RequisitionMoves, { entityId: prId, to: 'SUBMITTED', actor: auth, reason });
+    if (pr.status === 'SUBMITTED' && complete) await transition(tx, RequisitionMoves, { entityId: prId, to: 'CONVERTED', actor: auth });
   }
 }
 
@@ -87,11 +88,12 @@ export async function freePrLinesOfCancelledPo(tx: Tx, auth: AuthContext, poId: 
 
 async function toDtos(q: Queryable, companyId: string, rows: repo.PrRow[]): Promise<PrDto[]> {
   const lines = await repo.prLinesOf(q, rows.map((r) => r.id));
-  const [items, names, orders, approvalIds] = await Promise.all([
+  const [items, names, orders, approvalIds, orderQuantities] = await Promise.all([
     purchItems(q, companyId, lines.map((l) => l.itemId)),
     userNames(q, rows.map((r) => r.createdBy)),
     repo.ordersOfPrLines(q, lines.map((l) => l.id)),
     latestApprovalIds(q, companyId, PR_TABLE, rows.map((r) => r.id)),
+    repo.requisitionLineQuantities(q, lines.map((l) => l.id)),
   ]);
   return rows.map((r) => ({
     id: r.id,
@@ -110,6 +112,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.PrRow[]): Prom
       .map((l) => {
         const it = items.get(l.itemId);
         const po = orders.get(l.id);
+        const { ordered, excess } = orderQuantities.get(l.id)!;
         return {
           id: l.id,
           lineNo: l.lineNo,
@@ -121,6 +124,9 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.PrRow[]): Prom
           qty: l.qty,
           approvedStockQty: l.approvedStockQty,
           openPoQty: l.openPoQty,
+          orderedQty: new Decimal(ordered).toFixed(4),
+          authorizedExcessQty: new Decimal(excess).toFixed(4),
+          availableToOrder: Decimal.max(0, new Decimal(l.qty).plus(excess).minus(ordered)).toFixed(4),
           notes: l.notes,
           poId: po?.poId ?? null,
           poDocNo: po?.poDocNo ?? null,
@@ -241,25 +247,35 @@ export async function cancelPr(auth: AuthContext, id: string, reason: string): P
   return getPr(auth, id);
 }
 
+export async function authorizeExcess(auth: AuthContext, prId: string, lineId: string, input: AuthorizePrExcessRequest, meta: RequestMeta) {
+  if (!auth.permissions.has('purch.po.authorize_excess')) throw new AppError('FORBIDDEN', 'Purchase Manager authorization required');
+  if (input.signature.meaning !== 'APPROVED') throw new AppError('VALIDATION_FAILED', 'Excess authorization requires an APPROVED signature');
+  const proof = await verifySignature(auth, input.signature, meta);
+  await withTransaction(txContext(auth, input.signature.reason), async (tx) => {
+    const pr = await lockPr(tx, auth.companyId, prId);
+    if (!['SUBMITTED','CONVERTED'].includes(pr.status)) throw new AppError('INVALID_TRANSITION', 'Only an approved requisition can authorize excess');
+    if (pr.createdBy === auth.userId) throw new AppError('SEGREGATION_OF_DUTIES', 'Requisition creator cannot authorize excess');
+    if (!(await repo.prLinesOf(tx, [prId])).some((line) => line.id === lineId)) throw new AppError('NOT_FOUND', 'Requisition line not found');
+    const signature = await recordSignature(tx, proof, { table: 'purch.pr_lines', id: lineId }, ['APPROVED']);
+    await repo.addExcessAuthorization(tx, { prLineId: lineId, qty: input.qty, esignId: signature.id, reason: input.signature.reason });
+  });
+  return getPr(auth, prId);
+}
+
 /** Order chosen lines of a SUBMITTED requisition on a new DRAFT PO; CONVERTED once every line is ordered. */
 export async function convertPr(auth: AuthContext, id: string, input: ConvertPrRequest): Promise<PoDto> {
   const { lines: picked, ...header } = input;
   const poId = await withTransaction(txContext(auth, 'convert purchase requisition'), async (tx) => {
     const pr = await lockPr(tx, auth.companyId, id);
-    if (pr.status !== 'SUBMITTED') {
-      throw new AppError('INVALID_TRANSITION', `Requisition ${pr.docNo} is ${pr.status}; only a submitted requisition is ordered`);
+    if (!['SUBMITTED','CONVERTED'].includes(pr.status)) {
+      throw new AppError('INVALID_TRANSITION', `Requisition ${pr.docNo} is ${pr.status}; department approval is required`);
     }
     const prLines = new Map((await repo.prLinesOf(tx, [id])).map((l) => [l.id, l]));
     const ids = picked.map((p) => p.prLineId);
     if (new Set(ids).size !== ids.length) throw new AppError('VALIDATION_FAILED', 'A requisition line is picked twice');
     const foreign = ids.filter((x) => !prLines.has(x));
     if (foreign.length > 0) throw new AppError('VALIDATION_FAILED', 'Lines do not belong to this requisition', { prLineIds: foreign });
-    const ordered = await repo.ordersOfPrLines(tx, ids);
-    if (ordered.size > 0) {
-      throw new AppError('INVALID_TRANSITION', 'Some lines are already on a purchase order', {
-        orders: [...ordered.entries()].map(([prLineId, o]) => ({ prLineId, poDocNo: o.poDocNo })),
-      });
-    }
+    const quantities = await repo.requisitionLineQuantities(tx, ids);
     const newPo = await createPoInTx(
       tx,
       auth,
@@ -267,12 +283,16 @@ export async function convertPr(auth: AuthContext, id: string, input: ConvertPrR
       picked.map((p) => {
         const l = prLines.get(p.prLineId);
         if (!l) throw new AppError('VALIDATION_FAILED', 'Line not found');
-        return { itemId: l.itemId, qty: l.qty, unitPrice: p.unitPrice, notes: l.notes, prLineId: l.id };
+        const { ordered, excess } = quantities.get(l.id)!;
+        const remaining = new Decimal(l.qty).plus(excess).minus(ordered);
+        const qty = p.qty ?? remaining.toFixed(4);
+        if (remaining.lte(0) || new Decimal(qty).gt(remaining)) {
+          throw new AppError('INVALID_TRANSITION', 'Ordered quantity exceeds requisition and authorized excess', { prLineId: l.id });
+        }
+        return { itemId: l.itemId, qty, unitPrice: p.unitPrice, notes: l.notes, prLineId: l.id };
       }),
     );
-    if ((await repo.unorderedPrLineCount(tx, id)) === 0) {
-      await transition(tx, RequisitionMoves, { entityId: id, to: 'CONVERTED', actor: auth });
-    }
+    await refreshRequisitionCoverage(tx, auth, [id], 'Purchase order quantities changed');
     return newPo;
   });
   return getPo(auth, poId);

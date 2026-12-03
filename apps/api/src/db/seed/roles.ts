@@ -66,7 +66,7 @@ const roles: RoleSeed[] = [
   {
     code: 'PURCHASE_MANAGER',
     name: 'Purchase Manager',
-    keys: ['dash.department.view', 'purch.view', 'master.view', 'inv.stock.view', 'purch.po.approve', 'master.vendor.approve', 'master.item.manage'],
+    keys: ['dash.department.view', 'purch.view', 'master.view', 'inv.stock.view', 'purch.po.approve', 'purch.po.authorize_excess', 'master.vendor.approve', 'master.item.manage'],
   },
   {
     code: 'GATE_OFFICER',

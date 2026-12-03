@@ -58,6 +58,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `purch.pr.approve` | action (QA-controlled) | Approve purchase requisitions routed to the department by the matrix | Enhancement 1 |
 | `purch.po.manage` | action | Create/edit purchase orders | existing |
 | `purch.po.approve` | action | Approve purchase orders | existing |
+| `purch.po.authorize_excess` | action (QA-controlled) | Sign and record excess ordering quantity for a requisition line | Enhancement 2 |
 | `purch.grn.post` | action | Post goods receipts | existing |
 | `purch.grn.reverse` | action | Reverse a posted GRN whose lots are untouched (e-signature + reason) | new (owner 2026-11-25, answer 5; Warehouse Manager only) |
 | `purch.landed_cost.manage` | action | Enter landed costs | existing |
@@ -138,7 +139,7 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 6 | AP Officer | `fin.view`, `purch.view`, `master.view` | `fin.payment.manage` |
 | 7 | Finance Manager | `dash.department.view`, `fin.view`, `fin.report.view`, `fin.costing.view`, `sales.view`, `purch.view`, `inv.stock.view`, `master.view` | `purch.pr.approve`, `fin.journal.approve`, `fin.journal.reverse`, `fin.payment.approve`, `sales.order.credit_override`, `sales.quotation.approve` (discount > 5% second step), `purch.po.approve`, `inv.adjustment.approve`, `core.period.manage`, `core.period.close`, `fin.approval_rules.countersign`, `fin.master.manage`, `fin.rate.manage`, `fin.cost_rate.manage`, `fin.inventory_account.map`, `purch.landed_cost.correct`, `fin.invoice.match_release`, `fin.fbr.retry`, `fin.invoice.reverse`, `fin.receipt.reverse`, `fin.credit_note.approve`, `fin.credit_note.reverse`, `fin.payment.reverse`, `fin.debit_note.approve`, `fin.debit_note.reverse` |
 | 8 | Purchase Officer | `purch.view`, `master.view`, `inv.stock.view` | `purch.pr.manage`, `purch.po.manage`, `master.vendor.manage`, `purch.landed_cost.manage` |
-| 9 | Purchase Manager | `dash.department.view`, `purch.view`, `master.view`, `inv.stock.view` | `purch.pr.approve`, `purch.po.approve`, `master.vendor.approve`, `master.item.manage` |
+| 9 | Purchase Manager | `dash.department.view`, `purch.view`, `master.view`, `inv.stock.view` | `purch.pr.approve`, `purch.po.approve`, `purch.po.authorize_excess`, `master.vendor.approve`, `master.item.manage` |
 | 10 | Storekeeper | `inv.stock.view`, `purch.view`, `prod.view`, `fg.view`, `master.view` | `purch.grn.post`, `inv.movement.post`, `inv.label.print`, `fg.delivery.manage`, `fg.dispatch.post` |
 | 11 | Warehouse Manager | `dash.department.view`, `qa.trace.view`, `inv.stock.view`, `purch.view`, `prod.view`, `fg.view`, `master.view` | `purch.pr.approve`, `inv.adjustment.request`, `purch.grn.reverse`, `fg.gatepass.approve`, `fg.delivery.manage` (returns), `inv.lot.dispose`, `master.location.manage`, `master.item.manage` |
 | 12 | Planner | `prod.view`, `sales.view`, `inv.stock.view`, `master.view` | `prod.order.manage` |

@@ -1,7 +1,7 @@
 // Queries for the purch schema (0023). No business rules here; services hold them.
-import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
-import type { Queryable } from '../../db/client';
-import { poLines, prLines, purchaseOrders, purchaseRequisitions } from '../../db/schema/purch';
+import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import type { Queryable, Tx } from '../../db/client';
+import { poLines, prExcessAuthorizations, prLines, purchaseOrders, purchaseRequisitions } from '../../db/schema/purch';
 
 export type PrRow = typeof purchaseRequisitions.$inferSelect;
 export type PrLineRow = typeof prLines.$inferSelect;
@@ -136,14 +136,27 @@ export async function unorderedPrLineCount(q: Queryable, prId: string): Promise<
   const [c] = await q
     .select({ n: count() })
     .from(prLines)
-    .leftJoin(poLines, eq(poLines.prLineId, prLines.id))
-    .where(and(eq(prLines.prId, prId), isNull(poLines.id)));
+    .where(and(eq(prLines.prId, prId), sql`purch.committed_pr_qty(${prLines.id}) < ${prLines.qty}`));
   return Number(c?.n ?? 0);
+}
+
+export async function requisitionLineQuantities(q: Queryable, lineIds: string[], excludingPo?: string) {
+  if (!lineIds.length) return new Map<string, { ordered: string; excess: string }>();
+  const rows = await q.select({ id: prLines.id,
+    ordered: sql<string>`purch.committed_pr_qty(${prLines.id}, ${excludingPo ?? null}::bigint)::text`,
+    excess: sql<string>`(SELECT coalesce(sum(a.qty),0) FROM purch.pr_excess_authorizations a WHERE a.pr_line_id = "pr_lines"."id")::text`,
+  }).from(prLines).where(inArray(prLines.id, lineIds));
+  return new Map(rows.map(({ id, ordered, excess }) => [id, { ordered, excess }]));
+}
+
+export async function addExcessAuthorization(tx: Tx, values: { prLineId: string; qty: string; esignId: string; reason: string }) {
+  await tx.insert(prExcessAuthorizations).values(values);
 }
 
 // ---------------------------------------------------------------- purchase orders
 
 export interface PoHeaderValues {
+  noPrReason: string | null;
   poDate: string;
   vendorId: string;
   poType: PoRow['poType'];

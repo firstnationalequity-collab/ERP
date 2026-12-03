@@ -1,3 +1,4 @@
+import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 // M3 close-out (task 6): the build-plan Done-when, end to end through the HTTP endpoints.
 //   PO (import, USD) → approve → GRN of a GMP material (approved source; lot in QUARANTINE) with landed costs (duty and
 //   freight capitalised; import sales tax and income tax to input / advance tax) → GOODS invoice at the invoice-date
@@ -46,7 +47,7 @@ const sign = (meaning: 'APPROVED' | 'REVERSED', reason = 'Checked against the do
 
 it('records approved available stock and unreceived quantities on approved POs when raising a requisition', async () => {
   const sku = await item('E2E-PR-STOCK', 'SPARE');
-  const po = await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR',
+  const po = await orderAgainstRequisition(app, tokens['buyer']!, { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR',
     lines: [{ itemId: sku, qty: '10', unitPrice: '500' }] });
   expect(po.status).toBe(201);
   expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).status).toBe(200);
@@ -261,7 +262,7 @@ afterAll(async () => {
 describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts the GL exactly as architecture §6', () => {
   it('posts every journal of the chain on its document date, with the roles §6 gives each event, and the GL equals the ledger', async () => {
     // ---- PO: import, USD 1,000 (100 kg × 10.00), PKR 279,500.00 at the PO-date rate; Purchase Manager band.
-    const po = await call('buyer', 'post', '/purch/pos', {
+    const po = await orderAgainstRequisition(app, tokens['buyer']!, {
       poDate: PO_DATE, vendorId: ids.supplier, poType: 'IMPORT', currency: 'USD', incoterm: 'CIF', lines: [{ itemId: ids.api, qty: '100', unitPrice: '10' }],
     });
     expect([po.status, po.body.error]).toEqual([201, undefined]);
@@ -441,7 +442,7 @@ describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts
 
 describe('M3 segregation of duties (rule 9; build-plan M3): PO creator ≠ approver ≠ GRN receiver; payment creator ≠ approver', () => {
   const localPo = (who: string) =>
-    call(who, 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty: '2', unitPrice: '500' }] });
+    orderAgainstRequisition(app, tokens[who]!, { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty: '2', unitPrice: '500' }] });
   const grnOf = (who: string, po: { id: string; lines: { id: string }[] }) =>
     createGrnThroughGate(app, tokens[who]!, { poId: po.id, grnDate: GRN_DATE, locationId: ids.loc, lines: [{ poLineId: po.lines[0]!.id, qty: '2', manufacturer: 'Spares Co' }] });
 
@@ -712,7 +713,7 @@ it('traces two actual GRN lots through a batch and two customers in both directi
     const source = await approvedSource(ids.local!, itemId);
     const lots = [];
     for (const index of [1, 2]) {
-      const po = await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR',
+      const po = await orderAgainstRequisition(app, tokens['buyer']!, { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR',
         lines: [{ itemId, qty: '0.5', unitPrice: '1010' }] });
       expect(po.status).toBe(201);
       expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).status).toBe(200);

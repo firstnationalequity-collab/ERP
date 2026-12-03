@@ -27,9 +27,9 @@ import { assertAvlApproved, assertPurchItems, assertPurchVendor, purchItems, pur
 import { rateOn } from '../finance/rates.service';
 import * as repo from './procurement.repo';
 import { userNames } from '../../core/access/access.service';
-import { allowBulkFgPurchase } from './procurement.settings';
+import { allowBulkFgPurchase, allowPoWithoutPr } from './procurement.settings';
 // Cycle with requisitions.service (it creates POs): used only inside functions, never at module load.
-import { freePrLinesOfCancelledPo } from './requisitions.service';
+import { freePrLinesOfCancelledPo, refreshRequisitionCoverage } from './requisitions.service';
 
 export const PO_TABLE = 'purch.purchase_orders';
 export const PO_APPROVAL_DOC_TYPE = 'PO'; // approval matrix doc type (seed: DEFAULT_RULES)
@@ -143,6 +143,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.PoRow[]): Prom
       incoterm: r.incoterm,
       deliveryDate: r.deliveryDate,
       notes: r.notes,
+      noPrReason: r.noPrReason,
       totalAmount: r.totalAmount,
       totalPkr: r.exchangeRate ? new Decimal(r.totalAmount).times(r.exchangeRate).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2) : null,
       status: r.status,
@@ -200,6 +201,15 @@ async function prepare(q: Queryable, auth: AuthContext, header: PoHeader, lines:
   }
   const items = await assertPurchItems(q, auth.companyId, lines.map((l) => l.itemId), { allowBulkFg: await allowBulkFgPurchase(q, auth.companyId) });
   await assertAvlApproved(q, auth.companyId, vendor, [...items.values()]);
+  for (const line of lines.filter((l) => !l.prLineId)) {
+    const type = items.get(line.itemId)?.type;
+    if (type !== 'SPARE' && type !== 'CONSUMABLE') {
+      throw new AppError('VALIDATION_FAILED', 'This item must be ordered from an approved purchase requisition');
+    }
+  }
+  if (lines.some((l) => !l.prLineId) && (!header.noPrReason || !(await allowPoWithoutPr(q, auth.companyId)))) {
+    throw new AppError('VALIDATION_FAILED', 'A standalone PO requires the enabled non-GMP exception and a reason');
+  }
   const rows = lines.map((l, i) => ({
     lineNo: i + 1,
     itemId: l.itemId,
@@ -218,6 +228,7 @@ async function prepare(q: Queryable, auth: AuthContext, header: PoHeader, lines:
     incoterm: header.poType === 'IMPORT' ? (header.incoterm ?? null) : null,
     deliveryDate: header.deliveryDate ?? null,
     notes: header.notes?.trim() || null,
+    noPrReason: header.noPrReason ?? null,
     totalAmount: total,
   };
   return { values, rows };
@@ -265,9 +276,24 @@ export async function updatePo(auth: AuthContext, id: string, input: UpdatePoReq
         throw new AppError('VALIDATION_FAILED', 'A requisition line keeps its item and cannot be added here', { prLineId: l.prLineId });
       }
     }
+    if (kept.size !== lines.filter((line) => line.prLineId).length) {
+      throw new AppError('VALIDATION_FAILED', 'A requisition line can appear only once on a PO');
+    }
+    const requisitionLines = await repo.prLinesByIds(tx, auth.companyId, [...kept]);
+    const prIds = [...new Set(requisitionLines.map((line) => line.prId))].sort();
+    for (const prId of prIds) await repo.findPr(tx, auth.companyId, prId, true);
+    const caps = await repo.requisitionLineQuantities(tx, [...kept], id);
+    for (const line of requisitionLines) {
+      const inputLine = lines.find((row) => row.prLineId === line.id)!;
+      const cap = caps.get(line.id)!;
+      if (new Decimal(cap.ordered).plus(inputLine.qty).gt(new Decimal(line.qty).plus(cap.excess))) {
+        throw new AppError('INVALID_TRANSITION', 'Ordered quantity exceeds requisition and authorized excess', { prLineId: line.id });
+      }
+    }
     const { values, rows } = await prepare(tx, auth, header, lines);
     await repo.updatePoHeader(tx, id, values);
     await repo.replacePoLines(tx, id, rows);
+    await refreshRequisitionCoverage(tx, auth, prIds, `Purchase order ${po.docNo} quantities changed`);
   });
   return getPo(auth, id);
 }

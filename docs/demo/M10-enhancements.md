@@ -9,6 +9,7 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 3. As **demo.finance_manager**, open a posted GRN, expand its Financial impact, and follow the journal link. Check the account, debit, credit and cost centre. On a production order, expand one issue or output to check the voucher for that posting.
 4. As **demo.gate_officer**, open Procurement → Inward gate passes. Find an approved PO, enter the vehicle, driver, delivery challan and package count, and save. Check the IGP number and time in.
 5. As **demo.storekeeper**, scan the IGP number in a new GRN. Confirm the PO and vendor, then enter quantities and post as usual. As **demo.purchase_manager**, follow the dashboard gate-pass tile to arrivals older than the configured limit with no GRN.
+6. Order part of an approved requisition line on one PO, then order the balance on another. For an excess, sign the additional quantity and reason as **demo.purchase_manager** before creating or editing the PO. Cancel an unreceived PO and confirm its quantity becomes available again.
 
 ## Refusals to verify
 
@@ -16,3 +17,4 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 - The creator and a user outside the department’s approval rule cannot approve the requisition.
 - A user without Finance view access cannot load a voucher from a source document.
 - A GRN needs an inward gate pass and can only receive lines from that pass’s PO within the existing quantity tolerance.
+- Procurement cannot order beyond the remaining requisition quantity without signed excess or create a standalone PO unless it is non-GMP, the exception is enabled, and a reason is supplied.

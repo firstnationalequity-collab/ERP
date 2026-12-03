@@ -37,7 +37,14 @@ export const prLines = purch.table('pr_lines', {
   ...auditColumns(),
 });
 
+export const prExcessAuthorizations = purch.table('pr_excess_authorizations', {
+  id: identityId(), companyId: companyId(), prLineId: bigintString('pr_line_id').notNull(),
+  qty: numeric('qty', { precision: 18, scale: 4 }).notNull(), esignId: bigintString('esign_id').notNull(),
+  reason: text('reason').notNull(), ...auditColumns(),
+});
+
 export const purchaseOrders = purch.table('purchase_orders', {
+  noPrReason: text('no_pr_reason'),
   id: identityId(),
   companyId: companyId(),
   docNo: text('doc_no').notNull(),

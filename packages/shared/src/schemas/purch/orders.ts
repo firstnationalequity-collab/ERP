@@ -10,6 +10,7 @@ import {
   type PurchaseRequisitionStatus,
 } from '../../enums';
 import { decimalString, unitRate } from '../master/masters';
+import { ESignRequest } from '../core/esign';
 
 const id = z.string().regex(/^\d+$/, 'Invalid id');
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date: YYYY-MM-DD');
@@ -68,20 +69,23 @@ export const ConvertPrRequest = z
   .object({
     ...poHeader,
     lines: z
-      .array(z.object({ prLineId: id, unitPrice }).strict())
+      .array(z.object({ prLineId: id, qty: qty.optional(), unitPrice }).strict())
       .min(1, 'Pick at least one line')
       .max(999),
   })
   .strict()
   .superRefine(checkPoHeader);
 export type ConvertPrRequest = z.infer<typeof ConvertPrRequest>;
+export const AuthorizePrExcessRequest = z.object({ qty, signature: ESignRequest }).strict();
+export type AuthorizePrExcessRequest = z.infer<typeof AuthorizePrExcessRequest>;
 
 // ---------------------------------------------------------------- purchase orders
 
 const poLine = z.object({ itemId: id, qty, unitPrice, notes: optText(500) }).strict();
 
 export const CreatePoRequest = z
-  .object({ ...poHeader, lines: z.array(poLine).min(1, 'Add at least one line').max(999) })
+  .object({ ...poHeader, noPrReason: reason.nullable().optional(),
+    lines: z.array(poLine).min(1, 'Add at least one line').max(999) })
   .strict()
   .superRefine(checkPoHeader);
 export type CreatePoRequest = z.infer<typeof CreatePoRequest>;
@@ -93,6 +97,7 @@ export type CreatePoRequest = z.infer<typeof CreatePoRequest>;
 export const UpdatePoRequest = z
   .object({
     ...poHeader,
+    noPrReason: reason.nullable().optional(),
     lines: z
       .array(poLine.extend({ prLineId: id.nullable().optional() }).strict())
       .min(1, 'Add at least one line')
@@ -127,6 +132,9 @@ export interface PrLineDto extends ItemRef {
   qty: string;
   approvedStockQty: string | null;
   openPoQty: string | null;
+  orderedQty: string;
+  authorizedExcessQty: string;
+  availableToOrder: string;
   notes: string | null;
   /** The PO this line was ordered on, if any. */
   poId: string | null;
@@ -164,6 +172,7 @@ export interface PoLineDto extends ItemRef {
 }
 
 export interface PoDto {
+  noPrReason: string | null;
   id: string;
   docNo: string;
   poDate: string;
