@@ -10,6 +10,7 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 4. As **demo.gate_officer**, open Procurement → Inward gate passes. Find an approved PO, enter the vehicle, driver, delivery challan and package count, and save. Check the IGP number and time in.
 5. As **demo.storekeeper**, scan the IGP number in a new GRN. Confirm the PO and vendor, then enter quantities and post as usual. As **demo.purchase_manager**, follow the dashboard gate-pass tile to arrivals older than the configured limit with no GRN.
 6. Order part of an approved requisition line on one PO, then order the balance on another. For an excess, sign the additional quantity and reason as **demo.purchase_manager** before creating or editing the PO. Cancel an unreceived PO and confirm its quantity becomes available again.
+7. As **demo.finance_manager**, open Document tracking. Trace a procurement line through payment and a sales order through receipt. Filter by dates, document or status. Dispatch a delivery without posting its invoice and confirm the open quantity under Dispatched but not invoiced. Export the filtered rows to Excel.
 
 ## Refusals to verify
 

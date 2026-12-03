@@ -21,7 +21,7 @@ import { companyToday } from '../../../core/dates';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 
-import { arCustomer, arGet, arGetPdf, arPost, arProductFixture, arSign, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
+import { arCustomer, arDelivery, arGet, arGetPdf, arPost, arProductFixture, arSign, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
@@ -837,4 +837,37 @@ it('review of PR #8: sales include toll conversion and material charges; receiva
   expect(d.receivables?.total).toBe(buckets.toFixed(2));
   expect(d.receivables?.buckets).toEqual(ageing.body.totals.map((row: { amount: string }) => row.amount));
   expect(new Decimal(d.receivables!.total).minus(advances).toFixed(2)).toBe(closing('1210').toFixed(2));
+}, 60_000);
+
+it('tracks procurement through payment and keeps unbilled dispatches until an invoice posts', async () => {
+  const procurement = await call('fm', 'get', '/document-tracking?view=procurement&status=POSTED&from=2026-11-01&to=2026-11-30');
+  expect(procurement.status, JSON.stringify(procurement.body.error)).toBe(200);
+  expect(procurement.body.items).toContainEqual(expect.objectContaining({ stages: expect.objectContaining({
+    pr: expect.objectContaining({ status: 'CONVERTED' }), po: expect.objectContaining({ status: 'CLOSED' }),
+    igp: expect.objectContaining({ status: 'RECORDED' }), grn: expect.objectContaining({ status: 'POSTED' }),
+    qc: expect.objectContaining({ status: expect.any(String) }),
+    invoice: expect.objectContaining({ status: 'POSTED' }), payment: expect.objectContaining({ status: 'POSTED' }),
+  }) }));
+  const customerId = await arCustomer('1000');
+  const product = await arProductFixture({ price: '5', taxRate: '0', priceCustomerId: customerId });
+  const delivery = await arDelivery(customerId, product, '4');
+  const detail = await arGet('sk', '/sales/deliveries/' + delivery.deliveryId);
+  assertArOk(detail);
+  const query = '/document-tracking?view=uninvoiced&search=' + encodeURIComponent(detail.body.docNo);
+  const before = await arGet('fm', query);
+  assertArOk(before);
+  expect(before.body.items).toHaveLength(1);
+  expect(before.body.items[0]).toMatchObject({ unbilledQty: '4.0000', stages: { do: { id: delivery.deliveryId } } });
+  const invoice = await arPost('ar', '/fin/sales-invoices', { customerId, date: TODAY, deliveryLineIds: [delivery.lineId] });
+  assertArOk(invoice, 201);
+  expect((await arGet('fm', query)).body.total).toBe(1);
+  assertArOk(await arPost('ar', '/fin/sales-invoices/' + invoice.body.id + '/post', {}, true));
+  expect((await arGet('fm', query)).body.total).toBe(0);
+  const visible = await arGet('fm', '/document-tracking?view=sales&search=' + encodeURIComponent(detail.body.docNo));
+  assertArOk(visible);
+  expect(visible.body.items[0].stages.invoice).toMatchObject({ id: invoice.body.id, status: 'POSTED' });
+  const sales = await arGet('se', '/document-tracking?view=sales&search=' + encodeURIComponent(detail.body.docNo));
+  assertArOk(sales);
+  expect(sales.body.items[0].stages.invoice).toBeNull();
+  expect((await arGet('qa', '/document-tracking?view=procurement')).status).toBe(403);
 }, 60_000);
