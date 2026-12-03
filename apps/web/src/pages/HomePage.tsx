@@ -1,3 +1,4 @@
+import { DashboardPage } from './DashboardPage';
 import { Card, Col, Row, Statistic, Typography } from 'antd';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -7,6 +8,11 @@ import { useInboxCount } from '../layouts/AppLayout';
 import { PageHeader } from '../components/PageHeader';
 
 export function HomePage() {
+  const { can } = useAuth();
+  return can('dash.ceo.view') || can('dash.department.view') ? <DashboardPage /> : <WelcomePage />;
+}
+
+function WelcomePage() {
   const { user, can } = useAuth();
   const inbox = useInboxCount(can('core.approval.inbox'));
   const health = useQuery({ queryKey: ['health'], queryFn: () => api<{ status: string }>('/health') });

@@ -1,4 +1,5 @@
 ﻿import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Alert, App, Button, Input, Space, Table, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { api, errorText } from '../../api/client';
@@ -25,7 +26,8 @@ const ageingColumns: ExportColumn<AgeingRow>[] = [
 ];
 
 export function ArReportsPage({ report }: { report: 'customer-ledger' | 'ar-ageing' }) {
-  const [customer, setCustomer] = useState<string>();
+  const [params] = useSearchParams();
+  const [customer, setCustomer] = useState<string | undefined>(params.get('customerId') ?? undefined);
   const [asOf, setAsOf] = useState(companyToday);
   const [exporting, setExporting] = useState(false);
   const { message } = App.useApp();

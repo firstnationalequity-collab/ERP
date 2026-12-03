@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, App, Button, DatePicker, Select, Space, Table, Tag } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { FbrStatus, type FbrConnector, type FbrMode, type FbrQueueRow, type Page } from '@albert/shared';
 import { api, errorText } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
@@ -17,7 +17,8 @@ export function FbrSubmissionsPage() {
   const { message } = App.useApp();
   const qc = useQueryClient();
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState<FbrStatus>();
+  const [params] = useSearchParams();
+  const [status, setStatus] = useState<FbrStatus | undefined>(() => FbrStatus.find((key) => key === params.get('status')));
   const [date, setDate] = useState<{ from?: string; to?: string }>({});
   const [retrying, setRetrying] = useState<string>();
   const query = buildQuery({ ...date, status, page });

@@ -145,6 +145,8 @@ export const Permissions = {
   'fin.report.view': view('Financial statements and ledgers'),
 
   // dashboard
+  'dash.department.view': view('Department dashboard'),
+  'qa.trace.view': view('Traceability and recall reports'),
   'dash.ceo.view': view('Executive dashboard (view only)'),
 } as const satisfies Record<string, PermissionDef>;
 

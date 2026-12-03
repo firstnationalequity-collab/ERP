@@ -70,7 +70,10 @@ export function FinanceReportsPage() {
 
 function ReportView({ report, title, showPeriods }: { report: FinanceReport; title: string; showPeriods: boolean }) {
   const today = companyToday();
-  const [filters, setFilters] = useState<FinanceReportQuery>({ from: `${today.slice(0, 7)}-01`, to: today });
+  const [params] = useSearchParams();
+  const [filters, setFilters] = useState<FinanceReportQuery>({
+    from: `${today.slice(0, 7)}-01`, to: today, accountId: params.get('accountId') ?? undefined,
+  });
   const [exporting, setExporting] = useState(false);
   const { message } = App.useApp();
   const valuation = report === 'inventory-valuation';

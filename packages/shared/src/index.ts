@@ -32,6 +32,7 @@ export * from './schemas/sales/orders';
 export * from './schemas/sales/deliveries';
 export * from './schemas/fin/ar';
 export * from './schemas/fin/fbr';
+export * from './schemas/m9';
 export * from './schemas/prod/orders';
 export * from './schemas/prod/issues';
 export * from './schemas/prod/stages';
