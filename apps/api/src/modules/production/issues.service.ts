@@ -11,7 +11,7 @@
 //   Cr WIP), up to what is still issued from that lot; no checker (agent default, verification list).
 // The DB keeps the lot plan's issued quantity from these rows (0055).
 import { Decimal } from 'decimal.js';
-import type { ExtraIssueRequest, IssueMaterialRequest, MaterialIssueDto, MaterialIssueStatus, ReturnMaterialRequest, VerifyIssueRequest } from '@albert/shared';
+import type { BatchOpenDeviationDto, ExtraIssueRequest, IssueMaterialRequest, MaterialIssueDto, MaterialIssueStatus, ReturnMaterialRequest, VerifyIssueRequest } from '@albert/shared';
 import { MaterialIssueStatus as IssueStatuses } from '@albert/shared';
 import { db, withTransaction, type Tx } from '../../db/client';
 import { AppError } from '../../core/errors';
@@ -25,6 +25,8 @@ import { lotIdsOfItems, lotStock, lotsByIds, postMovement, type Lot } from '../.
 import { postStockJournal } from '../../engines/posting';
 import { productionItemNames } from '../masters/production-refs.service';
 import { lineLotsForExtraIssue, PROD_ORDER_DOC, PRODUCTION_ORDER_TABLE, ProductionOrderMoves } from './orders.service';
+import { extraIssueDeviationPct } from './production.settings';
+import { assertOpenDeviationOfBatch, openDeviationsOfBatch } from '../qa/deviations.service';
 import { lotPotency } from './potency';
 import * as repo from './production.repo';
 
@@ -111,6 +113,7 @@ export const extraIssueSubject = (orderId: string, materialId: string, barcode: 
  * earliest-expiring one (FEFO_VIOLATION); the movement re-checks status and expiry at use. One transaction: an extra
  * lot-plan row, the ISSUE movement + MATERIAL_ISSUE journal, the issue row ISSUED (the dispensing checker verifies it
  * as any issue). The database re-checks the signature, the key and that the extra row is issued in full.
+ * Above prod.extra_issue.deviation_pct of the line's plan it names an OPEN deviation of the batch (owner 2026-12-03; 0077).
  */
 export async function extraIssue(auth: AuthContext, orderId: string, input: ExtraIssueRequest, meta: RequestMeta): Promise<MaterialIssueDto> {
   if (input.signature.meaning !== 'PERFORMED') throw new AppError('VALIDATION_FAILED', 'The person who dispenses signs with the meaning PERFORMED');
@@ -120,7 +123,7 @@ export async function extraIssue(auth: AuthContext, orderId: string, input: Extr
   const proof = await verifySignature(auth, input.signature, meta, subject);
   const authorizer = await verifyWitness(auth, input.authorization, meta, subject);
   const id = await withTransaction(txContext(auth, `Extra issue: ${input.reason}`), async (tx) => {
-    const { order, material, lot, candidate } = await pickExtraLot(tx, auth, orderId, input);
+    const { order, material, lot, candidate, deviation } = await pickExtraLot(tx, auth, orderId, input);
     if (!(await permissionKeysForUser(tx, authorizer.userId)).includes('prod.extra_issue.approve')) {
       throw new AppError('FORBIDDEN', `${authorizer.fullName} does not hold prod.extra_issue.approve; the Production Manager authorises an extra issue`);
     }
@@ -143,6 +146,7 @@ export async function extraIssue(auth: AuthContext, orderId: string, input: Extr
       isExtra: true,
       extraReason: input.reason,
       extraEsignId: authorization.id,
+      extraDeviationId: deviation?.id ?? null,
     });
     const locationId = input.locationId ?? (await sourceLocation(tx, auth, lot, qty, candidate.locations.length === 1 ? candidate.locations[0]!.locationId : undefined));
     const doc = { refDocType: PROD_ORDER_DOC, refDocId: order.id };
@@ -210,7 +214,29 @@ async function pickExtraLot(tx: Tx, auth: AuthContext, orderId: string, input: E
     });
   }
   const lot = (await lotsByIds(tx, auth.companyId, [candidate.lotId])).get(candidate.lotId)!;
-  return { order, material, lot, candidate };
+  // Owner 2026-12-03 (0077): above prod.extra_issue.deviation_pct of the line's planned quantity, counting every extra
+  // issue of the line and this one, the extra issue names an OPEN deviation of the batch.
+  const ofLine = plan.filter((r) => r.materialId === material.id);
+  const planned = ofLine.filter((r) => !r.isExtra).reduce((s, r) => s.plus(r.plannedQty), new Decimal(0));
+  const extra = ofLine.filter((r) => r.isExtra).reduce((s, r) => s.plus(r.plannedQty), new Decimal(0)).plus(input.qty);
+  const pct = new Decimal(await extraIssueDeviationPct(tx, auth.companyId));
+  const limit = planned.times(pct).div(100);
+  if (extra.gt(limit) && !input.deviationId) {
+    throw new AppError(
+      'DEVIATION_REQUIRED',
+      `Extra issues of line ${material.lineNo} would reach ${extra.toFixed(4)}, more than ${pct.toFixed()}% of its planned ${planned.toFixed(4)}; name an OPEN deviation of batch ${order.batchNo}`,
+      { extraQty: extra.toFixed(4), plannedQty: planned.toFixed(4), limitQty: limit.toFixed(4), pct: pct.toFixed() },
+    );
+  }
+  const deviation = input.deviationId ? await assertOpenDeviationOfBatch(tx, auth.companyId, order.id, input.deviationId) : null;
+  return { order, material, lot, candidate, deviation };
+}
+
+/** The batch's OPEN deviations, for an extra issue that needs one (0077). */
+export async function openDeviationsForExtraIssue(auth: AuthContext, orderId: string): Promise<BatchOpenDeviationDto[]> {
+  const order = await repo.findOrder(db, auth.companyId, orderId);
+  if (!order) throw new AppError('NOT_FOUND', 'Production order not found');
+  return openDeviationsOfBatch(db, auth.companyId, order.id);
 }
 
 /** The dispensing checker: a different user verifies the weighing with an e-signature (REVIEWED). */

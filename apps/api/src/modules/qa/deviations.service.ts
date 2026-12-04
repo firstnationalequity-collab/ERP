@@ -1,5 +1,5 @@
 import { DeviationStatus, type CloseDeviationRequest, type DeviationDto, type RaiseDeviationRequest, type ReviewDeviationRequest } from '@albert/shared';
-import { db, withTransaction } from '../../db/client';
+import { db, withTransaction, type Queryable } from '../../db/client';
 import { txContext, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
 import { AppError } from '../../core/errors';
 import { recordSignature, verifySignature } from '../../core/esign/esign.service';
@@ -21,6 +21,35 @@ const moves = defineTransitions<DeviationStatus>({
 });
 
 export { hasClosedYieldDeviation } from './deviations.repo';
+
+/** For production (0077): the batch's OPEN deviations, newest first. */
+export async function openDeviationsOfBatch(q: Queryable, companyId: string, orderId: string) {
+  return (await repo.listDeviations(q, companyId, orderId))
+    .filter((d) => d.status === 'OPEN')
+    .map((d) => ({ id: d.id, docNo: d.docNo, category: d.category, description: d.description }));
+}
+
+/** For production (0077): refuses unless the deviation is an OPEN deviation of the batch. */
+export async function assertOpenDeviationOfBatch(q: Queryable, companyId: string, orderId: string, deviationId: string): Promise<{ id: string; docNo: string }> {
+  const d = await repo.findDeviation(q, companyId, deviationId);
+  if (!d || d.orderId !== orderId || d.status !== 'OPEN') {
+    throw new AppError('DEVIATION_NOT_OPEN', `Deviation ${d?.docNo ?? deviationId} is not an OPEN deviation of this batch`, {
+      deviationId,
+      status: d?.status ?? null,
+    });
+  }
+  return { id: d.id, docNo: d.docNo };
+}
+
+/** For production reports (0077): doc numbers of deviations by id. */
+export async function deviationDocNos(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const id of new Set(ids)) {
+    const d = await repo.findDeviation(q, companyId, id);
+    if (d) out.set(id, d.docNo);
+  }
+  return out;
+}
 export const deviationsForBatch = repo.listDeviations;
 
 function toDto(row: repo.DeviationRow, batchNo: string): DeviationDto {

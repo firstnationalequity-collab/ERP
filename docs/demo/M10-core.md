@@ -27,6 +27,7 @@ Must be refused:
 
 Must be refused:
 - An extra issue while the line's planned lots still have quantity to issue (PLAN_NOT_EXHAUSTED).
+- Since 04-12 (0077): extra issues above 5% of the line's plan without an OPEN deviation of the batch (DEVIATION_REQUIRED); raise one in QA → Deviations (as **demo.production_manager**) and pick it in the dialog; it then shows in Production → Extra issuances.
 - A later-expiring lot while an earlier one is usable (FEFO), a lot on HOLD or in QUARANTINE, more than the lot's free stock.
 - An authoriser who is not a Production Manager, or the Storekeeper authorising their own issue.
 - A batch that is PLANNED, closed or cancelled.

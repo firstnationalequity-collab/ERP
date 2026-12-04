@@ -19,6 +19,7 @@ export type ExtraIssueRow = {
   createdBy: string;
   verifiedBy: string | null;
   authorizationEsignId: string;
+  deviationId: string | null;
 };
 
 /** Extra issues of one batch, of some batches, or of all (the caller filters on the issue movement's business date). */
@@ -28,7 +29,8 @@ export async function extraIssues(q: Queryable, companyId: string, f: { orderId?
     SELECT i.id AS "issueId", i.order_id AS "orderId", o.batch_no AS "batchNo", p.item_id AS "productItemId",
       m.line_no AS "materialLineNo", m.item_id AS "itemId", l.lot_id AS "lotId", i.qty, l.extra_reason AS reason,
       i.movement_id AS "movementId", i.status, i.created_at AS "createdAt", i.created_by AS "createdBy",
-      i.verified_by AS "verifiedBy", l.extra_esign_id AS "authorizationEsignId"
+      i.verified_by AS "verifiedBy", l.extra_esign_id AS "authorizationEsignId",
+      l.extra_deviation_id AS "deviationId"
     FROM prod.material_issues i
     JOIN prod.production_order_lots l ON l.id = i.order_lot_id AND l.is_extra
     JOIN prod.production_order_materials m ON m.id = l.material_id

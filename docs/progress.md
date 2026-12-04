@@ -34,6 +34,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 
 **Core enhancements** (owner 03-12; stock / posting / approval engines, so built here, not by Codex; choices in decisions.md "Core enhancement n"; demo `docs/demo/M10-core.md`):
 - [x] 1. Inventory account per item category (0074): `fin.inventory_account_map`, Finance → Inventory accounts, reclass journal on remap, valuation per account. Test fixtures create categories with `mappedCategorySql()` (test/inventory-accounts.ts).
+- [x] 2b. Owner 03-12: extra issues above `prod.extra_issue.deviation_pct` (5 %) of the line's plan name an OPEN deviation of the batch (0077; service + DB; DEVIATION_REQUIRED / DEVIATION_NOT_OPEN). Items 1 and 2 designs owner-confirmed.
 - [x] 2. Extra issuance (0075): extra lot-plan row authorised by the Production Manager (witness e-signature), plan must be issued first, normal ISSUE checks; BMR section, batch cost column, Production → Extra issuances.
 - [x] 3. Multi-level payment approval (0076): AP Officer creates / submits; CFO → Director → Managing Director (new roles), three people, none the creator; chain fixed in code (`RequiredApprovalChains`, APPROVAL_CHAIN_FIXED) and re-checked by the DB; Finance Manager off payment approval; seed swaps the old FM default. Test helper `test/payment-approvals.ts`.
 - [ ] 4. Stock adjustments (reason codes, approval by value) + cycle counting.

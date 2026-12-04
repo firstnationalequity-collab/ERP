@@ -667,9 +667,9 @@ describe('extra issue beyond the lot plan (owner 03-12-2026; 0075)', () => {
   it('refuses the wrong meanings, a witness without prod.extra_issue.approve, self-authorisation, other roles, FEFO, another item and too much', async () => {
     expectError(await extra('store', body(ids.xLot2!, '1', { signature: sign('APPROVED') })), 400, 'VALIDATION_FAILED');
     expectError(await extra('store', body(ids.xLot2!, '1', { authorization: pm({ meaning: 'REVIEWED' }) })), 400, 'VALIDATION_FAILED');
-    expectError(await extra('store', body(ids.xLot2!, '1', { authorization: pm({ username: 'po_sup' }) })), 403, 'FORBIDDEN');
-    expectError(await extra('store', body(ids.xLot2!, '1', { authorization: pm({ username: 'po_store' }) })), 403, 'SEGREGATION_OF_DUTIES');
-    expectError(await extra('store', body(ids.xLot2!, '1', { authorization: pm({ password: 'wrong-password-1' }) })), 403, 'ESIGN_FAILED');
+    expectError(await extra('store', body(ids.xLot2!, '0.1', { authorization: pm({ username: 'po_sup' }) })), 403, 'FORBIDDEN');
+    expectError(await extra('store', body(ids.xLot2!, '0.1', { authorization: pm({ username: 'po_store' }) })), 403, 'SEGREGATION_OF_DUTIES');
+    expectError(await extra('store', body(ids.xLot2!, '0.1', { authorization: pm({ password: 'wrong-password-1' }) })), 403, 'ESIGN_FAILED');
     expectError(await extra('op', body(ids.xLot2!, '1')), 403, 'FORBIDDEN');
     expectError(await extra('pdm', body(ids.xLot2!, '1')), 403, 'FORBIDDEN');
     const fefo = await extra('store', body(ids.xLot3!, '1'));
@@ -682,8 +682,24 @@ describe('extra issue beyond the lot plan (owner 03-12-2026; 0075)', () => {
     expect(extras.rows[0].n).toBe(0);
   });
 
+  it('above prod.extra_issue.deviation_pct (5 %) of the line’s plan it names an OPEN deviation of this batch (owner 2026-12-03; 0077)', async () => {
+    const required = await extra('store', body(ids.xLot2!, '1.5'));
+    expectError(required, 422, 'DEVIATION_REQUIRED');
+    expect(required.body.error.details).toMatchObject({ extraQty: '1.5000', plannedQty: '2.0000', limitQty: '0.1000', pct: '5' });
+    const other = await post('planner', '/prod/orders', newOrder({ batchSize: '1000' }));
+    const foreign = await post('pdm', '/qa/deviations', { orderId: other.body.id, category: 'MATERIAL', description: 'Spillage recorded on another batch' });
+    expectOk(foreign, 201);
+    expectError(await extra('store', body(ids.xLot2!, '1.5', { deviationId: foreign.body.id })), 422, 'DEVIATION_NOT_OPEN');
+    const dev = await post('pdm', '/qa/deviations', { orderId: ids.xOrder, category: 'MATERIAL', description: 'API spilled at granulation; 1.5 kg top-up needed' });
+    expectOk(dev, 201);
+    ids.xDeviation = dev.body.id;
+    const listed = await get('store', `/prod/orders/${ids.xOrder}/open-deviations`);
+    expectOk(listed);
+    expect(listed.body).toEqual([{ id: dev.body.id, docNo: dev.body.docNo, category: 'MATERIAL', description: expect.any(String) }]);
+  });
+
   it('issues beyond the plan: an extra plan row, ISSUE + MATERIAL_ISSUE journal to the batch, PM signature; the checker still verifies', async () => {
-    const res = await extra('store', body(ids.xLot2!.toLowerCase(), '1.5'));
+    const res = await extra('store', body(ids.xLot2!.toLowerCase(), '1.5', { deviationId: ids.xDeviation }));
     expectOk(res, 201);
     expect(res.body).toMatchObject({ kind: 'ISSUE', status: 'ISSUED', extra: true, lotNo: ids.xLot2, qty: '1.5000', reason: 'Spillage at granulation', authorizedByName: expect.any(String) });
     ids.xIssue = res.body.id;
@@ -711,7 +727,7 @@ describe('extra issue beyond the lot plan (owner 03-12-2026; 0075)', () => {
   it('the "Extra issuances" report and the batch cost show it separately; values only with fin.costing.view', async () => {
     const forFloor = await get('op', `/prod/extra-issues?orderId=${ids.xOrder}`);
     expectOk(forFloor);
-    expect(forFloor.body).toEqual([expect.objectContaining({ batchNo: expect.any(String), lotNo: ids.xLot2, qty: '1.5000', value: null, status: 'VERIFIED', reason: 'Spillage at granulation', issuedOn: TODAY })]);
+    expect(forFloor.body).toEqual([expect.objectContaining({ batchNo: expect.any(String), lotNo: ids.xLot2, qty: '1.5000', value: null, status: 'VERIFIED', reason: 'Spillage at granulation', issuedOn: TODAY, deviationDocNo: expect.stringMatching(/^DEV-/) })]);
     const forFinance = await get('fm', `/prod/extra-issues?from=${TODAY}&to=${TODAY}`);
     expectOk(forFinance); // prod.view or fin.costing.view
     expect(forFinance.body).toEqual([expect.objectContaining({ lotNo: ids.xLot2, value: '15.00', authorizedByName: expect.any(String), verifiedByName: expect.any(String) })]);
@@ -742,10 +758,31 @@ describe('extra issue beyond the lot plan (owner 03-12-2026; 0075)', () => {
       );
     await expect(inTx(userIds.store!, () => insert(null))).rejects.toThrow(/RECORD_LOCKED/);
     await expect(inTx(userIds.pdm!, () => insert(p.extra_esign_id))).rejects.toThrow(/SEGREGATION_OF_DUTIES/);
-    await expect(inTx(userIds.store!, () => insert(p.extra_esign_id))).rejects.toThrow(/issued in full/);
+    await expect(inTx(userIds.store!, () => insert(p.extra_esign_id))).rejects.toThrow(/DEVIATION_REQUIRED/);
+    const withDeviation = (deviationId: string) =>
+      client.query(
+        `INSERT INTO prod.production_order_lots (order_id, material_id, lot_id, planned_qty, potency_pct, planned_assay_pct, planned_water_pct, is_extra, extra_reason, extra_esign_id, extra_deviation_id)
+         VALUES ($1, $2, $3, 1, 100, $5, $6, true, 'DB test', $4, $7)`,
+        [ids.xOrder, p.material_id, p.lot_id, p.extra_esign_id, p.a, p.w, deviationId],
+      );
+    const foreign = await client.query<{ id: string }>(`SELECT id FROM qa.deviations WHERE order_id <> $1 LIMIT 1`, [ids.xOrder]);
+    await expect(inTx(userIds.store!, () => withDeviation(foreign.rows[0]!.id))).rejects.toThrow(/DEVIATION_NOT_OPEN/);
+    await expect(inTx(userIds.store!, () => withDeviation(ids.xDeviation!))).rejects.toThrow(/issued in full/);
+    await expect(inTx(userIds.store!, () => client.query(`UPDATE prod.production_order_lots SET extra_deviation_id = NULL WHERE order_id = $1 AND is_extra`, [ids.xOrder]))).rejects.toThrow(/RECORD_LOCKED/);
     const doer = await client.query<{ id: string }>(`SELECT doer_esign_id AS id FROM prod.material_issues WHERE id = $1`, [ids.xIssue]);
     await expect(inTx(userIds.op!, () => insert(doer.rows[0]!.id))).rejects.toThrow(/ESIGN_REQUIRED/);
     await expect(inTx(userIds.store!, () => client.query(`UPDATE prod.production_order_lots SET extra_reason = 'changed' WHERE order_id = $1 AND is_extra`, [ids.xOrder]))).rejects.toThrow(/RECORD_LOCKED/);
+  });
+
+  it('within the setting no deviation is needed: at 100 % the line may take its planned quantity again', async () => {
+    await inTx('1', () => client.query(`INSERT INTO core.settings (key, value) VALUES ('prod.extra_issue.deviation_pct', '100') ON CONFLICT (company_id, key) DO UPDATE SET value = '100'`));
+    try {
+      // Extra issues so far 1.5 of a 2.0000 plan: 0.4 more is within 100 %, 0.2 more beyond it is not.
+      expectOk(await extra('store', body(ids.xLot2!, '0.4')), 201);
+      expectError(await extra('store', body(ids.xLot2!, '0.2')), 422, 'DEVIATION_REQUIRED');
+    } finally {
+      await inTx('1', () => client.query(`UPDATE core.settings SET value = '5' WHERE key = 'prod.extra_issue.deviation_pct'`));
+    }
   });
 });
 
