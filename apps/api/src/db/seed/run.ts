@@ -31,6 +31,7 @@ export const DEFAULT_SERIES = [
   { docType: 'PR', name: 'Purchase requisition', prefix: 'PR', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'IGP', name: 'Inward gate pass', prefix: 'IGP', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'IMPORT_RECORD', name: 'Import record', prefix: 'IMP', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'CUSTOMER_ENQUIRY', name: 'Customer enquiry', prefix: 'ENQ', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'GRN', name: 'Goods received note', prefix: 'GRN', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   // Material lot numbers given at GRN posting (M3 task 3; format: agent default, PENDING OWNER), e.g. ML26-00001.
   { docType: 'MATERIAL_LOT', name: 'Material lot number', prefix: 'ML', pattern: '{PREFIX}{YY}-{SEQ:5}', reset: 'CALENDAR_YEAR' },

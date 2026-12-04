@@ -16,6 +16,8 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 10. As **demo.purchase_officer**, record the vendor proforma against an import PO. Record B/L, vessel and ETD/ETA, then arrival, GD, customs agent and clearance. A local PO and a clearance before customs filing are refused.
 11. As **demo.warehouse_manager**, dispatch a picked delivery with vehicle, driver and transporter. Upload the signed copy under Proof of delivery. Verify that the issued delivery note remains available. Dispatch without transport details and proof attached before dispatch are refused.
 
+12. As **demo.sales_executive**, record a customer enquiry with strength, pack and quantity. Choose Create quotation, fill in the price and cost sheet, and save. The enquiry links to the draft. A cancelled or converted enquiry cannot create another quotation.
+
 ## Refusals to verify
 
 - A requisition needs a valid department, and its lines cannot be ordered while approval is pending.

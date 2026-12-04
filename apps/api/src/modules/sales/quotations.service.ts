@@ -44,6 +44,7 @@ import {
   uomCodes,
 } from '../masters/sales-refs.service';
 import * as repo from './sales.repo';
+import { markEnquiryConverted, validateEnquiryQuotation } from './enquiries.service';
 
 export const QUOTATION_TABLE = 'sales.quotations';
 /** Approval matrix doc type (seed DEFAULT_APPROVAL_RULES; architecture §3 "Quotation discount"). */
@@ -393,13 +394,15 @@ function assertValid(row: { docNo: string; validUntil: string }): void {
 }
 
 export async function createQuotation(auth: AuthContext, input: CreateQuotationRequest): Promise<QuotationDto> {
-  const { lines, ...header } = input;
+  const { lines, enquiryId, ...header } = input;
   const id = await withTransaction(txContext(auth, 'create quotation'), async (tx) => {
+    if (enquiryId) await validateEnquiryQuotation(tx, auth, enquiryId, input);
     const { values, rows } = await prepare(tx, auth, header, lines);
     const docNo = await nextDocNo(tx, QUOTATION_SERIES, values.quotationDate);
     const newId = await repo.insertQuotation(tx, { ...values, docNo, version: 1, supersedesId: null, revisionReason: null });
     await recordInitialStatus(tx, QuotationMoves, { entityId: newId, to: 'DRAFT', actor: auth });
     await repo.replaceQuotationLines(tx, newId, rows);
+    if (enquiryId) await markEnquiryConverted(tx, auth, enquiryId, newId);
     return newId;
   });
   return getQuotation(auth, id);

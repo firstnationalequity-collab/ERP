@@ -61,9 +61,11 @@ describe('permission-driven sidebar', () => {
       'price-lists',
       'price-lookup',
       'quotations',
+      'enquiries',
       'sales-orders',
     ]);
     expect(keys(['master.view'])).not.toContain('quotations');
+    expect(keys(['master.view'])).not.toContain('enquiries');
   });
 
   it('shows the credit-hold queue only to holders of sales.order.credit_override (M5 task 4)', () => {

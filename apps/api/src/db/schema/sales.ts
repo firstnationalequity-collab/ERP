@@ -1,10 +1,19 @@
 // Drizzle description of the `sales` schema. Source of truth: src/db/migrations/0047_sales_quotations.sql, 0048, 0049_sales_orders.sql, 0050_credit_release_exposure.sql.
 import { sql } from 'drizzle-orm';
 import { boolean, date, integer, jsonb, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { CostGap, CostSource, DeliveryStatus, PriceSource, QuotationStatus, SalesOrderStatus } from '@albert/shared';
+import type { CostGap, CostSource, DeliveryStatus, EnquiryStatus, PriceSource, QuotationStatus, SalesOrderStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const sales = pgSchema('sales');
+
+export const enquiries = sales.table('enquiries', {
+  id: identityId(), companyId: companyId(), docNo: text('doc_no').notNull(),
+  customerId: bigintString('customer_id').notNull(), itemId: bigintString('item_id').notNull(), uomId: bigintString('uom_id').notNull(),
+  strength: text('strength').notNull(), pack: text('pack').notNull(),
+  qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
+  status: text('status').$type<EnquiryStatus>().notNull(), quotationId: bigintString('quotation_id'),
+  ...auditColumns(),
+});
 
 export const quotations = sales.table('quotations', {
   id: identityId(),

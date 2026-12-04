@@ -99,12 +99,12 @@ const fields = {
   lines: z.array(line).min(1, 'Add at least one line').max(999),
 };
 
-export const CreateQuotationRequest = z.object(fields).strict();
+export const CreateQuotationRequest = z.object({ ...fields, enquiryId: id.optional() }).strict();
 export type CreateQuotationRequest = z.infer<typeof CreateQuotationRequest>;
 
 /** Replaces the whole DRAFT (header and lines). A new version keeps its customer and currency. */
-export const UpdateQuotationRequest = CreateQuotationRequest;
-export type UpdateQuotationRequest = CreateQuotationRequest;
+export const UpdateQuotationRequest = z.object(fields).strict();
+export type UpdateQuotationRequest = z.infer<typeof UpdateQuotationRequest>;
 
 /** LOST and revise need a reason. */
 export const QuotationReasonRequest = z.object({ reason }).strict();

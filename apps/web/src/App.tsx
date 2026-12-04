@@ -49,6 +49,7 @@ const FormulasPage = page(master, 'FormulasPage');
 const PriceListsPage = page(master, 'PriceListsPage');
 const PriceLookupPage = page(sales, 'PriceLookupPage');
 const QuotationsPage = page(sales, 'QuotationsPage');
+const EnquiriesPage = page(sales, 'EnquiriesPage');
 const CustomerReturnsPage = page(sales, 'CustomerReturnsPage');
 const DeliveriesPage = page(sales, 'DeliveriesPage');
 const SalesOrdersPage = page(sales, 'SalesOrdersPage');
@@ -121,6 +122,7 @@ export function App() {
         <Route path="/master/customers" element={<RequirePermission anyOf={['master.view']}><CustomersPage /></RequirePermission>} />
         <Route path="/master/price-lists" element={<RequirePermission anyOf={['master.view']}><PriceListsPage /></RequirePermission>} />
         <Route path="/sales/quotations" element={<RequirePermission anyOf={['sales.view']}><QuotationsPage /></RequirePermission>} />
+        <Route path="/sales/enquiries" element={<RequirePermission anyOf={['sales.view']}><EnquiriesPage /></RequirePermission>} />
         <Route path="/sales/delivery-orders" element={<RequirePermission anyOf={['fg.view']}><DeliveriesPage /></RequirePermission>} />
         <Route path="/sales/customer-returns" element={<RequirePermission anyOf={['fg.view']}><CustomerReturnsPage /></RequirePermission>} />
         <Route path="/sales/orders" element={<RequirePermission anyOf={['sales.view']}><SalesOrdersPage /></RequirePermission>} />

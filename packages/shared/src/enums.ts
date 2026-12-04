@@ -500,3 +500,5 @@ export const ArKind = ['SALES_INVOICE', 'TOLL_INVOICE', 'CREDIT_NOTE', 'CUSTOMER
 export type ArKind = typeof ArKind[number];
 export const ArStatus = ['DRAFT', 'PENDING_APPROVAL', 'POSTED', 'REVERSED', 'CANCELLED'] as const;
 export type ArStatus = typeof ArStatus[number];
+export const EnquiryStatus = ['OPEN', 'CONVERTED', 'CANCELLED'] as const;
+export type EnquiryStatus = (typeof EnquiryStatus)[number];

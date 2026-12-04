@@ -18,6 +18,7 @@ export const MENU: MenuEntry[] = [
   { key: 'price-lists', label: 'Price lists', path: '/master/price-lists', group: 'Sales', anyOf: ['master.view'] },
   { key: 'price-lookup', label: 'Price lookup', path: '/sales/price-lookup', group: 'Sales', anyOf: ['master.view', 'sales.view'] },
   { key: 'quotations', label: 'Quotations', path: '/sales/quotations', group: 'Sales', anyOf: ['sales.view'] },
+  { key: 'enquiries', label: 'Customer enquiries', path: '/sales/enquiries', group: 'Sales', anyOf: ['sales.view'] },
   { key: 'sales-orders', label: 'Sales orders', path: '/sales/orders', group: 'Sales', anyOf: ['sales.view'] },
   { key: 'sales-tracking', label: 'Document tracking', path: '/reports/document-tracking?view=sales', group: 'Sales', anyOf: ['fg.view'] },
   { key: 'delivery-orders', label: 'Delivery orders', path: '/sales/delivery-orders', group: 'Sales', anyOf: ['fg.view'] },
