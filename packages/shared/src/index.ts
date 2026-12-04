@@ -16,6 +16,7 @@ export * from './schemas/fin/journals';
 export * from './schemas/fin/reports';
 export * from './schemas/fin/rates';
 export * from './schemas/fin/cost-rates';
+export * from './schemas/fin/budgets';
 export * from './schemas/fin/inventory-accounts';
 export * from './schemas/fin/assets';
 export * from './schemas/purch/orders';

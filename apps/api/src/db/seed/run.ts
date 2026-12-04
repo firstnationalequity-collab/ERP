@@ -121,6 +121,8 @@ export const DEFAULT_APPROVAL_RULES: {
   { docType: 'STOCK_ADJUSTMENT_GMP', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'AVL', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'RFQ_WAIVER', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'PURCHASE_MANAGER']] }] },
+  // PRC-04 (0106): an over-budget requisition adds a Finance Manager step after the department's.
+  { docType: 'PURCHASE_REQUISITION_OVER_BUDGET', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   { docType: 'MASTER_FORMULA', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'BATCH_CLOSE', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'PRODUCTION_MANAGER']] }] },
 ];

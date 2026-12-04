@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
-import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Select, Space, Table, Typography } from 'antd';
+import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -18,6 +18,7 @@ import {
   type PoLineDto,
   type PrDto,
   type PrLineDto,
+  type RequisitionBudgetLine,
   type PurchaseOrderType,
 } from '@albert/shared';
 import { api, errorText, newIdempotencyKey } from '../../api/client';
@@ -60,7 +61,8 @@ export function RequisitionsPage() {
   return (
     <>
       <PageHeader title="Purchase requisitions" extra={can('purch.pr.manage') && <Button type="primary" onClick={() => setEditing('new')}>New requisition</Button>}>
-        What is needed and when. A submitted requisition is ordered on one or more purchase orders; it needs no approval.
+        What is needed and when. A submitted requisition goes to its department for approval, and to Finance as well when it would take
+        the department past its budget for the account (Finance → Requisition budgets). Approved lines are ordered on purchase orders.
       </PageHeader>
       <DataTable<PrDto>
         title="Purchase requisitions"
@@ -85,14 +87,14 @@ export function RequisitionsPage() {
   );
 }
 
-type EditPrLine = { key: number; itemId?: string; qty: string; notes?: string | null };
+type EditPrLine = { key: number; itemId?: string; qty: string; estUnitCost?: string | null; notes?: string | null };
 
 function PrEditor({ pr, onClose, onSaved }: { pr: PrDto | null; onClose(): void; onSaved(id: string): Promise<void> }) {
   const [prDate, setPrDate] = useState<string | null>(pr?.prDate ?? companyToday());
   const [requiredBy, setRequiredBy] = useState<string | null>(pr?.requiredBy ?? null);
   const [department, setDepartment] = useState(RequestingDepartment.find((value) => value === pr?.department));
   const [notes, setNotes] = useState(pr?.notes ?? '');
-  const [lines, setLines] = useState<EditPrLine[]>(() => (pr?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, qty: l.qty, notes: l.notes })));
+  const [lines, setLines] = useState<EditPrLine[]>(() => (pr?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, qty: l.qty, estUnitCost: l.estUnitCost, notes: l.notes })));
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const itemIds = [...new Set(lines.flatMap((line) => line.itemId ? [line.itemId] : []))].sort().join(',');
@@ -110,7 +112,7 @@ function PrEditor({ pr, onClose, onSaved }: { pr: PrDto | null; onClose(): void;
       requiredBy,
       department,
       notes: notes || null,
-      lines: lines.map(({ key: _k, ...l }) => ({ ...l, notes: l.notes || null })),
+      lines: lines.map(({ key: _k, ...l }) => ({ ...l, estUnitCost: l.estUnitCost || null, notes: l.notes || null })),
     });
     if (!parsed.success) return setErrors(issues(parsed.error));
     setBusy(true);
@@ -148,6 +150,8 @@ function PrEditor({ pr, onClose, onSaved }: { pr: PrDto | null; onClose(): void;
           { title: 'Available approved stock', render: (_, l) => formatDecimal(quantityByItem.get(l.itemId ?? '')?.approvedStockQty, 4) },
           { title: 'Open PO quantity', render: (_, l) => formatDecimal(quantityByItem.get(l.itemId ?? '')?.openPoQty, 4) },
           { title: 'Quantity (base unit)', width: 150, render: (_, l) => <Input aria-label="Quantity" inputMode="decimal" value={l.qty} onChange={(e) => update(l.key, { qty: e.target.value.trim() })} /> },
+          { title: 'Est. unit cost (PKR)', width: 150, render: (_, l) => <Input aria-label="Estimated unit cost" inputMode="decimal" placeholder="Latest lot cost"
+            value={l.estUnitCost ?? ''} onChange={(e) => update(l.key, { estUnitCost: e.target.value.trim() })} /> },
           { title: 'Notes', render: (_, l) => <Input aria-label="Line notes" value={l.notes ?? ''} onChange={(e) => update(l.key, { notes: e.target.value })} /> },
           { title: '', width: 40, render: (_, l) => <Button type="text" danger aria-label="Remove line" icon={<DeleteOutlined />} onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))} /> },
         ]}
@@ -214,8 +218,29 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
             <Descriptions.Item label="Required by">{formatDate(pr.requiredBy)}</Descriptions.Item>
             <Descriptions.Item label="Department">{pr.department}</Descriptions.Item>
             <Descriptions.Item label="Raised by">{pr.createdByName}</Descriptions.Item>
+            <Descriptions.Item label="Budget check">
+              <BudgetResult pr={pr} />
+            </Descriptions.Item>
             {pr.notes && <Descriptions.Item label="Notes" span={2}>{pr.notes}</Descriptions.Item>}
           </Descriptions>
+          {pr.budget && pr.budget.length > 0 && (
+            <>
+              <Typography.Title level={5} style={{ marginTop: 16 }}>Budget{pr.budget[0]?.periodName ? ` (${pr.budget[0].periodName})` : ''}</Typography.Title>
+              <Table<RequisitionBudgetLine>
+                rowKey="accountId"
+                size="small"
+                pagination={false}
+                dataSource={pr.budget}
+                columns={[
+                  { title: 'Account', render: (_, b) => `${b.accountCode} — ${b.accountName}` },
+                  { title: 'Budget', align: 'right', render: (_, b) => (b.budget === null ? 'Not budgeted' : formatDecimal(b.budget, 2)) },
+                  { title: 'Other requisitions', align: 'right', render: (_, b) => formatDecimal(b.committed, 2) },
+                  { title: 'This requisition', align: 'right', render: (_, b) => <>{formatDecimal(b.requested, 2)}{b.unpriced > 0 && <Tag color="orange" style={{ marginLeft: 8 }}>{b.unpriced} unpriced</Tag>}</> },
+                  { title: 'Remaining', align: 'right', render: (_, b) => (b.remaining === null ? '—' : b.over ? <Tag color="red">{formatDecimal(b.remaining, 2)}</Tag> : formatDecimal(b.remaining, 2)) },
+                ]}
+              />
+            </>
+          )}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Lines</Typography.Title>
           <Table<PrLineDto>
             rowKey="id"
@@ -226,6 +251,7 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
               { title: '#', dataIndex: 'lineNo', width: 50 },
               { title: 'Item', render: (_, l) => `${l.itemCode} — ${l.itemName}` },
               { title: 'Quantity', render: (_, l) => `${formatDecimal(l.qty, 4)} ${l.uomCode}` },
+              { title: 'Est. value (PKR)', align: 'right', render: (_, l) => (l.estValue === null ? '—' : formatDecimal(l.estValue, 2)) },
               { title: 'Approved stock at save', render: (_, l) => formatDecimal(l.approvedStockQty, 4) },
               { title: 'Open PO qty at save', render: (_, l) => formatDecimal(l.openPoQty, 4) },
               { title: 'Available to order', render: (_, l) => formatDecimal(l.availableToOrder, 4) },
@@ -572,4 +598,22 @@ function PoDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
       )}
     </Drawer>
   );
+}
+
+/**
+ * PRC-04. After submission: the result fixed then (OVER BUDGET only when not DRAFT: a rejected requisition is decided
+ * again at its next submission). In DRAFT: the result as it stands. Figures are in the budget table, which the API sends
+ * only to Finance and the requisition's approvers.
+ */
+function BudgetResult({ pr }: { pr: PrDto }) {
+  if (pr.status !== 'DRAFT' && pr.overBudget !== null) {
+    return pr.overBudget ? <Tag color="red">OVER BUDGET — Finance approval</Tag> : <Tag color="green">Within budget</Tag>;
+  }
+  switch (pr.budgetStatus) {
+    case 'OVER_BUDGET': return <Tag color="orange">Over budget: needs Finance approval when submitted</Tag>;
+    case 'WITHIN_BUDGET': return <Tag color="green">Within budget</Tag>;
+    case 'MISSING_COST': return <Tag color="orange">Enter an estimated unit cost on every line</Tag>;
+    case 'NOT_BUDGETED': return <>Not budgeted</>;
+    default: return <>—</>;
+  }
 }

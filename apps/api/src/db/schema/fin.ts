@@ -193,3 +193,16 @@ export const depreciationLines = fin.table('depreciation_lines', {
   amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
   ...auditColumns(),
 });
+
+// ---- 0106_requisition_budgets.sql (owner 2026-12-04, PRC-04)
+
+export const budgets = fin.table('budgets', {
+  id: identityId(),
+  companyId: companyId(),
+  fiscalPeriodId: bigintString('fiscal_period_id').notNull(),
+  department: text('department').notNull(),
+  accountId: bigintString('account_id').notNull(),
+  amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+  notes: text('notes'),
+  ...auditColumns(),
+});

@@ -89,7 +89,7 @@ export async function prLinesByIds(q: Queryable, companyId: string, ids: string[
 export async function replacePrLines(
   q: Queryable,
   prId: string,
-  lines: { lineNo: number; itemId: string; qty: string; notes: string | null; approvedStockQty: string; openPoQty: string }[],
+  lines: { lineNo: number; itemId: string; qty: string; notes: string | null; approvedStockQty: string; openPoQty: string; estUnitCost: string | null }[],
 ): Promise<void> {
   await q.delete(prLines).where(eq(prLines.prId, prId));
   if (lines.length > 0) await q.insert(prLines).values(lines.map((l) => ({ ...l, prId })));
@@ -229,3 +229,26 @@ export async function totalReceived(q: Queryable, poId: string): Promise<string>
     .where(eq(poLines.poId, poId));
   return row?.n ?? '0';
 }
+
+// ---------------------------------------------------------------- budget check (PRC-04, 0106)
+
+export type RequisitionBudgetRow = {
+  accountId: string;
+  budgetId: string | null;
+  periodId: string | null;
+  budget: string | null;
+  committed: string;
+  requested: string;
+  unpriced: number;
+};
+
+/** Per budget account of the requisition: its department's budget in the period, others' commitments, this request. */
+export async function requisitionBudget(q: Queryable, prId: string): Promise<RequisitionBudgetRow[]> {
+  const { rows } = await q.execute<RequisitionBudgetRow>(sql`
+    SELECT x.account_id::text AS "accountId", x.budget_id::text AS "budgetId", x.period_id::text AS "periodId",
+           x.budget::numeric(18,2)::text AS "budget", x.committed::numeric(18,2)::text AS "committed",
+           x.requested::numeric(18,2)::text AS "requested", x.unpriced::int AS "unpriced"
+      FROM purch.requisition_budget(${prId}::bigint) x ORDER BY x.account_id`);
+  return rows;
+}
+

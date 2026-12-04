@@ -9,6 +9,8 @@ import {
   type Page,
   type PoDto,
   type PrDto,
+  type RequisitionBudgetLine,
+  type RequisitionBudgetStatus,
   type PurchListQuery,
   type UpdatePrRequest,
 } from '@albert/shared';
@@ -25,8 +27,10 @@ import { createPoInTx, getPo } from './orders.service';
 import * as repo from './procurement.repo';
 import { userNames } from '../../core/access/access.service';
 import { allowBulkFgPurchase } from './procurement.settings';
-import { approvedStockQuantities } from '../../engines/inventory';
-import { cancelApproval, getApproval, latestApprovalIds, registerApprovalHandler, startApproval } from '../../core/approvals/approvals.service';
+import { approvedStockQuantities, latestLotCosts } from '../../engines/inventory';
+import { accountNames, lockBudgets } from '../finance/budgets.service';
+import { periodById } from '../../core/settings/periods.service';
+import { cancelApproval, getApproval, isApproverOf, latestApprovalIds, registerApprovalHandler, startApproval } from '../../core/approvals/approvals.service';
 
 export const PR_TABLE = 'purch.purchase_requisitions';
 const PR_APPROVAL = 'PURCHASE_REQUISITION';
@@ -104,6 +108,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.PrRow[]): Prom
     notes: r.notes,
     status: r.status,
     approvalId: approvalIds.get(r.id) ?? null,
+    overBudget: r.overBudget,
     createdBy: r.createdBy,
     createdByName: names.get(r.createdBy) ?? '',
     createdAt: r.createdAt.toISOString(),
@@ -126,6 +131,8 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.PrRow[]): Prom
           openPoQty: l.openPoQty,
           orderedQty: new Decimal(ordered).toFixed(4),
           authorizedExcessQty: new Decimal(excess).toFixed(4),
+          estUnitCost: l.estUnitCost,
+          estValue: l.estUnitCost === null ? null : new Decimal(l.qty).times(l.estUnitCost).toDecimalPlaces(2).toFixed(2),
           availableToOrder: Decimal.max(0, new Decimal(l.qty).plus(excess).minus(ordered)).toFixed(4),
           notes: l.notes,
           poId: po?.poId ?? null,
@@ -156,7 +163,11 @@ export async function getPr(auth: AuthContext, id: string): Promise<PrDto> {
     }
     await getApproval(auth, dto.approvalId);
   }
-  return dto;
+  const budget = await budgetLines(db, auth.companyId, id);
+  // Owner 2026-12-04: the figures go to Finance (fin.view) and the requisition's approvers; everyone else sees the result.
+  const seesFigures = auth.permissions.has('fin.view')
+    || (auth.permissions.has('purch.pr.approve') && !!dto.approvalId && await isApproverOf(db, auth, dto.approvalId));
+  return { ...dto, budgetStatus: budgetStatusOf(budget), ...(seesFigures ? { budget } : {}) };
 }
 
 // ---------------------------------------------------------------- writing
@@ -187,10 +198,18 @@ async function prepare(q: Queryable, auth: AuthContext, input: CreatePrRequest) 
   }
   const itemIds = input.lines.map((l) => l.itemId);
   await assertPurchItems(q, auth.companyId, itemIds, { allowBulkFg: await allowBulkFgPurchase(q, auth.companyId) });
-  const snapshot = new Map((await quantities(q, auth.companyId, itemIds)).map((row) => [row.itemId, row]));
+  const [snapshotRows, lotCosts] = await Promise.all([
+    quantities(q, auth.companyId, itemIds),
+    latestLotCosts(q, auth.companyId, [...new Set(itemIds)], input.prDate),
+  ]);
+  const snapshot = new Map(snapshotRows.map((row) => [row.itemId, row]));
   return {
     header: { prDate: input.prDate, requiredBy: input.requiredBy ?? null, department: input.department, notes: input.notes?.trim() || null },
-    lines: input.lines.map((l, i) => ({ ...snapshot.get(l.itemId)!, lineNo: i + 1, qty: new Decimal(l.qty).toFixed(4), notes: l.notes?.trim() || null })),
+    lines: input.lines.map((l, i) => ({
+      ...snapshot.get(l.itemId)!, lineNo: i + 1, qty: new Decimal(l.qty).toFixed(4), notes: l.notes?.trim() || null,
+      // PRC-04: the estimate entered, else the latest received lot's cost on the requisition date, else none.
+      estUnitCost: l.estUnitCost ? new Decimal(l.estUnitCost).toFixed(6) : (lotCosts.get(l.itemId)?.unitCost ?? null),
+    })),
   };
 }
 
@@ -227,12 +246,64 @@ export async function submitPr(auth: AuthContext, id: string): Promise<PrDto> {
     if (!department) throw new AppError('VALIDATION_FAILED', 'Select a requesting department before submitting');
     const lines = await repo.prLinesOf(tx, [id]);
     await assertPurchItems(tx, auth.companyId, lines.map((l) => l.itemId), { allowBulkFg: await allowBulkFgPurchase(tx, auth.companyId) });
+    // PRC-04: lock the budgets drawn on, then decide with the locks held (a concurrent submission waits and sees ours).
+    await lockBudgets(tx, auth.companyId, (await repo.requisitionBudget(tx, id)).flatMap((b) => (b.budgetId ? [b.budgetId] : [])));
+    const budget = await budgetLines(tx, auth.companyId, id);
+    if (budget.some((b) => b.budgetId && b.unpriced > 0)) {
+      throw new AppError('VALIDATION_FAILED', 'Enter an estimated unit cost on every line of a budgeted account before submitting');
+    }
+    const over = budget.some((b) => b.over);
     await startApproval(tx, auth, { docType: PR_APPROVAL, ruleDocType: purchaseRequisitionRule(department),
+      addRulesOf: over ? [OVER_BUDGET_RULE] : undefined,
       docTable: PR_TABLE, docId: id, docNo: pr.docNo, value: { measure: 'NONE' } });
-    await transition(tx, RequisitionMoves, { entityId: id, to: 'PENDING_APPROVAL', actor: auth });
+    await transition(tx, RequisitionMoves, { entityId: id, to: 'PENDING_APPROVAL', actor: auth, alsoSet: { over_budget: over ? 'true' : 'false' } });
   });
   return getPr(auth, id);
 }
+
+// ---------------------------------------------------------------- budget (PRC-04)
+
+/** The extra approval rule an over-budget requisition takes (seeded: one Finance Manager step). */
+const OVER_BUDGET_RULE = 'PURCHASE_REQUISITION_OVER_BUDGET';
+
+const money2 = (v: string) => new Decimal(v).toFixed(2);
+
+/** The result without figures: a missing cost blocks submission, then over, then within; no budget row = not budgeted. */
+function budgetStatusOf(lines: RequisitionBudgetLine[]): RequisitionBudgetStatus {
+  const budgeted = lines.filter((b) => b.budgetId);
+  if (budgeted.some((b) => b.unpriced > 0)) return 'MISSING_COST';
+  if (budgeted.some((b) => b.over)) return 'OVER_BUDGET';
+  return budgeted.length > 0 ? 'WITHIN_BUDGET' : 'NOT_BUDGETED';
+}
+
+/** Per account of the requisition: budget, what other in-force requisitions committed, this one, remaining. */
+async function budgetLines(q: Queryable, companyId: string, prId: string): Promise<RequisitionBudgetLine[]> {
+  const rows = await repo.requisitionBudget(q, prId);
+  if (rows.length === 0) return [];
+  const periodId = rows.find((r) => r.periodId)?.periodId ?? null;
+  const [names, period] = await Promise.all([
+    accountNames(q, rows.map((r) => r.accountId)),
+    periodId ? periodById(q, companyId, periodId) : Promise.resolve(undefined),
+  ]);
+  return rows.map((r) => {
+    const remaining = r.budgetId && r.budget !== null
+      ? new Decimal(r.budget).minus(r.committed).minus(r.requested) : null;
+    return {
+      accountId: r.accountId,
+      accountCode: names.get(r.accountId)?.code ?? '',
+      accountName: names.get(r.accountId)?.name ?? '',
+      budgetId: r.budgetId,
+      periodName: period?.name ?? null,
+      budget: r.budgetId && r.budget !== null ? money2(r.budget) : null,
+      committed: money2(r.committed),
+      requested: money2(r.requested),
+      remaining: remaining ? remaining.toFixed(2) : null,
+      over: remaining ? remaining.isNegative() : false,
+      unpriced: r.unpriced,
+    };
+  });
+}
+
 
 export async function cancelPr(auth: AuthContext, id: string, reason: string): Promise<PrDto> {
   await withTransaction(txContext(auth, `cancel purchase requisition: ${reason}`), async (tx) => {

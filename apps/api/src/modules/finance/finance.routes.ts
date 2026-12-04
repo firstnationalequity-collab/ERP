@@ -6,6 +6,9 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
   AssetCategoryRequest,
+  BudgetQuery,
+  CreateBudgetRequest,
+  UpdateBudgetRequest,
   CapitaliseAssetRequest,
   DepreciationRunListQuery,
   DepreciationRunRequest,
@@ -61,6 +64,7 @@ import { AppError } from '../../core/errors';
 import * as svc from './masters.service';
 import * as rates from './rates.service';
 import * as costRates from './cost-rates.service';
+import * as budgets from './budgets.service';
 import * as inventoryAccounts from './inventory-accounts.service';
 import * as ar from './ar.service';
 import { fbrRuntime } from './fbr-client';
@@ -225,6 +229,17 @@ r.post('/cost-rates', requirePermission('fin.cost_rate.manage'), asyncHandler(as
 }));
 r.patch('/cost-rates/:id', requirePermission('fin.cost_rate.manage'), asyncHandler(async (req, res) => {
   res.json(await costRates.updateCostRate(authOf(req), idOf(req), UpdateCostRateRequest.parse(req.body)));
+}));
+
+// Requisition budgets (PRC-04): Finance sees them; the Finance Manager keeps them.
+r.get('/budgets', requirePermission('fin.view'), asyncHandler(async (req, res) => {
+  res.json(await budgets.listBudgets(authOf(req), BudgetQuery.parse(req.query)));
+}));
+r.post('/budgets', requirePermission('fin.budget.manage'), asyncHandler(async (req, res) => {
+  res.status(201).json(await budgets.createBudget(authOf(req), CreateBudgetRequest.parse(req.body)));
+}));
+r.patch('/budgets/:id', requirePermission('fin.budget.manage'), asyncHandler(async (req, res) => {
+  res.json(await budgets.updateBudget(authOf(req), idOf(req), UpdateBudgetRequest.parse(req.body)));
 }));
 
 const arListQuery = z.object({ search: z.string().trim().max(80).optional(), postedOnly: z.literal('true').optional() });

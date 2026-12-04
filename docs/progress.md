@@ -40,7 +40,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 - [x] Printed packaging reconciliation (PRD-06, 0098): printed flag on PM items (QA countersign); per printed line issued = used + destroyed + returned within `prod.packaging.tolerance_pct` (default 0), else an OPEN deviation; output verification waits for it (PACKAGING_NOT_RECONCILED); Production order → Printed packaging reconciliation.
 
 - [x] Review of Codex PR #9 (0093–0097) and PR #10 (0099–0104), both merged 04-12: choices in decisions.md "Review of Codex PR #9 / #10" (PENDING OWNER), verification list Procurement / QA / Warehouse / Sales / Management. Fix 0105: DB refuses an RFQ waiver approved by the RFQ creator or requester; added tests for excess by the requisition creator (service + DB) and storage-range countersign (service + DB). Demo `docs/demo/M10-enhancements.md` (Codex).
-- [ ] Budget check on requisitions (PRC-04): next. Next free migration: 0106.
+- [x] Budget check on requisitions (PRC-04, 0106): budgets per department/account/period (Finance Manager), over budget adds a Finance step; figures only to fin.view and the requisition's approvers, others see Within / Over budget (owner 04-12). Next free migration: 0107.
 
 **Owner 04-12:** LC, fixed assets, IPC and printed-packaging defaults stay PENDING OWNER on the verification list (no change now). Settings must be editable in the app: **Codex is building Admin → Settings** (today only the `/core/settings` API); new settings must appear there.
 

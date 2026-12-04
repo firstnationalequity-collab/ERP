@@ -151,6 +151,7 @@ export const Permissions = {
   'fin.asset.manage': action('Fixed assets: register and capitalise assets, run monthly depreciation (Accountant; owner 2026-12-04 FIN-06, 0091)'),
   'fin.asset.dispose': action('Dispose of a fixed asset, with an e-signature (Finance Manager; 0091)'),
   'fin.asset.reverse': action('Reverse the latest depreciation run, with an e-signature (Finance Manager; 0091)'),
+  'fin.budget.manage': action('Set requisition budgets per department, account and fiscal period (Finance Manager; owner 2026-12-04 PRC-04, 0106)'),
   'fin.costing.view': view('Batch cost and margin'),
   'fin.report.view': view('Financial statements and ledgers'),
 
