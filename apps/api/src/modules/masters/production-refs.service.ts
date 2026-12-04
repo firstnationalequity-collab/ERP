@@ -122,6 +122,16 @@ export async function productionItemNames(
   return new Map(rows.map((r) => [r.id, { code: r.code, name: r.name, uomCode: r.uomCode }]));
 }
 
+/** The printed PM items among these ids (0093). */
+export async function productionPrintedItemIds(q: Queryable, companyId: string, itemIds: string[]): Promise<Set<string>> {
+  if (itemIds.length === 0) return new Set();
+  const rows = await q
+    .select({ id: items.id })
+    .from(items)
+    .where(and(eq(items.companyId, companyId), inArray(items.id, [...new Set(itemIds)]), eq(items.type, 'PM'), eq(items.isPrinted, true)));
+  return new Set(rows.map((r) => r.id));
+}
+
 /** Unit codes by id. */
 export async function productionUomCodes(q: Queryable, companyId: string, uomIds: string[]): Promise<Map<string, string>> {
   if (uomIds.length === 0) return new Map();

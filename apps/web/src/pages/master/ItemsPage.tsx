@@ -30,6 +30,8 @@ const commonFields: FieldDef[] = [
   { name: 'storageZone', label: 'Storage condition', kind: 'select', options: enumOptions(StorageZone) },
   ...storageRangeFields,
   { name: 'isControlled', label: 'Controlled substance', kind: 'switch' },
+  // Owner 2026-12-04 (PRD-06; 0093): printed PM is reconciled per batch.
+  { name: 'isPrinted', label: 'Printed packaging (PM only; reconciled per batch)', kind: 'switch' },
 ];
 
 export function ItemsPage() {
@@ -56,13 +58,14 @@ export function ItemsPage() {
           { key: 'retestDays', title: 'Retest (d)' },
           { key: 'storageZone', title: 'Storage', render: (r) => r.storageZone.replace(/_/g, ' ') },
           { key: 'isControlled', title: 'Controlled', render: (r) => (r.isControlled ? <Tag color="red">CONTROLLED</Tag> : ''), exportValue: (r) => yesNo(r.isControlled) },
+          { key: 'isPrinted', title: 'Printed', render: (r) => (r.isPrinted ? <Tag color="purple">PRINTED</Tag> : ''), exportValue: (r) => yesNo(r.isPrinted) },
           { key: 'qcRequired', title: 'QC', render: (r) => (r.qcRequired ? <Tag>QC</Tag> : <Tag color="default">no QC</Tag>), exportValue: (r) => yesNo(r.qcRequired) },
           { key: 'status', title: 'Status', render: (r) => <StatusTag status={r.status} /> },
         ],
         isActive: (r) => r.status === 'ACTIVE',
         create: {
           schema: CreateItemRequest,
-          initial: { storageZone: 'AMBIENT', isControlled: false },
+          initial: { storageZone: 'AMBIENT', isControlled: false, isPrinted: false },
           intro: 'Code, type and base unit cannot be changed later. RM, PM, API and excipients need QC on receipt; other types do not (QA can change it later).',
           fields: [
             { name: 'code', label: 'Code', kind: 'text' },
@@ -90,6 +93,7 @@ export function ItemsPage() {
             storageZone: r.storageZone,
             ...storageRangeValues(r),
             isControlled: r.isControlled,
+            isPrinted: r.isPrinted,
             qcRequired: r.qcRequired,
           }),
           // Owner 2026-11-25 (answer 4): after DRAFT, changing whether the item needs QC takes a QA countersign.

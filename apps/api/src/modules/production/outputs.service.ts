@@ -33,6 +33,7 @@ import { productionFormula, productionItemNames, productionOutputItem, productio
 import { assertStockLocation } from '../masters/stock-refs.service';
 import { requestSample } from '../qc/sample-requests.service';
 import { PROD_ORDER_DOC, PRODUCTION_ORDER_TABLE } from './orders.service';
+import { assertPackagingReconciled } from './packaging.service';
 import * as repo from './production.repo';
 
 export const PRODUCTION_OUTPUT_TABLE = 'prod.production_outputs';
@@ -230,6 +231,8 @@ async function lockOutputToCheck(tx: Tx, auth: AuthContext, orderId: string, out
     if (unverified > 0) {
       throw new AppError('DISPENSING_NOT_VERIFIED', `${unverified} material issue(s) of batch ${order.batchNo} wait for the dispensing checker; verify them first`, { unverified });
     }
+    // Owner 2026-12-04 (PRD-06; 0093): printed packaging reconciled before the output is verified.
+    await assertPackagingReconciled(tx, auth.companyId, order);
   }
   return { order, out };
 }

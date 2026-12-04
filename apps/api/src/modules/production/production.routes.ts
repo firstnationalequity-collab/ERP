@@ -15,6 +15,7 @@ import {
   ProductionOrderListQuery,
   RecordLineClearanceRequest,
   RecordOutputRequest,
+  ReconcilePackagingRequest,
   ReturnMaterialRequest,
   SignStageRequest,
   SubmitBatchCloseRequest,
@@ -29,6 +30,7 @@ import * as issues from './issues.service';
 import * as extraIssues from './extra-issues.service';
 import * as stages from './stages.service';
 import * as outputs from './outputs.service';
+import * as packaging from './packaging.service';
 import * as closes from './closes.service';
 import * as bmrs from './bmrs.service';
 
@@ -106,6 +108,11 @@ r.post('/orders/:id/stages/:stageId/sign', requirePermission('prod.stage.sign'),
 r.get('/orders/:id/outputs', VIEW, asyncHandler(async (req, res) => { res.json(await outputs.listOutputs(authOf(req), idOf(req))); }));
 r.post('/orders/:id/outputs', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
   res.status(201).json(await outputs.recordOutput(authOf(req), idOf(req), RecordOutputRequest.parse(req.body), requestMeta(req)));
+}));
+// Printed packaging reconciliation (owner 2026-12-04, PRD-06; 0093).
+r.get('/orders/:id/packaging', VIEW, asyncHandler(async (req, res) => { res.json(await packaging.batchPackaging(authOf(req), idOf(req))); }));
+r.post('/orders/:id/packaging', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
+  res.status(201).json(await packaging.reconcilePackaging(authOf(req), idOf(req), ReconcilePackagingRequest.parse(req.body), requestMeta(req)));
 }));
 r.post('/orders/:id/outputs/:outputId/verify', requirePermission('prod.output.verify'), once, asyncHandler(async (req, res) => {
   res.json(await outputs.checkOutput(authOf(req), idOf(req), subId(req, 'outputId'), 'VERIFIED', CheckOutputRequest.parse(req.body), requestMeta(req)));
