@@ -69,6 +69,9 @@ r.post('/orders/:id/issues', requirePermission('inv.movement.post'), once, async
   res.status(201).json(await issues.issueMaterial(authOf(req), idOf(req), IssueMaterialRequest.parse(req.body), requestMeta(req)));
 }));
 // Extra issue (0075): the Storekeeper with the Production Manager's authorisation at the same terminal.
+r.get('/orders/:id/open-deviations', VIEW, asyncHandler(async (req, res) => {
+  res.json(await issues.openDeviationsForExtraIssue(authOf(req), idOf(req)));
+}));
 r.post('/orders/:id/extra-issues', requirePermission('inv.movement.post'), once, asyncHandler(async (req, res) => {
   res.status(201).json(await issues.extraIssue(authOf(req), idOf(req), ExtraIssueRequest.parse(req.body), requestMeta(req)));
 }));

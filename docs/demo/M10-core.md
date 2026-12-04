@@ -27,6 +27,22 @@ Must be refused:
 
 Must be refused:
 - An extra issue while the line's planned lots still have quantity to issue (PLAN_NOT_EXHAUSTED).
+- Since 04-12 (0077): extra issues above 5% of the line's plan without an OPEN deviation of the batch (DEVIATION_REQUIRED); raise one in QA → Deviations (as **demo.production_manager**) and pick it in the dialog; it then shows in Production → Extra issuances.
 - A later-expiring lot while an earlier one is usable (FEFO), a lot on HOLD or in QUARANTINE, more than the lot's free stock.
 - An authoriser who is not a Production Manager, or the Storekeeper authorising their own issue.
 - A batch that is PLANNED, closed or cancelled.
+
+## 3. Vendor payment approval: CFO → Director → Managing Director
+
+Run `pnpm db:migrate` (0076) and `pnpm db:seed` (roles CFO, DIRECTOR, MANAGING_DIRECTOR; the old Finance Manager rule is replaced), then `pnpm db:seed:dev` (demo users for the new roles).
+
+1. As **demo.ap_officer**, draft a vendor payment against a posted invoice and Submit. Its approval shows three steps: CFO (open), Director, Managing Director (waiting).
+2. **demo.cfo** → My approvals → Approve (e-signature). The payment stays PENDING_APPROVAL; the Director step opens.
+3. **demo.director**, then **demo.managing_director** approve. After the third signature the payment is APPROVED; **demo.ap_officer** posts it with the cheque / bank reference.
+4. Draft another; the CFO approves, the Director rejects with a reason: the payment is back in DRAFT and the Managing Director step is skipped.
+
+Must be refused:
+- The Director or Managing Director approving before the earlier step (step not open yet).
+- **demo.accountant** or **demo.finance_manager** approving (no step for their role).
+- The AP Officer approving their own payment; one person approving two steps (even holding two of the roles).
+- Admin → Approval rules: any other chain for VENDOR_PAYMENT, even with the Finance Manager countersign (APPROVAL_CHAIN_FIXED).

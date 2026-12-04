@@ -15,6 +15,7 @@ async function main(): Promise<void> {
       `Keys added to existing roles: ${Object.keys(report.keysAdded).length ? Object.entries(report.keysAdded).map(([r, k]) => `\n  ${r}: ${k.join(', ')}`).join('') : 'none'}`,
       `Number series created: ${report.seriesCreated.length ? report.seriesCreated.join(', ') : 'none'}`,
       `Approval rules created: ${report.approvalRulesCreated.length ? report.approvalRulesCreated.join(', ') : 'none'}`,
+      `Approval rules replaced (old default): ${report.approvalRulesReplaced.length ? report.approvalRulesReplaced.join(', ') : 'none'}`,
       `PLACEHOLDER accounts created: ${report.accountsCreated.length}, posting rules: ${report.postingRulesCreated.length}, tax codes: ${report.taxCodesCreated.length}`,
       `Landed-cost charge types created: ${report.landedCostTypesCreated.length}`,
       'No user created. First admin: run bootstrap-admin once (docs/operations.md).',

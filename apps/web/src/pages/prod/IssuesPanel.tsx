@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { FinancialImpact } from '../../components/FinancialImpact';
 import { Alert, App, Button, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MaterialIssueDto, ProductionOrderDto } from '@albert/shared';
+import type { BatchOpenDeviationDto, MaterialIssueDto, ProductionOrderDto } from '@albert/shared';
 import { api, errorText, newIdempotencyKey } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { ESignModal } from '../../components/ESignModal';
@@ -27,6 +27,13 @@ export function IssuesPanel({ order, onChanged }: { order: ProductionOrderDto; o
   const [extra, setExtra] = useState(false);
   const [extraLine, setExtraLine] = useState<string | undefined>();
   const [extraReason, setExtraReason] = useState('');
+  const [extraDeviation, setExtraDeviation] = useState<string | undefined>();
+  // 0077: above prod.extra_issue.deviation_pct of the line's plan the extra issue names an OPEN deviation of the batch.
+  const openDeviations = useQuery({
+    queryKey: ['prod', 'orders', order.id, 'open-deviations'],
+    enabled: extra,
+    queryFn: () => api<BatchOpenDeviationDto[]>(`/prod/orders/${order.id}/open-deviations`),
+  });
   const [error, setError] = useState<string | null>(null);
   const canIssue = can('inv.movement.post') && (order.status === 'RELEASED' || order.status === 'IN_PROCESS');
   const reload = async () => {
@@ -41,7 +48,7 @@ export function IssuesPanel({ order, onChanged }: { order: ProductionOrderDto; o
           <Input autoFocus placeholder="Scan lot label" value={barcode} onChange={(e) => setBarcode(e.target.value)} style={{ width: 220 }} aria-label="Lot barcode" />
           <Input placeholder="Weighed quantity" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value.trim())} style={{ width: 160 }} aria-label="Quantity" />
           <Button type="primary" disabled={!barcode.trim() || !qty} onClick={() => setSigning(true)}>Issue and sign</Button>
-          <Button disabled={!barcode.trim() || !qty} onClick={() => { setExtraLine(undefined); setExtraReason(''); setExtra(true); }}>Extra issue…</Button>
+          <Button disabled={!barcode.trim() || !qty} onClick={() => { setExtraLine(undefined); setExtraReason(''); setExtraDeviation(undefined); setExtra(true); }}>Extra issue…</Button>
           {order.status === 'IN_PROCESS' && <Button onClick={() => setReturning(true)}>Return to store</Button>}
         </Space>
       )}
@@ -115,7 +122,7 @@ export function IssuesPanel({ order, onChanged }: { order: ProductionOrderDto; o
           if (extraReason.trim().length < 3) throw new Error('Give the reason for the extra issue');
           await api(`/prod/orders/${order.id}/extra-issues`, {
             method: 'POST',
-            body: { materialId: extraLine, barcode: barcode.trim(), qty, reason: extraReason.trim(), signature, authorization: countersign },
+            body: { materialId: extraLine, barcode: barcode.trim(), qty, reason: extraReason.trim(), ...(extraDeviation ? { deviationId: extraDeviation } : {}), signature, authorization: countersign },
             idempotencyKey: newIdempotencyKey(),
           });
           setExtra(false);
@@ -135,6 +142,17 @@ export function IssuesPanel({ order, onChanged }: { order: ProductionOrderDto; o
             options={order.materials.map((m) => ({ value: m.id, label: `${m.lineNo}. ${m.itemCode} — ${m.itemName}` }))}
           />
           <Input.TextArea placeholder="Reason for the extra issue (spillage, rejected weighing …)" value={extraReason} onChange={(e) => setExtraReason(e.target.value)} maxLength={500} aria-label="Extra issue reason" />
+          <Select
+            allowClear
+            placeholder="Deviation (needed above the extra-issue limit, default 5% of the line's plan)"
+            value={extraDeviation}
+            onChange={setExtraDeviation}
+            loading={openDeviations.isLoading}
+            style={{ width: '100%' }}
+            aria-label="Deviation"
+            options={(openDeviations.data ?? []).map((d) => ({ value: d.id, label: `${d.docNo} · ${d.category} · ${d.description.slice(0, 60)}` }))}
+            notFoundContent="No OPEN deviation on this batch; QA or Production raises one in the deviation register"
+          />
         </Space>
       </ESignModal>
       <ESignModal

@@ -94,8 +94,8 @@ describe('first seed', () => {
     }
   });
 
-  it('creates the 21 roles with exactly the bundles in seed/roles.ts', async () => {
-    expect(await count('SELECT count(*) FROM core.roles')).toBe(21);
+  it('creates the 24 roles with exactly the bundles in seed/roles.ts', async () => {
+    expect(await count('SELECT count(*) FROM core.roles')).toBe(24);
     for (const role of ROLE_SEEDS) {
       expect(await keysOf(role.code)).toEqual([...role.keys].sort());
     }
@@ -180,6 +180,7 @@ describe('second seed', () => {
       keysAdded: {},
       seriesCreated: [],
       approvalRulesCreated: [],
+      approvalRulesReplaced: [],
       accountsCreated: [],
       postingRulesCreated: [],
       taxCodesCreated: [],
@@ -423,5 +424,71 @@ describe('docs/roles.md and seed/roles.ts agree', () => {
     for (const role of ROLE_SEEDS) {
       expect(docRoles.get(role.name), role.name).toEqual([...role.keys].sort());
     }
+  });
+});
+
+describe('vendor payment approval chain (core enhancement 3, owner 2026-12-03)', () => {
+  const holders = async (key: string) =>
+    (
+      await client.query<{ code: string }>(
+        `SELECT r.code FROM core.role_permissions rp JOIN core.roles r ON r.id = rp.role_id JOIN core.permissions p ON p.id = rp.permission_id
+          WHERE p.key = $1 ORDER BY r.code`,
+        [key],
+      )
+    ).rows.map((r) => r.code);
+  const chainOf = async () =>
+    (
+      await client.query<{ s: string }>(
+        `SELECT ar.step_no || ':' || r.code AS s FROM core.approval_rules ar JOIN core.roles r ON r.id = ar.role_id
+          WHERE ar.doc_type = 'VENDOR_PAYMENT' AND ar.is_active ORDER BY ar.step_no`,
+      )
+    ).rows.map((r) => r.s);
+
+  it('only the CFO, Director and Managing Director hold fin.payment.approve (not the Accountant, AP Officer or Finance Manager)', async () => {
+    expect(await holders('fin.payment.approve')).toEqual(['CFO', 'DIRECTOR', 'MANAGING_DIRECTOR']);
+    expect(await holders('fin.payment.manage')).toEqual(['AP_OFFICER']);
+  });
+
+  it('migration 0076 takes fin.payment.approve from the Finance Manager, audited as SYSTEM; the seed then runs clean', async () => {
+    await asSystem(
+      `INSERT INTO core.role_permissions (role_id, permission_id)
+       SELECT r.id, p.id FROM core.roles r, core.permissions p WHERE r.code = 'FINANCE_MANAGER' AND p.key = 'fin.payment.approve'`,
+    );
+    const err = await runSeed({ nodeEnv: 'development' }).catch((e: unknown) => e);
+    expect((err as RoleBundleDriftError).extraKeys).toEqual({ FINANCE_MANAGER: ['fin.payment.approve'] });
+
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const body = await readFile(path.resolve(here, '../db/migrations/0076_payment_approval_chain.sql'), 'utf8');
+    const auditBefore = await count('SELECT max(id) FROM core.audit_log');
+    await client.query('BEGIN');
+    await client.query(body.slice(0, body.indexOf('CREATE FUNCTION'))); // the grant removal only; the trigger exists already
+    await client.query('COMMIT');
+    expect(await keysOf('FINANCE_MANAGER')).not.toContain('fin.payment.approve');
+    const { rows } = await client.query(
+      `SELECT action, changed_by::text, reason FROM core.audit_log WHERE id > $1 AND table_name = 'core.role_permissions'`,
+      [auditBefore],
+    );
+    expect(rows).toEqual([{ action: 'DELETE', changed_by: '1', reason: 'owner 2026-12-03: vendor payments approved CFO → Director → Managing Director' }]);
+    await expect(runSeed({ nodeEnv: 'development' })).resolves.toBeDefined();
+  });
+
+  it('the seed replaces the old Finance Manager default with the chain, and leaves a changed rule set alone', async () => {
+    expect(await chainOf()).toEqual(['1:CFO', '2:DIRECTOR', '3:MANAGING_DIRECTOR']);
+    const toFm = async (upper: string | null) =>
+      asSystem(
+        `UPDATE core.approval_rules SET is_active = false WHERE doc_type = 'VENDOR_PAYMENT' AND is_active;
+         INSERT INTO core.approval_rules (doc_type, measure, upper_amount, step_no, role_id)
+         SELECT 'VENDOR_PAYMENT', 'AMOUNT_PKR', ${upper ?? 'NULL'}, 1, id FROM core.roles WHERE code = 'FINANCE_MANAGER'`,
+      );
+    await toFm(null); // a database seeded before 2026-12-03
+    const report = await runSeed({ nodeEnv: 'development' });
+    expect(report.approvalRulesReplaced).toEqual(['VENDOR_PAYMENT']);
+    expect(report.approvalRulesCreated).toEqual(['VENDOR_PAYMENT']);
+    expect(await chainOf()).toEqual(['1:CFO', '2:DIRECTOR', '3:MANAGING_DIRECTOR']);
+
+    await toFm('1000'); // not the old default: kept for the admin to fix (payments then refuse to start, APPROVAL_CHAIN_FIXED)
+    const again = await runSeed({ nodeEnv: 'development' });
+    expect(again.approvalRulesReplaced).toEqual([]);
+    expect(await chainOf()).toEqual(['1:FINANCE_MANAGER']);
   });
 });

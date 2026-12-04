@@ -144,8 +144,20 @@ async function approvalOf(table: string, docId: string): Promise<string> {
   const { rows } = await client.query<{ id: string }>(`SELECT id FROM core.approvals WHERE doc_table = $1 AND doc_id = $2 ORDER BY id DESC LIMIT 1`, [table, docId]);
   return rows[0]!.id;
 }
-const approve = async (table: string, docId: string, who = 'fm', acknowledgements?: string[]) =>
-  call(who, 'post', `/core/approvals/${await approvalOf(table, docId)}/approve`, { ...sign('APPROVED', 'Checked'), ...(acknowledgements ? { acknowledgements } : {}) });
+/**
+ * Approve a document: one person (`who`), or by default the Finance Manager; a vendor payment goes through its fixed
+ * chain CFO → Director → Managing Director (core enhancement 3), stopping at the first refusal.
+ */
+const approve = async (table: string, docId: string, who?: string, acknowledgements?: string[]) => {
+  const approvalId = await approvalOf(table, docId);
+  const chain = who ? [who] : table === 'purch.vendor_payments' ? ['cfo', 'dir', 'md'] : ['fm'];
+  let res!: request.Response;
+  for (const step of chain) {
+    res = await call(step, 'post', `/core/approvals/${approvalId}/approve`, { ...sign('APPROVED', 'Checked'), ...(acknowledgements ? { acknowledgements } : {}) });
+    if (res.status !== 200) break;
+  }
+  return res;
+};
 
 /** Draft → submit → approve → post a PKR payment. */
 async function pay(vendorId: string, invoiceId: string, amount: string, reference = `CHQ-${++keyNo}`) {
@@ -192,6 +204,9 @@ beforeAll(async () => {
     ['qa', ['QA_MANAGER']],
     ['qcm', ['QC_MANAGER']],
     ['acctfm', ['ACCOUNTANT', 'FINANCE_MANAGER']],
+    ['cfo', ['CFO']],
+    ['dir', ['DIRECTOR']],
+    ['md', ['MANAGING_DIRECTOR']],
   ] as const) {
     users[name] = await createTestUser({ username: `ap5b_${name}`, roleCodes: [...roles] });
     const res = await request(app).post('/api/v1/core/auth/login').send({ username: `ap5b_${name}`, password: TEST_PASSWORD });
@@ -315,10 +330,10 @@ describe('WHT: base per code and filer / non-filer rates (owner 2026-11-26, answ
     const noAck = await approve('purch.vendor_payments', p.body.id);
     expect([noAck.status, noAck.body.error.code, noAck.body.error.details.warning]).toEqual([422, 'ACKNOWLEDGEMENT_REQUIRED', 'FILER_CHECK_STALE']);
     expect((await call('ap', 'get', `/purch/vendor-payments/${p.body.id}`)).body.status).toBe('PENDING_APPROVAL');
-    const ok = await approve('purch.vendor_payments', p.body.id, 'fm', ['FILER_CHECK_STALE']);
+    const ok = await approve('purch.vendor_payments', p.body.id, undefined, ['FILER_CHECK_STALE']);
     expect(ok.status).toBe(200);
     const after = await call('ap', 'get', `/purch/vendor-payments/${p.body.id}`);
-    expect(after.body).toMatchObject({ status: 'APPROVED', filerWarningAckByName: 'Test ap5b_fm' });
+    expect(after.body).toMatchObject({ status: 'APPROVED', filerWarningAckByName: 'Test ap5b_md' });
     // A wider setting makes the same check fresh: no warning.
     await raw(`INSERT INTO core.settings (key, value) VALUES ('purch.vendor.filer_check_max_days', '365') ON CONFLICT (company_id, key) DO UPDATE SET value = '365'`, [], users.fm!);
     expect((await call('ap', 'post', '/purch/vendor-payments', { vendorId: v, paymentDate: PAY_DATE, allocations: [{ invoiceId: inv.id, amount: '1' }] })).body.filerCheckStale).toBe(false);

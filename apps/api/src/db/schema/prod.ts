@@ -56,6 +56,8 @@ export const productionOrderLots = prod.table('production_order_lots', {
   isExtra: boolean('is_extra').notNull().default(false),
   extraReason: text('extra_reason'),
   extraEsignId: bigintString('extra_esign_id'),
+  /** 0077: the OPEN deviation of the batch an extra issue above prod.extra_issue.deviation_pct names. */
+  extraDeviationId: bigintString('extra_deviation_id'),
   ...auditColumns(),
 });
 
