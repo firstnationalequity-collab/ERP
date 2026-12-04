@@ -16,6 +16,7 @@ import {
   ApprovalStatus,
   ApprovalStepStatus,
   GmpLockedApprovals,
+  RequiredApprovalChains,
   type ApprovalDecisionRequest,
   type ApprovalDto,
   type ApprovalMeasure,
@@ -204,6 +205,7 @@ export async function startApproval(tx: Tx, actor: Actor, input: StartApprovalIn
   }
 
   await assertLockedRoles(tx, input.docType, routedRoles);
+  await assertRequiredChain(tx, input.docType, [routed.map((r) => ({ stepNo: r.stepNo, roleId: r.rule.roleId }))]);
 
   const approval = await repo.insertApproval(tx, {
     docType: input.docType,
@@ -469,6 +471,27 @@ function validateBands(measureType: ApprovalMeasure, input: SetApprovalRulesRequ
   return bands;
 }
 
+/**
+ * Owner-fixed chains (RequiredApprovalChains): each band, or the routed steps of one approval, names exactly the
+ * chain's roles, one step each, in the chain's order.
+ */
+async function assertRequiredChain(tx: Tx, docType: string, bands: { stepNo: number; roleId: string }[][]): Promise<void> {
+  const chain = RequiredApprovalChains[docType];
+  if (!chain) return;
+  const codes = new Map((await repo.rolesByIds(tx, [...new Set(bands.flat().map((s) => s.roleId))])).map((r) => [r.id, r.code]));
+  for (const steps of bands) {
+    const sorted = [...steps].sort((a, b) => a.stepNo - b.stepNo);
+    const distinctSteps = new Set(sorted.map((s) => s.stepNo)).size === sorted.length;
+    const got = sorted.map((s) => codes.get(s.roleId) ?? '?');
+    if (!distinctSteps || got.length !== chain.length || got.some((c, i) => c !== chain[i])) {
+      throw new AppError('APPROVAL_CHAIN_FIXED', `${docType} is approved by ${chain.join(' → ')}, one step each in that order`, {
+        required: chain,
+        given: got,
+      });
+    }
+  }
+}
+
 /** GMP-locked document types (rules review B, option 2): every approver role must hold the locked key. */
 async function assertLockedRoles(tx: Tx, docType: string, roleIds: string[]): Promise<void> {
   const lockedKey: PermissionKey | undefined = GmpLockedApprovals[docType];
@@ -519,6 +542,7 @@ export async function setRules(
       throw new AppError('ROLE_ADMIN_CONFLICT', 'Approval steps cannot go to a role that holds admin keys', { roles: adminRoles });
     }
     await assertLockedRoles(tx, docType, roleIds);
+    await assertRequiredChain(tx, docType, bands.map((b) => b.steps));
     if (proof) {
       const witnessKeys = await authRepo.permissionKeysForUser(tx, proof.userId);
       if (!witnessKeys.includes(APPROVAL_MATRIX_COUNTERSIGN_KEY)) {

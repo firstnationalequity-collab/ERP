@@ -99,7 +99,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `fin.invoice.manage` | action | Sales and vendor invoices | existing |
 | `fin.receipt.manage` | action | Customer receipts | existing |
 | `fin.payment.manage` | action | Create payments | existing |
-| `fin.payment.approve` | action | Approve payments | existing |
+| `fin.payment.approve` | action | Approve vendor payments: CFO, Director, Managing Director, one step each in that order (owner 2026-12-03, core enhancement 3; the Finance Manager no longer holds it, migration 0076) | existing |
 | `fin.invoice.match_release` | action | Release a vendor invoice held in MATCH_EXCEPTION, with an e-signature (owner Q5) | new (M3 task 5; Finance Manager only) |
 | `fin.fbr.retry` | action | Retry rejected FBR submissions | M8, Finance Manager |
 | `fin.invoice.reverse` | action | Reverse an unsettled posted sales or vendor invoice, e-signature + reason | existing (M3 task 5b, extended in M8 Part A; Finance Manager) |
@@ -134,7 +134,7 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 4 | Accountant | `fin.view`, `fin.report.view`, `purch.view`, `master.view` | `fin.journal.manage`, `fin.invoice.manage`, `fin.bank.reconcile`, `fin.debit_note.manage` |
 | 5 | AR Officer | `fin.view`, `sales.view`, `fg.view`, `master.view` | `fin.invoice.manage`, `fin.receipt.manage` |
 | 6 | AP Officer | `fin.view`, `purch.view`, `master.view` | `fin.payment.manage` |
-| 7 | Finance Manager | `dash.department.view`, `fin.view`, `fin.report.view`, `fin.costing.view`, `sales.view`, `purch.view`, `inv.stock.view`, `master.view` | `fin.journal.approve`, `fin.journal.reverse`, `fin.payment.approve`, `sales.order.credit_override`, `sales.quotation.approve` (discount > 5% second step), `purch.po.approve`, `inv.adjustment.approve`, `core.period.manage`, `core.period.close`, `fin.approval_rules.countersign`, `fin.master.manage`, `fin.rate.manage`, `fin.cost_rate.manage`, `fin.inventory_account.map`, `purch.landed_cost.correct`, `fin.invoice.match_release`, `fin.fbr.retry`, `fin.invoice.reverse`, `fin.receipt.reverse`, `fin.credit_note.approve`, `fin.credit_note.reverse`, `fin.payment.reverse`, `fin.debit_note.approve`, `fin.debit_note.reverse` |
+| 7 | Finance Manager | `dash.department.view`, `fin.view`, `fin.report.view`, `fin.costing.view`, `sales.view`, `purch.view`, `inv.stock.view`, `master.view` | `fin.journal.approve`, `fin.journal.reverse`, `sales.order.credit_override`, `sales.quotation.approve` (discount > 5% second step), `purch.po.approve`, `inv.adjustment.approve`, `core.period.manage`, `core.period.close`, `fin.approval_rules.countersign`, `fin.master.manage`, `fin.rate.manage`, `fin.cost_rate.manage`, `fin.inventory_account.map`, `purch.landed_cost.correct`, `fin.invoice.match_release`, `fin.fbr.retry`, `fin.invoice.reverse`, `fin.receipt.reverse`, `fin.credit_note.approve`, `fin.credit_note.reverse`, `fin.payment.reverse`, `fin.debit_note.approve`, `fin.debit_note.reverse` |
 | 8 | Purchase Officer | `purch.view`, `master.view`, `inv.stock.view` | `purch.pr.manage`, `purch.po.manage`, `master.vendor.manage`, `purch.landed_cost.manage` |
 | 9 | Purchase Manager | `dash.department.view`, `purch.view`, `master.view`, `inv.stock.view` | `purch.po.approve`, `master.vendor.approve`, `master.item.manage` |
 | 10 | Storekeeper | `inv.stock.view`, `purch.view`, `prod.view`, `fg.view`, `master.view` | `purch.grn.post`, `inv.movement.post`, `inv.label.print`, `fg.delivery.manage`, `fg.dispatch.post` |
@@ -148,6 +148,9 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 18 | QA Officer | `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `master.view` | `qa.deviation.manage`, `qa.line_clearance.verify` |
 | 19 | QA Manager | `dash.department.view`, `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `inv.stock.view`, `master.view`, `core.audit.view` | `qa.deviation.manage`, `qa.deviation.close`, `qa.batch.release`, `qa.lot.hold`, `qa.lot.witness`, `qa.lot.reject_fg`, `qa.access.countersign`, `master.avl.approve`, `master.formula.approve`, `inv.adjustment.approve` (second approver for adjustments), `qa.product.countersign`, `master.item.approve`, `qa.attachment.countersign` |
 | 20 | System Admin | `core.audit.view` | `core.user.manage`, `core.role.manage`, `core.settings.manage` (admin keys only) |
+| 21 | CFO | `dash.department.view`, `fin.view`, `fin.report.view`, `fin.costing.view`, `purch.view`, `master.view` | `fin.payment.approve` (vendor payment step 1) |
+| 22 | Director | `fin.view`, `fin.report.view`, `purch.view`, `master.view` | `fin.payment.approve` (vendor payment step 2) |
+| 23 | Managing Director | `fin.view`, `fin.report.view`, `purch.view`, `master.view` | `fin.payment.approve` (vendor payment step 3) |
 | — | SYSTEM (user, not a role) | — | none; cannot log in; actor for seeds and jobs |
 
 ## Review points

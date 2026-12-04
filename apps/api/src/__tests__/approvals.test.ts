@@ -504,31 +504,31 @@ describe('approval matrix changes (rules review B)', () => {
   });
 
   it('needs a Finance Manager countersign for every other matrix change', async () => {
-    const body = { measure: 'AMOUNT_PKR', bands: [{ steps: [{ stepNo: 1, roleId: await roleId('FINANCE_MANAGER') }] }], reason: 'All payments to FM' };
-    const none = await put(body, 'VENDOR_PAYMENT');
+    const body = { measure: 'AMOUNT_PKR', bands: [{ steps: [{ stepNo: 1, roleId: await roleId('FINANCE_MANAGER') }] }], reason: 'All debit notes to FM' };
+    const none = await put(body, 'DEBIT_NOTE');
     expect(none.status).toBe(403);
     expect(none.body.error).toMatchObject({ code: 'COUNTERSIGN_REQUIRED', details: { permission: 'fin.approval_rules.countersign' } });
 
-    const self = await put({ ...body, countersign: fmCountersign('r_admin') }, 'VENDOR_PAYMENT');
+    const self = await put({ ...body, countersign: fmCountersign('r_admin') }, 'DEBIT_NOTE');
     expect(self.status).toBe(403);
     expect(self.body.error.code).toBe('SEGREGATION_OF_DUTIES');
 
-    const notFinance = await put({ ...body, countersign: fmCountersign('r_qam') }, 'VENDOR_PAYMENT');
+    const notFinance = await put({ ...body, countersign: fmCountersign('r_qam') }, 'DEBIT_NOTE');
     expect(notFinance.status).toBe(403);
     expect(notFinance.body.error).toMatchObject({ code: 'FORBIDDEN', details: { permission: 'fin.approval_rules.countersign' } });
 
     const before = (await client.query(`SELECT failed_attempts FROM core.users WHERE id = $1`, [userIds.fm])).rows[0].failed_attempts as number;
-    const wrong = await put({ ...body, countersign: fmCountersign('r_fm', 'Wrong-Pass-123') }, 'VENDOR_PAYMENT');
+    const wrong = await put({ ...body, countersign: fmCountersign('r_fm', 'Wrong-Pass-123') }, 'DEBIT_NOTE');
     expect(wrong.body.error.code).toBe('ESIGN_FAILED');
     expect((await client.query(`SELECT failed_attempts FROM core.users WHERE id = $1`, [userIds.fm])).rows[0].failed_attempts).toBe(before + 1);
 
-    const meaning = await put({ ...body, countersign: { ...fmCountersign(), meaning: 'REVIEWED' } }, 'VENDOR_PAYMENT');
+    const meaning = await put({ ...body, countersign: { ...fmCountersign(), meaning: 'REVIEWED' } }, 'DEBIT_NOTE');
     expect(meaning.body.error.code).toBe('ESIGN_FAILED');
 
-    const ok = await put({ ...body, countersign: fmCountersign() }, 'VENDOR_PAYMENT');
+    const ok = await put({ ...body, countersign: fmCountersign() }, 'DEBIT_NOTE');
     expect(ok.status).toBe(200);
     const sigRow = await client.query(
-      `SELECT user_id, meaning FROM core.e_signatures WHERE record_table = 'core.approval_rules' AND record_id = 'VENDOR_PAYMENT'`,
+      `SELECT user_id, meaning FROM core.e_signatures WHERE record_table = 'core.approval_rules' AND record_id = 'DEBIT_NOTE'`,
     );
     expect(sigRow.rows).toEqual([{ user_id: userIds.fm, meaning: 'APPROVED' }]);
   });
@@ -619,5 +619,53 @@ describe('handler registry', () => {
   it('refuses a second handler for a doc type unless a test replaces it on purpose', () => {
     const noop = { onApproved: async () => undefined, onRejected: async () => undefined };
     expect(() => registerApprovalHandler('PO', noop)).toThrow(/already registered/);
+  });
+});
+
+describe('owner-fixed approval chains (core enhancement 3: vendor payment CFO → Director → Managing Director)', () => {
+  const roleId = async (code: string) => (await client.query<{ id: string }>(`SELECT id FROM core.roles WHERE code = $1`, [code])).rows[0]!.id;
+  const put = (body: object) =>
+    request(app).put('/api/v1/core/approval-rules/VENDOR_PAYMENT').set('Authorization', `Bearer ${tokens.admin}`).send({ ...body, countersign: fmCountersign() });
+  const chain = async (...codes: string[]) => Promise.all(codes.map(async (c, i) => ({ stepNo: i + 1, roleId: await roleId(c) })));
+
+  it('the seed routes every payment to CFO → DIRECTOR → MANAGING_DIRECTOR, one step each', async () => {
+    const { rows } = await client.query(
+      `SELECT r.step_no, ro.code FROM core.approval_rules r JOIN core.roles ro ON ro.id = r.role_id
+        WHERE r.doc_type = 'VENDOR_PAYMENT' AND r.is_active ORDER BY r.step_no`,
+    );
+    expect(rows).toEqual([{ step_no: 1, code: 'CFO' }, { step_no: 2, code: 'DIRECTOR' }, { step_no: 3, code: 'MANAGING_DIRECTOR' }]);
+  });
+
+  it('refuses another chain, another order, a parallel step or a missing step, even with the countersign', async () => {
+    for (const steps of [
+      await chain('FINANCE_MANAGER'),
+      await chain('ACCOUNTANT', 'CFO', 'DIRECTOR', 'MANAGING_DIRECTOR'),
+      await chain('DIRECTOR', 'CFO', 'MANAGING_DIRECTOR'),
+      await chain('CFO', 'DIRECTOR'),
+      [{ stepNo: 1, roleId: await roleId('CFO') }, { stepNo: 2, roleId: await roleId('DIRECTOR') }, { stepNo: 2, roleId: await roleId('MANAGING_DIRECTOR') }],
+    ]) {
+      const res = await put({ measure: 'AMOUNT_PKR', bands: [{ steps }], reason: 'Try another chain' });
+      expect([res.status, res.body.error.code]).toEqual([422, 'APPROVAL_CHAIN_FIXED']);
+    }
+    // Bands may change; each band keeps the chain.
+    const twoBands = await put({
+      measure: 'AMOUNT_PKR',
+      bands: [{ upperBound: '1000000', steps: await chain('CFO', 'DIRECTOR', 'MANAGING_DIRECTOR') }, { lowerBound: '1000000', steps: await chain('CFO', 'DIRECTOR', 'MANAGING_DIRECTOR') }],
+      reason: 'Two bands, same chain',
+    });
+    expect(twoBands.status).toBe(200);
+  });
+
+  it('refuses to start a payment approval from a rule set written around the API', async () => {
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.user_id','1',true), set_config('app.company_id','1',true)`);
+    await client.query(`UPDATE core.approval_rules SET is_active = false WHERE doc_type = 'VENDOR_PAYMENT' AND is_active`);
+    await client.query(`INSERT INTO core.approval_rules (doc_type, measure, step_no, role_id) VALUES ('VENDOR_PAYMENT', 'AMOUNT_PKR', 1, $1)`, [
+      await roleId('FINANCE_MANAGER'),
+    ]);
+    await client.query('COMMIT');
+    await expect(start('VENDOR_PAYMENT', { measure: 'AMOUNT_PKR', amount: '100' })).rejects.toMatchObject({ code: 'APPROVAL_CHAIN_FIXED' });
+    const restore = await put({ measure: 'AMOUNT_PKR', bands: [{ steps: await chain('CFO', 'DIRECTOR', 'MANAGING_DIRECTOR') }], reason: 'Restore the chain' });
+    expect(restore.status).toBe(200);
   });
 });

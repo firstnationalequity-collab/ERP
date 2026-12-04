@@ -1,5 +1,5 @@
 // Vendor payments (M3 task 5, 5b). The AP Officer drafts a payment to one vendor, settling its posted invoices; submits
-// it to the approval matrix (Finance Manager, never the creator); posts it once approved, with the bank reference or
+// it to the approval matrix (CFO → Director → Managing Director, three different people, never the creator; owner 2026-12-03); posts it once approved, with the bank reference or
 // cheque number. WHT comes from the vendor's WHT section: the filer or non-filer rate by the vendor's ATL status, on the
 // gross or the amount excluding sales tax (the code's base), refused while Finance has not confirmed them. A stale
 // filer check is acknowledged by the approver. A foreign payment records the PKR paid; the difference from the
@@ -36,7 +36,7 @@ export function VendorPaymentsPage() {
   return (
     <>
       <PageHeader title="Vendor payments">
-        Draft a payment against the vendor's posted invoices, submit it for approval (a Finance Manager approves; whoever drafted or submitted it cannot), then post it on the
+        Draft a payment against the vendor's posted invoices, submit it for approval (the CFO, then a Director, then the Managing Director approve, three different people; whoever drafted or submitted it approves no step), then post it on the
         payment date. WHT is deducted at the vendor's WHT section.
       </PageHeader>
       <DataTable<VendorPaymentDto>
@@ -197,7 +197,7 @@ function PaymentDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
             {manage && p.status === 'DRAFT' && <Button onClick={() => setEditing(true)}>Edit</Button>}
             {manage && ['DRAFT', 'PENDING_APPROVAL', 'APPROVED'].includes(p.status) && <Button danger onClick={() => setCancelling(true)}>Cancel</Button>}
             {manage && p.status === 'DRAFT' && (
-              <Button type="primary" onClick={() => action('submit', `Submit ${p.docNo} for approval?`, 'A Finance Manager approves it in My approvals.', 'Submitted for approval')}>Submit</Button>
+              <Button type="primary" onClick={() => action('submit', `Submit ${p.docNo} for approval?`, 'The CFO, then a Director, then the Managing Director approve it in My approvals.', 'Submitted for approval')}>Submit</Button>
             )}
             {manage && p.status === 'APPROVED' && (
               <Button type="primary" onClick={() => { setReference(p.reference ?? ''); setPosting(true); }}>Post</Button>
@@ -224,7 +224,7 @@ function PaymentDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
           {p.status === 'REVERSED' && (
             <Alert style={{ marginBottom: 12 }} type="error" showIcon message={`Reversed on ${formatDate(p.reversalDate)} by ${p.reversedByName}`} description={`${p.reversalReason} · journal ${p.reversalJournalDocNo ?? '—'}. The invoices it settled are open again.`} />
           )}
-          {p.status === 'PENDING_APPROVAL' && <Alert style={{ marginBottom: 12 }} type="info" showIcon message="Waiting for a Finance Manager in My approvals" />}
+          {p.status === 'PENDING_APPROVAL' && <Alert style={{ marginBottom: 12 }} type="info" showIcon message="Waiting for the CFO → Director → Managing Director approvals (My approvals)" />}
           <Descriptions size="small" column={2} bordered>
             <Descriptions.Item label="Vendor">{p.vendorCode} — {p.vendorName}</Descriptions.Item>
             <Descriptions.Item label="Status"><StatusTag status={p.status} /></Descriptions.Item>

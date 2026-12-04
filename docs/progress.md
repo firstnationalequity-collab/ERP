@@ -18,7 +18,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 
 ## Handoff (03-12-2026, M10 part A built: security and operations)
 
-**State:** We work on `main`, one commit per item, pushed. API tests need the Docker DB (`docker compose up -d`); the review worktree runs them on `albert_erp_review_test`. `pnpm typecheck` and `pnpm build` clean (build fails on a chunk over budget); 1070 tests green (1007 API, 33 web, 30 shared). M6–M9 checklists closed: details in `docs/progress-log.md` and decisions.md.
+**State:** We work on `main`, one commit per item, pushed. API tests need the Docker DB (`docker compose up -d`); the review worktree runs them on `albert_erp_review_test`. `pnpm typecheck` and `pnpm build` clean (build fails on a chunk over budget); 1096 tests green (1033 API, 33 web, 30 shared) on 04-12. M6–M9 checklists closed: details in `docs/progress-log.md` and decisions.md.
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
 
 **M10 part A** (owner brief 03-12: code only, deployment is the company's job; choices in decisions.md "M10 item n", verification list Management):
@@ -35,7 +35,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 **Core enhancements** (owner 03-12; stock / posting / approval engines, so built here, not by Codex; choices in decisions.md "Core enhancement n"; demo `docs/demo/M10-core.md`):
 - [x] 1. Inventory account per item category (0074): `fin.inventory_account_map`, Finance → Inventory accounts, reclass journal on remap, valuation per account. Test fixtures create categories with `mappedCategorySql()` (test/inventory-accounts.ts).
 - [x] 2. Extra issuance (0075): extra lot-plan row authorised by the Production Manager (witness e-signature), plan must be issued first, normal ISSUE checks; BMR section, batch cost column, Production → Extra issuances.
-- [ ] 3. Multi-level payment approval (CFO, Director, MD).
+- [x] 3. Multi-level payment approval (0076): AP Officer creates / submits; CFO → Director → Managing Director (new roles), three people, none the creator; chain fixed in code (`RequiredApprovalChains`, APPROVAL_CHAIN_FIXED) and re-checked by the DB; Finance Manager off payment approval; seed swaps the old FM default. Test helper `test/payment-approvals.ts`.
 - [ ] 4. Stock adjustments (reason codes, approval by value) + cycle counting.
 - [ ] 5. Budget check on requisitions.
 

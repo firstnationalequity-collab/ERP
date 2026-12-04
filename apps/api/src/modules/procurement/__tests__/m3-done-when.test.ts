@@ -118,6 +118,15 @@ async function approvalOf(table: string, docId: string): Promise<string> {
   return rows[0]!.id;
 }
 const approve = async (who: string, table: string, docId: string) => call(who, 'post', `/core/approvals/${await approvalOf(table, docId)}/approve`, sign('APPROVED'));
+/** A vendor payment: CFO → Director → Managing Director (core enhancement 3); stops at the first refusal. */
+async function approvePayment(docId: string) {
+  let res!: request.Response;
+  for (const who of ['cfo', 'dir', 'md']) {
+    res = await approve(who, 'purch.vendor_payments', docId);
+    if (res.status !== 200) break;
+  }
+  return res;
+}
 
 // ---------------------------------------------------------------- §6 checks
 
@@ -195,7 +204,10 @@ beforeAll(async () => {
     ['buyerpm', ['PURCHASE_OFFICER', 'PURCHASE_MANAGER']],
     ['buyerstore', ['PURCHASE_OFFICER', 'STOREKEEPER']],
     ['pmstore', ['PURCHASE_MANAGER', 'STOREKEEPER']],
-    ['apfm', ['AP_OFFICER', 'FINANCE_MANAGER']],
+    ['apcfo', ['AP_OFFICER', 'CFO']],
+    ['cfo', ['CFO']],
+    ['dir', ['DIRECTOR']],
+    ['md', ['MANAGING_DIRECTOR']],
   ] as const) {
     users[name] = await createTestUser({ username: `e2e_${name}`, roleCodes: [...roles] });
     const res = await request(app).post('/api/v1/core/auth/login').send({ username: `e2e_${name}`, password: TEST_PASSWORD });
@@ -357,7 +369,7 @@ describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts
       const draft = await call('ap', 'post', '/purch/vendor-payments', { vendorId, paymentDate: PAY_DATE, allocations: [{ invoiceId, amount }], ...extra });
       expect([draft.status, draft.body.error]).toEqual([201, undefined]);
       expect((await call('ap', 'post', `/purch/vendor-payments/${draft.body.id}/submit`)).body.status).toBe('PENDING_APPROVAL');
-      expect((await approve('fm', 'purch.vendor_payments', draft.body.id)).status).toBe(200);
+      expect((await approvePayment(draft.body.id)).status).toBe(200);
       const done = await act('ap', `/purch/vendor-payments/${draft.body.id}/post`);
       expect([done.status, done.body.error, done.body.status]).toEqual([200, undefined, 'POSTED']);
       return done.body as { id: string; carryingPkr: string; exchangeDiffPkr: string; whtAmount: string; netPaid: string };
@@ -468,11 +480,11 @@ describe('M3 segregation of duties (rule 9; build-plan M3): PO creator ≠ appro
       invoiceType: 'GOODS', poId: po.body.id, vendorInvoiceNo: 'SOD-1', invoiceDate: INV_DATE, lines: [{ grnLineId: grn.body.lines[0].id, qty: '2', unitPrice: '500' }],
     });
     expect((await act('acct', `/purch/vendor-invoices/${inv.body.id}/post`)).body.status).toBe('POSTED');
-    const p = await call('apfm', 'post', '/purch/vendor-payments', { vendorId: ids.local, paymentDate: PAY_DATE, reference: 'CHQ-SOD', allocations: [{ invoiceId: inv.body.id, amount: '1000' }] });
-    expect((await call('apfm', 'post', `/purch/vendor-payments/${p.body.id}/submit`)).body.status).toBe('PENDING_APPROVAL');
-    const own = await approve('apfm', 'purch.vendor_payments', p.body.id);
+    const p = await call('apcfo', 'post', '/purch/vendor-payments', { vendorId: ids.local, paymentDate: PAY_DATE, reference: 'CHQ-SOD', allocations: [{ invoiceId: inv.body.id, amount: '1000' }] });
+    expect((await call('apcfo', 'post', `/purch/vendor-payments/${p.body.id}/submit`)).body.status).toBe('PENDING_APPROVAL');
+    const own = await approve('apcfo', 'purch.vendor_payments', p.body.id);
     expect([own.status, own.body.error.code]).toEqual([403, 'SEGREGATION_OF_DUTIES']);
-    expect((await approve('fm', 'purch.vendor_payments', p.body.id)).status).toBe(200);
+    expect((await approvePayment(p.body.id)).status).toBe(200);
     expect((await act('ap', `/purch/vendor-payments/${p.body.id}/post`)).body.status).toBe('POSTED');
   });
 });
