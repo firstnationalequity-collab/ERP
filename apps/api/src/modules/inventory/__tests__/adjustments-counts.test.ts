@@ -11,6 +11,7 @@ import { createLot, postMovement } from '../../../engines/inventory';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
 import { TEST_TODAY } from '../../../test/clock';
+import { moveLotForTest, rejectLotForTest } from '../../../test/lot-fixtures';
 import { abcClasses } from '../cycle-counts.service';
 import { Decimal } from 'decimal.js';
 
@@ -46,11 +47,18 @@ const history = (table: string, id: string, from: string | null, to: string, act
   client.query(`INSERT INTO core.status_history (entity_table, entity_id, from_status, to_status, actor_id) VALUES ($1, $2, $3, $4, $5)`, [table, id, from, to, actor]);
 
 /** A GRN lot of `item` with `qty` received at `locationId` (qc_required false: APPROVED). */
-async function stock(itemId: string, qty: string, unitCost: string, locationId = ids.loc1!, ownerCustomerId?: string): Promise<{ id: string; lotNo: string }> {
+async function stock(
+  itemId: string,
+  qty: string,
+  unitCost: string,
+  locationId = ids.loc1!,
+  ownerCustomerId?: string,
+  expiryDate?: string,
+): Promise<{ id: string; lotNo: string }> {
   const keys = await withTransaction(systemContext('test'), (tx) => permissionKeysForUser(tx, users.store!));
   const actor = { userId: users.store!, companyId: '1', permissions: new Set(keys) };
   return withTransaction({ userId: users.store!, companyId: '1' }, async (tx) => {
-    const lot = await createLot(tx, actor, { source: 'GRN', itemId, lotNo: `ADJ-${++lotSeq}`, unitCost, ...(ownerCustomerId ? { ownerCustomerId } : {}) });
+    const lot = await createLot(tx, actor, { source: 'GRN', itemId, lotNo: `ADJ-${++lotSeq}`, unitCost, ...(ownerCustomerId ? { ownerCustomerId } : {}), ...(expiryDate ? { expiryDate } : {}) });
     await postMovement(tx, actor, { type: 'RECEIPT', lotId: lot.id, locationId, qty, date: TEST_TODAY, refDocType: 'TEST', refDocId: lot.id });
     return { id: lot.id, lotNo: lot.lotNo };
   });
@@ -79,6 +87,7 @@ beforeAll(async () => {
     ['fm', ['FINANCE_MANAGER']],
     ['qa', ['QA_MANAGER']],
     ['cfo', ['CFO']],
+    ['qcm', ['QC_MANAGER']],
     ['acct', ['ACCOUNTANT']],
     ['storefm', ['STOREKEEPER', 'FINANCE_MANAGER']],
   ] as const) {
@@ -94,11 +103,16 @@ beforeAll(async () => {
     ids.toll = await one(`INSERT INTO master.customers (code, name, ntn, is_toll_customer, status) VALUES ('TOLL1', 'Toll', '1234567', true, 'ACTIVE') RETURNING id`);
     await history('master.customers', ids.toll!, null, 'ACTIVE');
   });
-  for (const code of ['RM-CHEAP', 'RM-DEAR', 'RM-TOLL']) {
+  for (const [code, type, qcRequired] of [
+    ['RM-CHEAP', 'RM', false],
+    ['RM-DEAR', 'RM', false],
+    ['RM-TOLL', 'RM', false],
+    ['RM-QC', 'RM', true],
+  ] as const) {
     await inTx(users.wm!, async () => {
       ids[code] = await one(
-        `INSERT INTO master.items (code, name, type, category_id, base_uom_id, status, qc_required) VALUES ($1, $1, 'RM', $2, $3, 'DRAFT', false) RETURNING id`,
-        [code, ids.category, ids.uom],
+        `INSERT INTO master.items (code, name, type, category_id, base_uom_id, status, qc_required) VALUES ($1, $1, $2, $3, $4, 'DRAFT', $5) RETURNING id`,
+        [code, type, ids.category, ids.uom, qcRequired],
       );
       await history('master.items', ids[code]!, null, 'DRAFT', users.wm!);
     });
@@ -107,6 +121,24 @@ beforeAll(async () => {
       await client.query(`UPDATE master.items SET status = 'ACTIVE' WHERE id = $1`, [ids[code]]);
     });
   }
+  // Non-GMP items (owner 2026-12-04: no QA Manager step): drafted by the system, activated by the Warehouse Manager.
+  for (const [code, type] of [['CON-GLOVES', 'CONSUMABLE'], ['SP-BELT', 'SPARE']] as const) {
+    await inTx('1', async () => {
+      ids[code] = await one(
+        `INSERT INTO master.items (code, name, type, category_id, base_uom_id, status, qc_required) VALUES ($1, $1, $2, $3, $4, 'DRAFT', false) RETURNING id`,
+        [code, type, ids.category, ids.uom],
+      );
+      await history('master.items', ids[code]!, null, 'DRAFT');
+    });
+    await inTx(users.wm!, async () => {
+      await history('master.items', ids[code]!, 'DRAFT', 'ACTIVE', users.wm!);
+      await client.query(`UPDATE master.items SET status = 'ACTIVE' WHERE id = $1`, [ids[code]]);
+    });
+  }
+  await inTx('1', async () => {
+    const wh = await one(`SELECT warehouse_id AS id FROM master.locations WHERE id = $1`, [ids.loc1]);
+    ids.loc3 = await one(`INSERT INTO master.locations (warehouse_id, code, name) VALUES ($1, 'A3', 'Rack A3') RETURNING id`, [wh]);
+  });
 });
 
 afterAll(async () => {
@@ -160,6 +192,56 @@ describe('stock adjustments: reason codes, value-based approval, posting on the 
     expect((await approve('cfo', draft.body.id)).status).toBe(200);
     expect(await balance(lot.id)).toBe('160.0000');
     expect((await call('cfo', 'get', `/inv/adjustments/${draft.body.id}`)).body).toMatchObject({ status: 'POSTED', valuePkr: '150000.00' });
+  });
+
+  it('owner 2026-12-04: a non-GMP item needs Finance only; above the band Finance then the CFO; the QA Manager has no step', async () => {
+    const gloves = await stock(ids['CON-GLOVES']!, '50', '20.00');
+    const small = await adjustment({ reasonCode: 'DAMAGED', lines: [{ lotId: gloves.id, locationId: ids.loc1, direction: 'OUT', qty: '5' }] });
+    await call('wm', 'post', `/inv/adjustments/${small.body.id}/submit`);
+    expect(await stepsOf(small.body.id)).toEqual(['1:FINANCE_MANAGER:PENDING']);
+    const qa = await approve('qa', small.body.id);
+    expect(qa.status).toBe(403);
+    expect((await approve('fm', small.body.id)).status).toBe(200);
+    expect((await call('fm', 'get', `/inv/adjustments/${small.body.id}`)).body).toMatchObject({ status: 'POSTED', postedByName: 'Test adj_fm', valuePkr: '100.00' });
+    expect(await balance(gloves.id)).toBe('45.0000');
+
+    const belt = await stock(ids['SP-BELT']!, '1', '150000.00');
+    const big = await adjustment({ reasonCode: 'LOSS_THEFT', lines: [{ lotId: belt.id, locationId: ids.loc1, direction: 'OUT', qty: '1' }] });
+    await call('wm', 'post', `/inv/adjustments/${big.body.id}/submit`);
+    expect(await stepsOf(big.body.id)).toEqual(['1:FINANCE_MANAGER:PENDING', '2:CFO:WAITING']);
+    expect((await approve('fm', big.body.id)).status).toBe(200);
+    expect((await approve('qa', big.body.id)).status).toBe(403);
+    expect((await approve('cfo', big.body.id)).status).toBe(200);
+    expect((await call('cfo', 'get', `/inv/adjustments/${big.body.id}`)).body.status).toBe('POSTED');
+    expect(await balance(belt.id)).toBe('0.0000');
+  });
+
+  it('owner 2026-12-04: one GMP line among non-GMP lines adds the QA Manager beside Finance; the DB refuses POSTED without that step', async () => {
+    const gloves = await stock(ids['CON-GLOVES']!, '10', '20.00');
+    const rm = await stock(ids['RM-CHEAP']!, '10', '10.00');
+    const mixed = await adjustment({
+      reasonCode: 'OTHER',
+      lines: [
+        { lotId: gloves.id, locationId: ids.loc1, direction: 'OUT', qty: '1' },
+        { lotId: rm.id, locationId: ids.loc1, direction: 'OUT', qty: '1' },
+      ],
+    });
+    await call('wm', 'post', `/inv/adjustments/${mixed.body.id}/submit`);
+    expect(await stepsOf(mixed.body.id)).toEqual(['1:FINANCE_MANAGER:PENDING', '1:QA_MANAGER:PENDING']);
+    const approval = await approvalOf(mixed.body.id);
+    const gmpApproved = async () =>
+      (await client.query<{ ok: boolean }>(`SELECT inv.adjustment_gmp_approved($1, $2) AS ok`, [mixed.body.id, approval])).rows[0]!.ok;
+    expect((await approve('fm', mixed.body.id)).status).toBe(200);
+    expect(await gmpApproved()).toBe(false);
+    expect(await balance(rm.id)).toBe('10.0000');
+    expect((await approve('qa', mixed.body.id)).status).toBe(200);
+    expect(await gmpApproved()).toBe(true);
+    expect((await call('fm', 'get', `/inv/adjustments/${mixed.body.id}`)).body.status).toBe('POSTED');
+    // A non-GMP adjustment needs no QA step in the DB either.
+    const plain = await adjustment({ reasonCode: 'OTHER', lines: [{ lotId: gloves.id, locationId: ids.loc1, direction: 'OUT', qty: '1' }] });
+    await call('wm', 'post', `/inv/adjustments/${plain.body.id}/submit`);
+    const plainOk = await client.query<{ ok: boolean }>(`SELECT inv.adjustment_gmp_approved($1, $2) AS ok`, [plain.body.id, await approvalOf(plain.body.id)]);
+    expect(plainOk.rows[0]!.ok).toBe(true);
   });
 
   it('refuses a reason in the wrong direction, COUNT_VARIANCE by hand, more than the stock, a future date, a lot twice and other roles', async () => {
@@ -285,5 +367,67 @@ describe('cycle counting: sheet by location / ABC class, blind count, variance â
     expect((await call('wm', 'get', `/inv/cycle-counts/${sheet.body.id}`)).body).toMatchObject({ status: 'COUNTED', adjustmentId: null });
     const cancelOpen = await call('wm', 'post', `/inv/cycle-counts/${sheet.body.id}/cancel`, { reason: 'Too late' });
     expect([cancelOpen.status, cancelOpen.body.error.code]).toEqual([409, 'INVALID_TRANSITION']);
+  });
+});
+
+describe('owner 2026-12-04: count sheets list every lot with stock; counting never changes a lot status', () => {
+  const statusOf = async (lotId: string) => (await client.query<{ status: string }>(`SELECT status FROM inv.lots WHERE id = $1`, [lotId])).rows[0]!.status;
+  const lotHistory = async (lotIds: string[]) =>
+    Number((await client.query<{ n: string }>(`SELECT count(*) AS n FROM core.status_history WHERE entity_table = 'inv.lots' AND entity_id = ANY($1)`, [lotIds])).rows[0]!.n);
+
+  it('quarantine, under test, approved, hold, expired and rejected lots are all on the sheet; only the rejected variance is left to its disposal', async () => {
+    const quarantine = await stock(ids['RM-QC']!, '10', '10.00', ids.loc3);
+    const underTest = await stock(ids['RM-QC']!, '10', '10.00', ids.loc3);
+    await moveLotForTest(underTest.id, 'UNDER_TEST');
+    const approved = await stock(ids['RM-CHEAP']!, '10', '10.00', ids.loc3);
+    const hold = await stock(ids['RM-CHEAP']!, '10', '10.00', ids.loc3);
+    await moveLotForTest(hold.id, 'HOLD');
+    const expired = await stock(ids['RM-CHEAP']!, '10', '10.00', ids.loc3, undefined, TEST_TODAY);
+    await moveLotForTest(expired.id, 'EXPIRED');
+    const rejected = await stock(ids['RM-CHEAP']!, '10', '10.00', ids.loc3);
+    await rejectLotForTest(rejected.id, { qaUserId: users.qa!, qcManagerUserId: users.qcm! });
+    const all = [quarantine, underTest, approved, hold, expired, rejected];
+    const before = await Promise.all(all.map((l) => statusOf(l.id)));
+    expect(before).toEqual(['QUARANTINE', 'UNDER_TEST', 'APPROVED', 'HOLD', 'EXPIRED', 'REJECTED']);
+    const historyBefore = await lotHistory(all.map((l) => l.id));
+
+    const sheet = await call('wm', 'post', '/inv/cycle-counts', { locationId: ids.loc3 });
+    expect(sheet.status).toBe(201);
+    const byLot = new Map((sheet.body.lines as { id: string; lotId: string; lotStatus: string }[]).map((l) => [l.lotId, l]));
+    expect(all.map((l) => byLot.get(l.id)?.lotStatus)).toEqual(before);
+
+    // Every lot counted one short.
+    await call('storefm', 'put', `/inv/cycle-counts/${sheet.body.id}/counts`, { lines: all.map((l) => ({ lineId: byLot.get(l.id)!.id, countedQty: '9' })) });
+    const counted = await call('storefm', 'post', `/inv/cycle-counts/${sheet.body.id}/submit`);
+    expect(counted.body).toMatchObject({ status: 'COUNTED', varianceLines: 6 });
+    expect(await Promise.all(all.map((l) => statusOf(l.id)))).toEqual(before);
+
+    const proposed = await call('wm', 'post', `/inv/cycle-counts/${sheet.body.id}/propose`);
+    expect(proposed.body.status).toBe('ADJUSTMENT_PROPOSED');
+    const adj = await call('fm', 'get', `/inv/adjustments/${proposed.body.adjustmentId}`);
+    // The REJECTED lot is never adjusted: it leaves stock only by a witnessed disposal (rule 1).
+    expect(new Set(adj.body.lines.map((l: Body) => l.lotNo))).toEqual(new Set(all.filter((l) => l !== rejected).map((l) => l.lotNo)));
+    expect((await approve('fm', adj.body.id)).status).toBe(200);
+    expect((await approve('qa', adj.body.id)).status).toBe(200);
+    expect((await call('wm', 'get', `/inv/cycle-counts/${sheet.body.id}`)).body.status).toBe('CLOSED');
+    expect(await Promise.all(all.filter((l) => l !== rejected).map((l) => balance(l.id, ids.loc3)))).toEqual(Array(5).fill('9.0000'));
+    expect(await balance(rejected.id, ids.loc3)).toBe('10.0000');
+    // Counting and its adjustment changed no lot status and wrote no lot status history.
+    expect(await Promise.all(all.map((l) => statusOf(l.id)))).toEqual(before);
+    expect(await lotHistory(all.map((l) => l.id))).toBe(historyBefore);
+  });
+
+  it('a variance on a REJECTED lot alone closes the count at submit (nothing to adjust); the lot stays REJECTED', async () => {
+    const rejected = await stock(ids['RM-CHEAP']!, '4', '10.00', ids.loc3);
+    await rejectLotForTest(rejected.id, { qaUserId: users.qa!, qcManagerUserId: users.qcm! });
+    const sheet = await call('wm', 'post', '/inv/cycle-counts', { locationId: ids.loc3 });
+    await call('storefm', 'put', `/inv/cycle-counts/${sheet.body.id}/counts`, {
+      lines: sheet.body.lines.map((l: { id: string; lotId: string; sheetQty: string }) => ({ lineId: l.id, countedQty: l.lotId === rejected.id ? '3' : l.sheetQty })),
+    });
+    const counted = await call('storefm', 'post', `/inv/cycle-counts/${sheet.body.id}/submit`);
+    expect(counted.body).toMatchObject({ status: 'CLOSED', varianceLines: 1 });
+    expect(counted.body.lines.find((l: Body) => l.lotId === rejected.id)).toMatchObject({ lotStatus: 'REJECTED', variance: '-1.0000' });
+    expect(await statusOf(rejected.id)).toBe('REJECTED');
+    expect(await balance(rejected.id, ids.loc3)).toBe('4.0000');
   });
 });

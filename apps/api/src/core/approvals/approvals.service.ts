@@ -116,6 +116,11 @@ export interface StartApprovalInput {
    * QUOTATION_BELOW_COST Finance Manager step (0048). A role already in the approval is not added again.
    */
   addRulesOf?: string[];
+  /**
+   * Rule sets (measure NONE) whose step n joins the band's step n, whatever the band: e.g. the STOCK_ADJUSTMENT_GMP
+   * QA Manager step beside the Finance Manager (owner 2026-12-04). A role already in the approval is not added again.
+   */
+  withRulesOf?: string[];
 }
 
 function toDecimal(value: string, label: string): Decimal {
@@ -183,6 +188,14 @@ export async function startApproval(tx: Tx, actor: Actor, input: StartApprovalIn
 
   // Added rule sets: their steps run after the band's last step, in their own step order.
   const routed: { rule: ApprovalRuleRow; stepNo: number }[] = band.map((rule) => ({ rule, stepNo: rule.stepNo }));
+  // Joined rule sets: step n of the set is approved together with step n of the band.
+  for (const docType of input.withRulesOf ?? []) {
+    const more = await repo.activeRules(tx, actor.companyId, docType);
+    if (more.length === 0) throw new AppError('APPROVAL_RULE_MISSING', `No approval rules are set up for ${docType}`);
+    if (more.some((r) => r.measure !== 'NONE')) throw new AppError('VALIDATION_FAILED', `${docType} rules must have the measure NONE to be joined`);
+    const present = new Set(routed.map((r) => r.rule.roleId));
+    for (const rule of more.filter((r) => !present.has(r.roleId))) routed.push({ rule, stepNo: rule.stepNo });
+  }
   for (const docType of input.addRulesOf ?? []) {
     const more = await repo.activeRules(tx, actor.companyId, docType);
     if (more.length === 0) throw new AppError('APPROVAL_RULE_MISSING', `No approval rules are set up for ${docType}`);

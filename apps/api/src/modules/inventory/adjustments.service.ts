@@ -4,13 +4,16 @@
 // lines (lot, location, IN / OUT, quantity). DAMAGED / SPILLAGE / LOSS_THEFT only take stock out, FOUND_STOCK only
 // brings it in; COUNT_VARIANCE comes only from a cycle count (cycle-counts.service). Submit measures the absolute PKR
 // value of the lines at each lot's unit cost (customer-owned stock 0, rule 12) and starts the approval matrix
-// STOCK_ADJUSTMENT on it (bands by value). The last approver (inv.adjustment.approve; never the requester, the submitter
+// STOCK_ADJUSTMENT on it (bands by value: Finance Manager, plus the CFO above the band). When any line is of a GMP item
+// type (RM, PM, API, EXCIPIENT, BULK, FG) the rule set STOCK_ADJUSTMENT_GMP (QA Manager) joins step 1 (owner
+// 2026-12-04; the DB re-checks at POSTED, 0089). The last approver (inv.adjustment.approve; never the requester, the submitter
 // or the person who counted) posts it in the same transaction: an ADJUSTMENT_IN / ADJUSTMENT_OUT movement per line
 // through engines/inventory (lot status, free stock and an open period are checked there) and the STOCK_ADJUSTMENT
 // journal through engines/posting (Inventory against Inventory gain / loss). A rejection returns it to DRAFT. A posted
 // adjustment never changes: a correction is a new adjustment.
 import { Decimal } from 'decimal.js';
 import {
+  GmpItemTypes,
   StockAdjustmentStatus,
   type AdjustmentListQuery,
   type LotStockLookupDto,
@@ -30,7 +33,7 @@ import { userNames } from '../../core/access/access.service';
 import { lotIdsMatching, lotsByIds, lotStock, money, postMovement, type Lot, type PostedMovement } from '../../engines/inventory';
 import { journalsOfSource, postStockJournal } from '../../engines/posting';
 import { assertStockLocation } from '../masters/stock-refs.service';
-import { inventoryItemNames, inventoryLocations } from '../masters/inventory-refs.service';
+import { inventoryItemNames, inventoryItemTypes, inventoryLocations } from '../masters/inventory-refs.service';
 import * as repo from './inventory.repo';
 
 export const ADJUSTMENT_TABLE = 'inv.stock_adjustments';
@@ -38,6 +41,8 @@ export const ADJUSTMENT_TABLE = 'inv.stock_adjustments';
 export const ADJUSTMENT_DOC_TYPE = 'STOCK_ADJUSTMENT';
 export const REQUEST_KEY = 'inv.adjustment.request';
 export const APPROVE_KEY = 'inv.adjustment.approve';
+/** Rule set (measure NONE) joined to step 1 when the adjustment touches a GMP item type (owner 2026-12-04). */
+export const ADJUSTMENT_GMP_RULES = 'STOCK_ADJUSTMENT_GMP';
 
 export const StockAdjustmentMoves = defineTransitions<StockAdjustmentStatus>({
   entityTable: ADJUSTMENT_TABLE,
@@ -352,7 +357,16 @@ export async function submitInTx(tx: Tx, actor: Actor, id: string): Promise<void
     actor,
     alsoSet: { submitted_by: actor.userId, submitted_at: new Date().toISOString() },
   });
-  await startApproval(tx, actor, { docType: ADJUSTMENT_DOC_TYPE, docTable: ADJUSTMENT_TABLE, docId: id, docNo: row.docNo, value: { measure: 'AMOUNT_PKR', amount: value } });
+  const types = await inventoryItemTypes(tx, actor.companyId, [...lots.values()].map((l) => l.itemId));
+  const gmp = [...types.values()].some((t) => GmpItemTypes.includes(t));
+  await startApproval(tx, actor, {
+    docType: ADJUSTMENT_DOC_TYPE,
+    docTable: ADJUSTMENT_TABLE,
+    docId: id,
+    docNo: row.docNo,
+    value: { measure: 'AMOUNT_PKR', amount: value },
+    withRulesOf: gmp ? [ADJUSTMENT_GMP_RULES] : [],
+  });
 }
 
 export async function submitAdjustment(auth: AuthContext, id: string): Promise<StockAdjustmentDto> {

@@ -2,14 +2,17 @@
 //
 // 1. Sheet (Warehouse Manager, inv.adjustment.request): every lot balance with stock at one location and / or of one
 //    ABC class. The class is computed when the sheet is made from own-stock value per item (A: the items making the
-//    first inv.abc.a_pct % of the value, B: up to inv.abc.b_pct %, C: the rest and customer-owned stock). REJECTED
-//    lots are not counted here (they are destroyed or returned).
+//    first inv.abc.a_pct % of the value, B: up to inv.abc.b_pct %, C: the rest and customer-owned stock). Owner
+//    2026-12-04: the sheet lists ALL lots with stock, whatever their status (quarantine, under test, approved, rejected,
+//    hold, expired, ...). Counting never changes a lot's status: nothing here moves a lot.
 // 2. Count (Storekeeper, inv.movement.post): quantities entered blind (the book quantity is hidden while the sheet is
 //    OPEN from anyone without inv.adjustment.request), saved as often as needed; submit reads the book quantity of
-//    every line at that moment and fixes the variance (COUNTED). No variance: the count CLOSES at once.
+//    every line at that moment and fixes the variance (COUNTED). No adjustable variance: the count CLOSES at once.
 // 3. Proposal (Warehouse Manager): a COUNT_VARIANCE stock adjustment of the variances, dated the count day, submitted
 //    to the approval matrix at once (ADJUSTMENT_PROPOSED). Posting it closes the count; cancelling it returns the
 //    count to COUNTED. Nobody who counted approves it (adjustments.service).
+//    A REJECTED lot is never adjusted (it leaves stock only by a witnessed DESTROY / RETURN_TO_VENDOR, rule 1): its
+//    variance stays on the count for the record and is settled by that disposal (agent default 04-12, PENDING OWNER).
 import { Decimal } from 'decimal.js';
 import {
   CycleCountStatus,
@@ -18,6 +21,7 @@ import {
   type CreateCycleCountRequest,
   type CycleCountDto,
   type EnterCountsRequest,
+  type LotStatus,
   type Page,
 } from '@albert/shared';
 import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
@@ -64,6 +68,9 @@ registerCountHooks({
     if (count?.status === 'ADJUSTMENT_PROPOSED') await transition(tx, CycleCountMoves, { entityId: countId, to: 'COUNTED', actor, reason });
   },
 });
+
+/** A lot whose variance becomes an adjustment: never a REJECTED (or closed) lot (rule 1; see the file header). */
+const adjustable = (status: LotStatus | undefined): boolean => status !== undefined && !['REJECTED', 'DESTROYED', 'RETURNED'].includes(status);
 
 async function lockCount(tx: Tx, companyId: string, id: string): Promise<repo.CountRow> {
   const row = await repo.findCount(tx, companyId, id, true);
@@ -135,6 +142,7 @@ async function toDtos(q: Queryable, auth: AuthContext, rows: repo.CountRow[], wi
               lineNo: l.lineNo,
               lotId: l.lotId,
               lotNo: lot?.lotNo ?? '',
+              lotStatus: lot?.status ?? null,
               itemCode: item?.code ?? '',
               itemName: item?.name ?? '',
               uomCode: item?.uomCode ?? '',
@@ -168,7 +176,7 @@ export async function getCount(auth: AuthContext, id: string): Promise<CycleCoun
 export async function createCount(auth: AuthContext, input: CreateCycleCountRequest): Promise<CycleCountDto> {
   const id = await withTransaction(txContext(auth, 'cycle count sheet'), async (tx) => {
     if (input.locationId) await assertStockLocation(tx, auth.companyId, input.locationId, false);
-    const balances = (await positiveBalances(tx, auth.companyId)).filter((b) => b.lotStatus !== 'REJECTED');
+    const balances = await positiveBalances(tx, auth.companyId);
     const valueByItem = new Map<string, Decimal>();
     for (const b of balances) {
       const v = b.ownerType === 'CUSTOMER' ? new Decimal(0) : new Decimal(b.qty).times(b.unitCost);
@@ -231,11 +239,12 @@ export async function submitCount(auth: AuthContext, id: string): Promise<CycleC
       });
     }
     const book = new Map((await positiveBalances(tx, auth.companyId, lines.map((l) => l.lotId))).map((b) => [`${b.lotId}:${b.locationId}`, b.qty]));
+    const lots = await lotsByIds(tx, auth.companyId, lines.map((l) => l.lotId));
     let variances = 0;
     for (const l of lines) {
       const systemQty = book.get(`${l.lotId}:${l.locationId}`) ?? '0.0000';
       await repo.setSystemQty(tx, l.id, systemQty);
-      if (!new Decimal(l.countedQty!).equals(systemQty)) variances += 1;
+      if (!new Decimal(l.countedQty!).equals(systemQty) && adjustable(lots.get(l.lotId)?.status)) variances += 1;
     }
     await transition(tx, CycleCountMoves, {
       entityId: id,
@@ -243,7 +252,7 @@ export async function submitCount(auth: AuthContext, id: string): Promise<CycleC
       actor: auth,
       alsoSet: { counted_by: auth.userId, counted_at: new Date().toISOString() },
     });
-    if (variances === 0) await transition(tx, CycleCountMoves, { entityId: id, to: 'CLOSED', actor: auth, reason: 'No variance' });
+    if (variances === 0) await transition(tx, CycleCountMoves, { entityId: id, to: 'CLOSED', actor: auth, reason: 'No variance to adjust' });
   });
   return getCount(auth, id);
 }
@@ -253,11 +262,15 @@ export async function proposeAdjustment(auth: AuthContext, id: string): Promise<
   await withTransaction(txContext(auth, 'cycle count adjustment proposal'), async (tx) => {
     const count = await lockCount(tx, auth.companyId, id);
     assertStatus(count, 'COUNTED');
-    const lines = (await repo.countLinesOf(tx, [id])).flatMap((l) => {
+    const all = await repo.countLinesOf(tx, [id]);
+    const lots = await lotsByIds(tx, auth.companyId, all.map((l) => l.lotId));
+    const lines = all.flatMap((l) => {
       const v = new Decimal(l.countedQty!).minus(l.systemQty!);
-      return v.isZero() ? [] : [{ lotId: l.lotId, locationId: l.locationId, direction: v.gt(0) ? ('IN' as const) : ('OUT' as const), qty: v.abs().toFixed(4) }];
+      return v.isZero() || !adjustable(lots.get(l.lotId)?.status) ? [] : [{ lotId: l.lotId, locationId: l.locationId, direction: v.gt(0) ? ('IN' as const) : ('OUT' as const), qty: v.abs().toFixed(4) }];
     });
-    if (lines.length === 0) throw new AppError('VALIDATION_FAILED', `${count.docNo} has no variance to adjust`);
+    if (lines.length === 0) {
+      throw new AppError('VALIDATION_FAILED', `${count.docNo} has no variance to adjust (a REJECTED lot's variance is settled by its witnessed disposal)`);
+    }
     // Dated the day it was counted (never after the company's today).
     const today = companyToday();
     const countedDay = count.countedAt ? count.countedAt.toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' }) : today;

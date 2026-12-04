@@ -44,12 +44,12 @@ for (const docType of ['PO', 'QUOTATION_DISCOUNT', 'STOCK_ADJUSTMENT', 'BATCH_CL
 }
 
 let docCounter = 0;
-async function start(docType: string, value: ApprovalValue, requester = 'buyer') {
+async function start(docType: string, value: ApprovalValue, requester = 'buyer', withRulesOf: string[] = []) {
   docCounter += 1;
   const docId = String(docCounter);
   const auth = auths[requester]!;
   const approval = await withTransaction(txContext(auth), (tx) =>
-    startApproval(tx, auth, { docType, docTable: 'test.documents', docId, docNo: `${docType}-${docId}`, value }),
+    startApproval(tx, auth, { docType, docTable: 'test.documents', docId, docNo: `${docType}-${docId}`, value, withRulesOf }),
   );
   return { approvalId: approval.id, docId };
 }
@@ -187,9 +187,10 @@ describe('"then": sequential steps (PO above 5,000,000)', () => {
   });
 });
 
-describe('"and": parallel steps (stock adjustment: Finance Manager AND QA Manager)', () => {
+describe('"and": parallel steps (GMP stock adjustment: Finance Manager AND the joined STOCK_ADJUSTMENT_GMP QA Manager)', () => {
+  const GMP = ['STOCK_ADJUSTMENT_GMP'];
   it('needs both, in either order, from two different people', async () => {
-    const a = await start('STOCK_ADJUSTMENT', { measure: 'AMOUNT_PKR', amount: '12000' });
+    const a = await start('STOCK_ADJUSTMENT', { measure: 'AMOUNT_PKR', amount: '12000' }, 'buyer', GMP);
     expect(await inboxOf('fm')).toContain(a.approvalId);
     expect(await inboxOf('qam')).toContain(a.approvalId);
     await act('qam', a.approvalId, 'approve');
@@ -197,14 +198,14 @@ describe('"and": parallel steps (stock adjustment: Finance Manager AND QA Manage
     await act('fm', a.approvalId, 'approve');
     expect(await approvalStatus(a.approvalId)).toBe('APPROVED');
 
-    const b = await start('STOCK_ADJUSTMENT', { measure: 'AMOUNT_PKR', amount: '12000' });
+    const b = await start('STOCK_ADJUSTMENT', { measure: 'AMOUNT_PKR', amount: '12000' }, 'buyer', GMP);
     await act('fm', b.approvalId, 'approve');
     await act('qam', b.approvalId, 'approve');
     expect(await approvalStatus(b.approvalId)).toBe('APPROVED');
   });
 
   it('does not let one person holding both roles approve both steps', async () => {
-    const { approvalId } = await start('STOCK_ADJUSTMENT', { measure: 'AMOUNT_PKR', amount: '500' });
+    const { approvalId } = await start('STOCK_ADJUSTMENT', { measure: 'AMOUNT_PKR', amount: '500' }, 'buyer', GMP);
     expect((await act('fmqa', approvalId, 'approve')).status).toBe(200);
     expect(await inboxOf('fmqa')).not.toContain(approvalId);
     const second = await act('fmqa', approvalId, 'approve');

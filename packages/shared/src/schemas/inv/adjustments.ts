@@ -1,7 +1,7 @@
 // Stock adjustments and cycle counts (/api/v1/inv/adjustments, /api/v1/inv/cycle-counts; core enhancement 4, 0078).
 // Quantities travel as decimal strings (rule 10).
 import { z } from 'zod';
-import { AbcClass, StockAdjustmentReason, type CycleCountStatus, type StockAdjustmentStatus } from '../../enums';
+import { AbcClass, StockAdjustmentReason, type CycleCountStatus, type LotStatus, type StockAdjustmentStatus } from '../../enums';
 import { decimalString } from '../master/masters';
 
 const id = z.string().regex(/^\d+$/, 'Invalid id');
@@ -108,6 +108,8 @@ export interface CycleCountLineDto {
   lineNo: number;
   lotId: string;
   lotNo: string;
+  /** The lot's status now (owner 2026-12-04: every status is counted; counting never changes it). */
+  lotStatus: LotStatus | null;
   itemCode: string;
   itemName: string;
   uomCode: string;

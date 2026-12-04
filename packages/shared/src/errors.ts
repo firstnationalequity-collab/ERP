@@ -141,6 +141,8 @@ export const ErrorCodes = [
   'QUOTATION_EXPIRED',
   /** 0048: a quotation with a line below its cost sheet is approved only with the QUOTATION_BELOW_COST step (422). */
   'BELOW_COST_APPROVAL_REQUIRED',
+  /** 0089 (owner 2026-12-04): a stock adjustment of a GMP item is posted only with the STOCK_ADJUSTMENT_GMP step (QA Manager) (422). */
+  'GMP_APPROVAL_REQUIRED',
   /** 0048: a line asks for the formula cost but it cannot be computed (no formula, receipt cost or conversion) (422). */
   'FORMULA_COST_UNAVAILABLE',
   /** Sales orders (M5 task 4; 0049): a line's price is not its quotation's or the price list's on the order date (422). */

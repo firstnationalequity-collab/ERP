@@ -130,6 +130,7 @@ export function CycleCountsPage() {
                 { title: 'Location', dataIndex: 'locationCode' },
                 { title: 'Item', render: (_, l) => `${l.itemCode} — ${l.itemName}` },
                 { title: 'Lot', dataIndex: 'lotNo' },
+                { title: 'Lot status', render: (_, l) => (l.lotStatus ? <StatusTag status={l.lotStatus} /> : '') },
                 { title: 'Class', dataIndex: 'abcClass', width: 60 },
                 { title: 'On the sheet', align: 'right', render: (_, l) => (l.sheetQty === null ? '' : formatDecimal(l.sheetQty, 4)) },
                 {
