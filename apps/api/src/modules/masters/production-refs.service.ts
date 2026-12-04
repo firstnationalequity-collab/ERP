@@ -5,7 +5,7 @@
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { AssayBasis, ItemStatus, MaterialSupplier } from '@albert/shared';
 import type { Queryable } from '../../db/client';
-import { items, masterFormulaLines, masterFormulaStages, masterFormulas, productionLines, products, uoms } from '../../db/schema/masters';
+import { formulaStageIpcChecks, items, masterFormulaLines, masterFormulaStages, masterFormulas, productionLines, products, uoms } from '../../db/schema/masters';
 
 export interface ProductionProductRef {
   id: string;
@@ -154,6 +154,34 @@ export async function productionFormulaStages(q: Queryable, companyId: string, f
     .from(masterFormulaStages)
     .where(and(eq(masterFormulaStages.companyId, companyId), eq(masterFormulaStages.formulaId, formulaId)))
     .orderBy(asc(masterFormulaStages.stageNo));
+}
+
+export interface ProductionIpcCheckRef {
+  id: string;
+  formulaStageId: string;
+  seq: number;
+  name: string;
+  unit: string | null;
+  lowerLimit: string | null;
+  upperLimit: string | null;
+}
+
+/** The IPC checks with limits of formula stages (0092), in seq order. */
+export async function formulaStageIpcCheckRefs(q: Queryable, companyId: string, formulaStageIds: string[]): Promise<ProductionIpcCheckRef[]> {
+  if (formulaStageIds.length === 0) return [];
+  return q
+    .select({
+      id: formulaStageIpcChecks.id,
+      formulaStageId: formulaStageIpcChecks.formulaStageId,
+      seq: formulaStageIpcChecks.seq,
+      name: formulaStageIpcChecks.name,
+      unit: formulaStageIpcChecks.unit,
+      lowerLimit: formulaStageIpcChecks.lowerLimit,
+      upperLimit: formulaStageIpcChecks.upperLimit,
+    })
+    .from(formulaStageIpcChecks)
+    .where(and(eq(formulaStageIpcChecks.companyId, companyId), inArray(formulaStageIpcChecks.formulaStageId, formulaStageIds)))
+    .orderBy(asc(formulaStageIpcChecks.formulaStageId), asc(formulaStageIpcChecks.seq));
 }
 
 export interface ProductionLineRef {

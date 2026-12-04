@@ -5,6 +5,7 @@ import {
   batchCloseResources,
   batchCloses,
   batchStages,
+  ipcResults,
   lineClearances,
   materialIssues,
   productionOrderLots,
@@ -181,6 +182,15 @@ export type LineClearanceRow = typeof lineClearances.$inferSelect;
 
 export async function insertBatchStages(tx: Tx, rows: (typeof batchStages.$inferInsert)[]): Promise<BatchStageRow[]> {
   return rows.length === 0 ? [] : tx.insert(batchStages).values(rows).returning();
+}
+
+export type IpcResultRow = typeof ipcResults.$inferSelect;
+/** IPC results of a batch (0092). */
+export async function ipcResultsOf(q: Queryable, orderId: string): Promise<IpcResultRow[]> {
+  return q.select().from(ipcResults).where(eq(ipcResults.orderId, orderId)).orderBy(asc(ipcResults.id));
+}
+export async function insertIpcResults(tx: Tx, rows: (typeof ipcResults.$inferInsert)[]): Promise<void> {
+  if (rows.length > 0) await tx.insert(ipcResults).values(rows);
 }
 
 export async function stagesOf(q: Queryable, orderId: string): Promise<BatchStageRow[]> {

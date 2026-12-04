@@ -7,6 +7,9 @@
 //   issue of the batch waiting for its dispensing checker (DISPENSING_NOT_VERIFIED, owner 2026-12-01), a verified
 //   clearance on the line given when the stage requires one (LINE_CLEARANCE_NOT_VERIFIED), IPC notes when required
 //   (IPC_NOTES_REQUIRED); records the line with machine and labour hours (the batch's resource hours, costed in task 6).
+//   IPC checks (owner 2026-12-04, PRD-05; 0092): one numeric result per check of the formula stage
+//   (IPC_RESULTS_INCOMPLETE), flagged against its inclusive limits; a result outside its limits needs an OPEN deviation
+//   of the batch named at sign-off (DEVIATION_REQUIRED / DEVIATION_NOT_OPEN). The results are signed with the stage.
 // The DB re-checks each rule (0056).
 import { Decimal } from 'decimal.js';
 import {
@@ -14,6 +17,7 @@ import {
   LineClearanceStatus,
   type BatchStageDto,
   type BatchStagesDto,
+  type IpcResultDto,
   type CheckLineClearanceRequest,
   type LineClearanceDto,
   type RecordLineClearanceRequest,
@@ -28,10 +32,13 @@ import { defineTransitions, recordInitialStatus, transition } from '../../core/t
 import { userNames } from '../../core/access/access.service';
 import {
   activeProductionLines,
+  formulaStageIpcCheckRefs,
   productionFormulaStages,
   productionLineRefs,
+  type ProductionIpcCheckRef,
   type ProductionLineRef,
 } from '../masters/production-refs.service';
+import { assertOpenDeviationOfBatch, deviationDocNos } from '../qa/deviations.service';
 import * as repo from './production.repo';
 
 export const BATCH_STAGE_TABLE = 'prod.batch_stages';
@@ -58,8 +65,17 @@ export const LineClearanceMoves = defineTransitions<LineClearanceStatus>({
 });
 
 const h4 = (v: string) => new Decimal(v).toFixed(4);
-/** What the stage signer signs for: the stage, the line and the hours. */
-export const stageSubject = (stageId: string, lineId: string, machine: string, labour: string) => `BATCH_STAGE:${stageId}:${lineId}:${h4(machine)}:${h4(labour)}`;
+/** What the stage signer signs for: the stage, the line, the hours and the IPC results (with the deviation, if any). */
+export const stageSubject = (stageId: string, lineId: string, machine: string, labour: string, ipc: SignStageRequest['ipcResults'] = [], deviationId: string | null = null) => {
+  const results = [...ipc].sort((a, b) => Number(a.checkId) - Number(b.checkId)).map((r) => `${r.checkId}=${h4(r.value)}`);
+  return `BATCH_STAGE:${stageId}:${lineId}:${h4(machine)}:${h4(labour)}` + (results.length > 0 || deviationId ? `:IPC:${results.join(',')}:DEV:${deviationId ?? ''}` : '');
+};
+
+/** Inclusive limits; either may be open. */
+export function withinLimits(value: string, lower: string | null, upper: string | null): boolean {
+  const v = new Decimal(value);
+  return (lower === null || v.gte(lower)) && (upper === null || v.lte(upper));
+}
 /** What the person clearing the line signs for. */
 export const clearanceSubject = (stageId: string, lineId: string) => `LINE_CLEARANCE:${stageId}:${lineId}`;
 
@@ -94,6 +110,9 @@ export async function listStages(auth: AuthContext, orderId: string): Promise<Ba
   const stages = await repo.stagesOf(db, order.id);
   const clearances = await repo.clearancesOf(db, order.id);
   const routing = await productionFormulaStages(db, auth.companyId, order.formulaId);
+  const checks = await formulaStageIpcCheckRefs(db, auth.companyId, stages.map((s) => s.formulaStageId));
+  const results = await repo.ipcResultsOf(db, order.id);
+  const devNos = await deviationDocNos(db, auth.companyId, stages.flatMap((s) => (s.ipcDeviationId ? [s.ipcDeviationId] : [])));
   const lineIds = [...stages.flatMap((s) => (s.productionLineId ? [s.productionLineId] : [])), ...clearances.map((c) => c.productionLineId)];
   const lines = await productionLineRefs(db, auth.companyId, lineIds);
   const users = await userNames(db, [
@@ -127,12 +146,22 @@ export async function listStages(auth: AuthContext, orderId: string): Promise<Ba
     machineHours: s.machineHours,
     labourHours: s.labourHours,
     ipcNotes: s.ipcNotes,
+    ipcChecks: checks
+      .filter((c) => c.formulaStageId === s.formulaStageId)
+      .map((c) => ({ id: c.id, seq: c.seq, name: c.name, unit: c.unit, lowerLimit: c.lowerLimit, upperLimit: c.upperLimit })),
+    ipcResults: results.filter((r) => r.batchStageId === s.id).map(ipcResultDto),
+    ipcDeviationId: s.ipcDeviationId,
+    ipcDeviationDocNo: s.ipcDeviationId ? (devNos.get(s.ipcDeviationId) ?? null) : null,
     signedBy: s.signedBy,
     signedByName: s.signedBy ? (users.get(s.signedBy) ?? null) : null,
     signedAt: s.signedAt ? s.signedAt.toISOString() : null,
     clearances: clearances.filter((c) => c.batchStageId === s.id).map(clearanceDto),
   }));
   return { stages: dtos, unverifiedIssues: await repo.unverifiedIssueCount(db, order.id), resourceHours: resourceHours(stages, lines) };
+}
+
+function ipcResultDto(r: repo.IpcResultRow): IpcResultDto {
+  return { checkId: r.ipcCheckId, name: r.name, unit: r.unit, lowerLimit: r.lowerLimit, upperLimit: r.upperLimit, value: r.resultValue, withinLimits: r.withinLimits };
 }
 
 /** Resource hours of the signed stages, per production line. */
@@ -221,10 +250,26 @@ export async function checkClearance(
 export async function signStage(auth: AuthContext, orderId: string, stageId: string, input: SignStageRequest, meta: RequestMeta): Promise<BatchStagesDto> {
   if (input.signature.meaning !== 'PERFORMED') throw new AppError('VALIDATION_FAILED', 'The person who signs a stage signs with the meaning PERFORMED');
   await withTransaction(txContext(auth), (tx) => checkSignable(tx, auth, orderId, stageId, input));
-  const proof = await verifySignature(auth, input.signature, meta, stageSubject(stageId, input.productionLineId, input.machineHours, input.labourHours));
+  const subject = stageSubject(stageId, input.productionLineId, input.machineHours, input.labourHours, input.ipcResults, input.deviationId ?? null);
+  const proof = await verifySignature(auth, input.signature, meta, subject);
   await withTransaction(txContext(auth, input.signature.reason), async (tx) => {
-    const stage = await checkSignable(tx, auth, orderId, stageId, input);
+    const { stage, ipc, deviation } = await checkSignable(tx, auth, orderId, stageId, input);
     const sig = await recordSignature(tx, proof, { table: BATCH_STAGE_TABLE, id: stage.id }, ['PERFORMED']);
+    // The results are written while the stage is still PENDING (0092 guard); the DB re-checks them at commit.
+    await repo.insertIpcResults(
+      tx,
+      ipc.map(({ check, value, within }) => ({
+        orderId: stage.orderId,
+        batchStageId: stage.id,
+        ipcCheckId: check.id,
+        name: check.name,
+        unit: check.unit,
+        lowerLimit: check.lowerLimit,
+        upperLimit: check.upperLimit,
+        resultValue: value,
+        withinLimits: within,
+      })),
+    );
     await transition(tx, BatchStageMoves, {
       entityId: stage.id,
       to: 'SIGNED',
@@ -235,6 +280,7 @@ export async function signStage(auth: AuthContext, orderId: string, stageId: str
         machine_hours: h4(input.machineHours),
         labour_hours: h4(input.labourHours),
         ipc_notes: input.ipcNotes?.trim() || null,
+        ipc_deviation_id: deviation?.id ?? null,
         signed_by: auth.userId,
         signed_at: new Date().toISOString(),
         sign_esign_id: sig.id,
@@ -290,7 +336,19 @@ async function lockClearanceToCheck(tx: Tx, auth: AuthContext, orderId: string, 
   return c;
 }
 
-async function checkSignable(tx: Tx, auth: AuthContext, orderId: string, stageId: string, input: SignStageRequest): Promise<repo.BatchStageRow> {
+interface CheckedIpcResult {
+  check: ProductionIpcCheckRef;
+  value: string;
+  within: boolean;
+}
+
+async function checkSignable(
+  tx: Tx,
+  auth: AuthContext,
+  orderId: string,
+  stageId: string,
+  input: SignStageRequest,
+): Promise<{ stage: repo.BatchStageRow; ipc: CheckedIpcResult[]; deviation: { id: string; docNo: string } | null }> {
   const { order, stage, earlier } = await lockStage(tx, auth, orderId, stageId);
   if (order.status !== 'IN_PROCESS') {
     throw new AppError('INVALID_TRANSITION', `Batch ${order.batchNo} is ${order.status}; stages are signed while it is IN_PROCESS`, { status: order.status });
@@ -311,5 +369,41 @@ async function checkSignable(tx: Tx, auth: AuthContext, orderId: string, stageId
   if (stage.ipcRequired && !input.ipcNotes?.trim()) {
     throw new AppError('IPC_NOTES_REQUIRED', `Stage ${stage.stageNo} (${stage.name}) is signed with its IPC notes`, { field: 'ipcNotes' });
   }
-  return stage;
+  const ipc = await checkIpcResults(tx, auth, stage, input.ipcResults);
+  const outside = ipc.filter((r) => !r.within);
+  let deviation: { id: string; docNo: string } | null = null;
+  if (outside.length > 0) {
+    if (!input.deviationId) {
+      throw new AppError(
+        'DEVIATION_REQUIRED',
+        `${outside.length} IPC result(s) of stage ${stage.stageNo} (${stage.name}) are outside their limits; name an OPEN deviation of batch ${order.batchNo}`,
+        { outOfLimits: outside.map((r) => r.check.name) },
+      );
+    }
+    deviation = await assertOpenDeviationOfBatch(tx, auth.companyId, order.id, input.deviationId);
+  } else if (input.deviationId) {
+    throw new AppError('VALIDATION_FAILED', 'A deviation is named only when an IPC result is outside its limits', { field: 'deviationId' });
+  }
+  return { stage, ipc, deviation };
+}
+
+/** One result per IPC check of the stage, each flagged against its limits. */
+async function checkIpcResults(tx: Tx, auth: AuthContext, stage: repo.BatchStageRow, given: SignStageRequest['ipcResults']): Promise<CheckedIpcResult[]> {
+  const checks = await formulaStageIpcCheckRefs(tx, auth.companyId, [stage.formulaStageId]);
+  const seen = new Set<string>();
+  for (const r of given) {
+    if (!checks.some((c) => c.id === r.checkId)) throw new AppError('VALIDATION_FAILED', `IPC check ${r.checkId} is not a check of stage ${stage.stageNo}`, { field: 'ipcResults' });
+    if (seen.has(r.checkId)) throw new AppError('VALIDATION_FAILED', `IPC check ${r.checkId} has two results`, { field: 'ipcResults' });
+    seen.add(r.checkId);
+  }
+  const missing = checks.filter((c) => !seen.has(c.id));
+  if (missing.length > 0) {
+    throw new AppError('IPC_RESULTS_INCOMPLETE', `Stage ${stage.stageNo} (${stage.name}) is signed with a result for every IPC check: ${missing.map((c) => c.name).join(', ')}`, {
+      missing: missing.map((c) => c.name),
+    });
+  }
+  return checks.map((check) => {
+    const value = h4(given.find((r) => r.checkId === check.id)?.value ?? '0');
+    return { check, value, within: withinLimits(value, check.lowerLimit, check.upperLimit) };
+  });
 }

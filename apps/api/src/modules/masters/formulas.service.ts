@@ -11,13 +11,14 @@ import {
   type FormulaDto,
   type FormulaLineDto,
   type FormulaStageDto,
+  type IpcCheckDto,
   type MasterListQuery,
   type Page,
   type SetFormulaLinesRequest,
   type SetFormulaStagesRequest,
   type UpdateFormulaRequest,
 } from '@albert/shared';
-import { db, withTransaction, type Tx } from '../../db/client';
+import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { masterFormulas } from '../../db/schema/masters';
 import { AppError } from '../../core/errors';
 import { txContext, type AuthContext } from '../../core/auth/auth.service';
@@ -86,8 +87,20 @@ function lineDto(r: { l: repo.FormulaLineRow; itemCode: string; itemName: string
   };
 }
 
-function stageDto(s: repo.FormulaStageRow): FormulaStageDto {
-  return { id: s.id, stageNo: s.stageNo, name: s.name, instructions: s.instructions, lineClearanceRequired: s.lineClearanceRequired, ipcRequired: s.ipcRequired };
+function ipcCheckDto(c: repo.IpcCheckRow): IpcCheckDto {
+  return { id: c.id, seq: c.seq, name: c.name, unit: c.unit, lowerLimit: c.lowerLimit, upperLimit: c.upperLimit };
+}
+
+function stageDto(s: repo.FormulaStageRow, checks: repo.IpcCheckRow[]): FormulaStageDto {
+  return {
+    id: s.id,
+    stageNo: s.stageNo,
+    name: s.name,
+    instructions: s.instructions,
+    lineClearanceRequired: s.lineClearanceRequired,
+    ipcRequired: s.ipcRequired,
+    ipcChecks: checks.filter((c) => c.formulaStageId === s.id).map(ipcCheckDto),
+  };
 }
 
 function toDto(row: repo.FormulaListRow, approvalId: string | null): FormulaDto {
@@ -118,13 +131,18 @@ export async function listFormulas(auth: AuthContext, query: MasterListQuery): P
   );
 }
 
+async function stagesWithChecks(q: Queryable, formulaId: string): Promise<FormulaStageDto[]> {
+  const checks = await repo.formulaIpcChecks(q, formulaId);
+  return (await repo.formulaStages(q, formulaId)).map((s) => stageDto(s, checks));
+}
+
 export async function getFormula(auth: AuthContext, id: string): Promise<FormulaDto> {
   const row = found(await repo.findFormula(db, auth.companyId, id), 'Master formula');
   const approvalsOf = await latestApprovalIds(db, auth.companyId, FORMULA_TABLE, [id]);
   return {
     ...toDto(row, approvalsOf.get(id) ?? null),
     lines: (await repo.formulaLines(db, id)).map(lineDto),
-    stages: (await repo.formulaStages(db, id)).map(stageDto),
+    stages: await stagesWithChecks(db, id),
   };
 }
 
@@ -184,7 +202,8 @@ export async function createFormula(auth: AuthContext, input: CreateFormulaReque
         })),
       );
       const stages = await repo.formulaStages(tx, latest.id);
-      await repo.insertFormulaStages(
+      const checks = await repo.formulaIpcChecks(tx, latest.id);
+      const newStages = await repo.insertFormulaStages(
         tx,
         stages.map((s) => ({
           formulaId: formula.id,
@@ -193,6 +212,21 @@ export async function createFormula(auth: AuthContext, input: CreateFormulaReque
           instructions: s.instructions,
           lineClearanceRequired: s.lineClearanceRequired,
           ipcRequired: s.ipcRequired,
+        })),
+      );
+      // 0092: the IPC checks travel with their stage to the new version.
+      const newIdOf = new Map(newStages.map((n) => [n.stageNo, n.id]));
+      const stageNoOf = new Map(stages.map((s) => [s.id, s.stageNo]));
+      await repo.insertIpcChecks(
+        tx,
+        checks.map((c) => ({
+          formulaId: formula.id,
+          formulaStageId: newIdOf.get(stageNoOf.get(c.formulaStageId) ?? -1) ?? '',
+          seq: c.seq,
+          name: c.name,
+          unit: c.unit,
+          lowerLimit: c.lowerLimit,
+          upperLimit: c.upperLimit,
         })),
       );
     }
@@ -266,8 +300,13 @@ export async function setFormulaStages(auth: AuthContext, id: string, input: Set
     const names = input.stages.map((s) => s.name.toUpperCase());
     const dup = names.find((n, i) => names.indexOf(n) !== i);
     if (dup) throw new AppError('VALIDATION_FAILED', `Stage "${dup}" is listed twice`, { field: 'stages' });
+    for (const s of input.stages) {
+      const checkNames = s.ipcChecks.map((c) => c.name.toUpperCase());
+      const dupCheck = checkNames.find((n, i) => checkNames.indexOf(n) !== i);
+      if (dupCheck) throw new AppError('VALIDATION_FAILED', `IPC check "${dupCheck}" is listed twice in stage "${s.name}"`, { field: 'ipcChecks' });
+    }
     await repo.deleteFormulaStages(tx, id);
-    await repo.insertFormulaStages(
+    const inserted = await repo.insertFormulaStages(
       tx,
       input.stages.map((s, i) => ({
         formulaId: id,
@@ -277,6 +316,21 @@ export async function setFormulaStages(auth: AuthContext, id: string, input: Set
         lineClearanceRequired: s.lineClearanceRequired,
         ipcRequired: s.ipcRequired,
       })),
+    );
+    const idOf = new Map(inserted.map((n) => [n.stageNo, n.id]));
+    await repo.insertIpcChecks(
+      tx,
+      input.stages.flatMap((s, i) =>
+        s.ipcChecks.map((c, j) => ({
+          formulaId: id,
+          formulaStageId: idOf.get(i + 1) ?? '',
+          seq: j + 1,
+          name: c.name,
+          unit: c.unit ?? null,
+          lowerLimit: c.lowerLimit ?? null,
+          upperLimit: c.upperLimit ?? null,
+        })),
+      ),
     );
   });
   return getFormula(auth, id);
