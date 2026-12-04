@@ -44,7 +44,8 @@ export interface ManagementDashboard {
   payables?: { total: string; dueSoon: string; overdue: string };
   creditHold?: { id: string; name: string; count: number }[];
   inventory?: { categories?: Record<string, string>; total?: string; gl?: string; expiringValue?: string;
-    expiringCount: number; retestCount: number };
+    expiringCount: number; expiringDays?: number; retestCount: number };
+  slowStock?: { days: number; count: number };
   batches?: { planned: number; inProcess: number; awaitingQa: number; released: number };
   qc?: { samples: number; oos: number };
   deviations?: number;
@@ -55,6 +56,8 @@ export interface ManagementDashboard {
   placeholdersInUse?: number;
   overdueGatePasses?: number;
 }
+
+export interface SlowStockItem { id: string; code: string; name: string; unit: string; qty: string; lastMoved: string }
 
 export const TraceTarget = z.object({ kind: z.enum(['LOT', 'BATCH']), id: z.string().regex(/^[1-9]\d{0,17}$/) }).strict();
 export type TraceTarget = z.infer<typeof TraceTarget>;

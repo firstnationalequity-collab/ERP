@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
-import { DashboardQuery, type DashboardAmount, type DashboardLot, type ManagementDashboard, type Page, type PermissionKey } from '@albert/shared';
+import { DashboardQuery, type DashboardAmount, type DashboardLot, type ManagementDashboard, type Page, type PermissionKey, type SlowStockItem } from '@albert/shared';
 import { api, errorText } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { PageHeader } from '../components/PageHeader';
@@ -39,6 +39,21 @@ function LotTable({ kind }: { kind: 'expiry' | 'retest' }) {
     { title: 'Quantity', render: (_, lot) => lot.qty ? `${formatDecimal(lot.qty, 4)} ${lot.unit ?? ''}` : '' },
     { title: 'Value', render: (_, lot) => lot.value ? formatPKR(lot.value) : '' },
   ]} />;
+}
+
+function SlowStockTable() {
+  const { user } = useAuth();
+  const [page, setPage] = useState(1);
+  const q = useQuery({ queryKey: ['dashboard-slow-stock', user?.id, page],
+    queryFn: () => api<Page<SlowStockItem>>(`/dashboard/slow-stock?page=${page}`) });
+  if (q.isError) return <Alert type="error" showIcon message={errorText(q.error)} />;
+  return <Table<SlowStockItem> rowKey="id" size="small" loading={q.isFetching} dataSource={q.data?.items ?? []}
+    pagination={{ current: page, total: q.data?.total, pageSize: 25, onChange: setPage, showSizeChanger: false }}
+    columns={[
+      { title: 'Item', render: (_, row) => `${row.code} ${row.name}` },
+      { title: 'On hand', render: (_, row) => `${formatDecimal(row.qty, 4)} ${row.unit}` },
+      { title: 'Last movement', render: (_, row) => formatDate(row.lastMoved) },
+    ]} />;
 }
 
 function dashboardPanels(d: ManagementDashboard, can: (key: PermissionKey) => boolean): Panel[] {
@@ -87,10 +102,11 @@ function dashboardPanels(d: ManagementDashboard, can: (key: PermissionKey) => bo
       <>{inventory.total !== inventory.gl && <Alert type="error" showIcon message="Stock valuation differs from the inventory GL" />}
         {stats([...new Set(['RM','PM','API','FG',...Object.keys(inventory.categories)])].map((kind) => [kind,formatPKR(inventory.categories?.[kind] ?? '0')]))}
         <Link to="/fin/reports?report=inventory-valuation">Inventory valuation report</Link></>);
-    add('expiry','Expiring within 90 days',stats([['Lots',inventory.expiringCount], ...(inventory.expiringValue ? [['Value',formatPKR(inventory.expiringValue)] as const] : [])]),
+    add('expiry',`Expiring within ${inventory.expiringDays ?? 90} days`,stats([['Lots',inventory.expiringCount], ...(inventory.expiringValue ? [['Value',formatPKR(inventory.expiringValue)] as const] : [])]),
       <LotTable kind="expiry" />);
     add('retest','Retest due',inventory.retestCount,<LotTable kind="retest" />);
   }
+  if (d.slowStock) add('slow-stock',`No stock movement in ${d.slowStock.days} days`,d.slowStock.count,<SlowStockTable />);
   if (d.batches) add('batches','Batch pipeline',stats([['Planned',d.batches.planned],['In process',d.batches.inProcess],['Awaiting QA',d.batches.awaitingQa],['Released this month',d.batches.released]]),
     <Link to="/prod/orders">Production orders</Link>);
   if (d.qc) add('qc','Quality control',stats([['Waiting for sampling',d.qc.samples],['Open OOS',d.qc.oos]]),

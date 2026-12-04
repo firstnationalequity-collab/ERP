@@ -912,3 +912,30 @@ it('tracks procurement through payment and keeps unbilled dispatches until an in
   expect(sales.body.items[0].stages.invoice).toBeNull();
   expect((await arGet('qa', '/document-tracking?view=procurement')).status).toBe(403);
 }, 60_000);
+
+it('uses configured expiry and slow-stock horizons in dashboard counts and drilldowns', async () => {
+  const set = (key: string, days: number) => inTx('1', () => client.query(
+    'INSERT INTO core.settings (key,value) VALUES ($1,to_jsonb($2::integer)) ON CONFLICT (company_id,key) DO UPDATE SET value=EXCLUDED.value',
+    [key, days],
+  ));
+  await set('inv.alert.near_expiry_days', 1);
+  await set('inv.alert.slow_moving_days', 1);
+  const before = await arGet('wm', '/dashboard');
+  assertArOk(before);
+  expect(before.body.inventory).toMatchObject({ expiringDays: 1, expiringCount: 0 });
+  expect(before.body.slowStock.days).toBe(1);
+  const slow = await arGet('wm', '/dashboard/slow-stock');
+  assertArOk(slow);
+  expect(slow.body.total).toBe(before.body.slowStock.count);
+  expect(slow.body.items).toContainEqual(expect.objectContaining({ id: ids.api, code: 'E2E-API' }));
+  expect((await arGet('ar', '/dashboard/slow-stock')).status).toBe(403);
+  await set('inv.alert.near_expiry_days', 730);
+  await set('inv.alert.slow_moving_days', 730);
+  const after = await arGet('wm', '/dashboard');
+  assertArOk(after);
+  expect(after.body.inventory.expiringCount).toBeGreaterThan(0);
+  expect(after.body.slowStock).toEqual({ days: 730, count: 0 });
+  const expiry = await arGet('wm', '/dashboard/lots?kind=expiry');
+  assertArOk(expiry);
+  expect(expiry.body.total).toBe(after.body.inventory.expiringCount);
+});
