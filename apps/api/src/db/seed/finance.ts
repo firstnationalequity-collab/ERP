@@ -7,7 +7,7 @@
 import { isNull } from 'drizzle-orm';
 import { PostingEventRoles, type AccountRole, type AccountType, type PostingEvent, type TaxKind } from '@albert/shared';
 import type { Tx } from '../client';
-import { accounts, postingRules } from '../schema/fin';
+import { accounts, assetCategories, postingRules } from '../schema/fin';
 import { taxCodes } from '../schema/masters';
 
 interface AccountSeed {
@@ -42,11 +42,24 @@ export const PLACEHOLDER_ACCOUNTS: readonly AccountSeed[] = [
   { code: '1314', name: 'Stock - consumables and spares', type: 'ASSET', parent: '1300' },
   { code: '1316', name: 'Stock - finished goods', type: 'ASSET', parent: '1300' },
   { code: '1320', name: 'Work in process', type: 'ASSET', parent: '1300' },
+  // Fixed assets (owner 2026-12-04, FIN-06; 0091): one cost and one accumulated depreciation account per category (Finance to confirm).
+  { code: '1400', name: 'Property, plant and equipment', type: 'ASSET', parent: '1000', header: true },
+  { code: '1410', name: 'Plant and machinery - cost (Finance to confirm)', type: 'ASSET', parent: '1400' },
+  { code: '1411', name: 'Plant and machinery - accumulated depreciation (Finance to confirm)', type: 'ASSET', parent: '1400' },
+  { code: '1420', name: 'Buildings - cost (Finance to confirm)', type: 'ASSET', parent: '1400' },
+  { code: '1421', name: 'Buildings - accumulated depreciation (Finance to confirm)', type: 'ASSET', parent: '1400' },
+  { code: '1430', name: 'Furniture and office equipment - cost (Finance to confirm)', type: 'ASSET', parent: '1400' },
+  { code: '1431', name: 'Furniture and office equipment - accumulated depreciation (Finance to confirm)', type: 'ASSET', parent: '1400' },
+  { code: '1440', name: 'Vehicles - cost (Finance to confirm)', type: 'ASSET', parent: '1400' },
+  { code: '1441', name: 'Vehicles - accumulated depreciation (Finance to confirm)', type: 'ASSET', parent: '1400' },
+  { code: '1450', name: 'Computers and IT equipment - cost (Finance to confirm)', type: 'ASSET', parent: '1400' },
+  { code: '1451', name: 'Computers and IT equipment - accumulated depreciation (Finance to confirm)', type: 'ASSET', parent: '1400' },
   { code: '2000', name: 'Liabilities', type: 'LIABILITY', header: true },
   { code: '2100', name: 'Trade and other payables', type: 'LIABILITY', parent: '2000', header: true },
   { code: '2110', name: 'Trade payables', type: 'LIABILITY', parent: '2100' },
   { code: '2120', name: 'Goods received not invoiced (GRNI)', type: 'LIABILITY', parent: '2100' },
   { code: '2130', name: 'Landed cost clearing (customs, freight, clearing)', type: 'LIABILITY', parent: '2100' },
+  { code: '2140', name: 'Fixed asset clearing (Finance to confirm)', type: 'LIABILITY', parent: '2100' },
   { code: '2200', name: 'Taxes payable', type: 'LIABILITY', parent: '2000', header: true },
   { code: '2210', name: 'Output sales tax', type: 'LIABILITY', parent: '2200' },
   { code: '2220', name: 'Income tax withheld from suppliers', type: 'LIABILITY', parent: '2200' },
@@ -57,6 +70,7 @@ export const PLACEHOLDER_ACCOUNTS: readonly AccountSeed[] = [
   { code: '4100', name: 'Sales - own products', type: 'INCOME', parent: '4000' },
   { code: '4200', name: 'Conversion revenue - toll manufacturing', type: 'INCOME', parent: '4000' },
   { code: '4300', name: 'Stock gain on adjustment', type: 'INCOME', parent: '4000' },
+  { code: '4400', name: 'Gain on disposal of fixed assets (Finance to confirm)', type: 'INCOME', parent: '4000' },
   { code: '5000', name: 'Cost of sales', type: 'EXPENSE', header: true },
   { code: '5100', name: 'Cost of goods sold', type: 'EXPENSE', parent: '5000' },
   { code: '5200', name: 'Purchase price variance', type: 'EXPENSE', parent: '5000' },
@@ -76,6 +90,8 @@ export const PLACEHOLDER_ACCOUNTS: readonly AccountSeed[] = [
   // Owner 2026-11-27: QC samples taken out of stock (SAMPLE_ISSUE, event QC_SAMPLE; 0035). Placeholder: Finance to confirm.
   { code: '6400', name: 'QC sample expense (Finance to confirm)', type: 'EXPENSE', parent: '6000' },
   { code: '6500', name: 'LC bank charges (Finance to confirm)', type: 'EXPENSE', parent: '6000' },
+  { code: '6600', name: 'Depreciation expense (Finance to confirm)', type: 'EXPENSE', parent: '6000' },
+  { code: '6610', name: 'Loss on disposal of fixed assets (Finance to confirm)', type: 'EXPENSE', parent: '6000' },
 ];
 
 /** Default account per role (rules with no item category). Finance adds per-category rules, e.g. INVENTORY by category. */
@@ -109,7 +125,23 @@ export const PLACEHOLDER_ROLE_ACCOUNTS: Readonly<Record<AccountRole, string>> = 
   LC_MARGIN: '1250',
   LC_BANK_CHARGES: '6500',
   LC_RETIREMENT_CLEARING: '1260',
+  // 0091: the first three are taken from the asset category; these default rules are never read.
+  FIXED_ASSET_COST: '1410',
+  ACCUMULATED_DEPRECIATION: '1411',
+  DEPRECIATION_EXPENSE: '6600',
+  FIXED_ASSET_CLEARING: '2140',
+  ASSET_DISPOSAL_GAIN: '4400',
+  ASSET_DISPOSAL_LOSS: '6610',
 };
+
+/** PLACEHOLDER asset categories (0091; methods and rates: Finance to confirm). */
+export const PLACEHOLDER_ASSET_CATEGORIES = [
+  { code: 'PLANT', name: 'Plant and machinery', method: 'STRAIGHT_LINE', ratePct: '10', cost: '1410', accum: '1411' },
+  { code: 'BUILDING', name: 'Buildings', method: 'STRAIGHT_LINE', ratePct: '5', cost: '1420', accum: '1421' },
+  { code: 'FURNITURE', name: 'Furniture and office equipment', method: 'REDUCING_BALANCE', ratePct: '15', cost: '1430', accum: '1431' },
+  { code: 'VEHICLE', name: 'Vehicles', method: 'REDUCING_BALANCE', ratePct: '20', cost: '1440', accum: '1441' },
+  { code: 'IT', name: 'Computers and IT equipment', method: 'STRAIGHT_LINE', ratePct: '33.3333', cost: '1450', accum: '1451' },
+] as const;
 
 /**
  * PLACEHOLDER tax codes (M2 Q6). The WHT rates are unverified: rates differ for filers / non-filers and companies,
@@ -132,6 +164,22 @@ export async function seedFinance(tx: Tx, report: FinanceSeedReport): Promise<vo
   await seedAccounts(tx, report);
   await seedPostingRules(tx, report);
   await seedTaxCodes(tx, report);
+  await seedAssetCategories(tx);
+}
+
+/** 0091: placeholder asset categories, each with its own accounts; added only when the code is missing. */
+async function seedAssetCategories(tx: Tx): Promise<void> {
+  const ids = new Map((await tx.select({ id: accounts.id, code: accounts.code }).from(accounts)).map((a) => [a.code, a.id]));
+  const existing = new Set((await tx.select({ code: assetCategories.code }).from(assetCategories)).map((c) => c.code));
+  for (const c of PLACEHOLDER_ASSET_CATEGORIES) {
+    if (existing.has(c.code)) continue;
+    const [cost, accum, expense] = [ids.get(c.cost), ids.get(c.accum), ids.get('6600')];
+    // Finance may have retired or renumbered the placeholder accounts: then the category is left for Finance to add.
+    if (!cost || !accum || !expense) continue;
+    await tx.insert(assetCategories).values({
+      code: c.code, name: c.name, method: c.method, ratePct: c.ratePct, costAccountId: cost, accumAccountId: accum, expenseAccountId: expense, isPlaceholder: true,
+    });
+  }
 }
 
 async function seedAccounts(tx: Tx, report: FinanceSeedReport): Promise<void> {

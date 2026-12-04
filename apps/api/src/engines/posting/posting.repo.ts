@@ -2,10 +2,25 @@
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { AccountRole, PostingEvent } from '@albert/shared';
 import type { Queryable, Tx } from '../../db/client';
-import { journalEntries, journalLines, postingRules } from '../../db/schema/fin';
+import { assetCategories, journalEntries, journalLines, postingRules } from '../../db/schema/fin';
 
 export type EntryRow = typeof journalEntries.$inferSelect;
 export type LineRow = typeof journalLines.$inferSelect;
+
+/** 0091: the asset category's cost, accumulated depreciation or depreciation expense account (undefined: no category). */
+export async function assetCategoryAccount(
+  q: Queryable,
+  companyId: string,
+  assetCategoryId: string,
+  role: 'FIXED_ASSET_COST' | 'ACCUMULATED_DEPRECIATION' | 'DEPRECIATION_EXPENSE',
+): Promise<string | undefined> {
+  const [row] = await q
+    .select({ cost: assetCategories.costAccountId, accum: assetCategories.accumAccountId, expense: assetCategories.expenseAccountId })
+    .from(assetCategories)
+    .where(and(eq(assetCategories.companyId, companyId), eq(assetCategories.id, assetCategoryId)));
+  if (!row) return undefined;
+  return role === 'FIXED_ASSET_COST' ? row.cost : role === 'ACCUMULATED_DEPRECIATION' ? row.accum : row.expense;
+}
 
 /**
  * The account for one leg of an event: the active rule for (event, role, item category), else the active default

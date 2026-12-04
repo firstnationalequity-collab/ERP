@@ -20,3 +20,19 @@ Must be refused:
 - Closing an LC with margin held or a retirement not settled (LC_NOT_SETTLED); posting on a DRAFT or CLOSED LC; editing an OPEN LC.
 - Reversing the margin deposit after a retirement used it; the Accountant reversing (no `fin.lc.reverse`).
 - A landed cost naming an LC of another PO (LC_MISMATCH).
+
+# Demo: fixed assets (FIN-06)
+
+Run `pnpm db:migrate` (0091) and `pnpm db:seed` (categories PLANT / BUILDING / FURNITURE / VEHICLE / IT, accounts 1410–1451, 2140, 4400, 6600, 6610, number series FA).
+1. **demo.accountant** → Finance → Fixed assets → Register asset: Tablet press, PLANT, cost 120,000, in service in July → Save → Capitalise (a July date). Expected ACTIVE; journal Dr 1410 / Cr 2140 120,000.
+2. Register a van (VEHICLE) brought in with history: cost 1,000,000, accumulated brought in 200,000, depreciate from August → Capitalise. Journal Dr 1440 1,000,000 / Cr 1441 200,000 / Cr 2140 800,000.
+3. Depreciation runs → October → Run. Expected 43,337.03 (press 4 × 1,000; van 13,333.33 + 13,111.11 + 12,892.59), one journal on 31-10. Run October again: the same run, nothing new.
+4. **demo.finance_manager** → Reverse the latest run (e-signature); run it again as the Accountant.
+5. **demo.finance_manager** → the press → Dispose (date after the last month run, proceeds 110,000, e-signature). Expected loss 6,000: Dr 1411 4,000, Dr Bank 110,000, Dr 6610 6,000 / Cr 1410 120,000.
+6. Finance → Reports → Fixed asset register (as of) and Depreciation schedule (posted, then projected) → Export Excel. Balance sheet: "Fixed assets by category" rows.
+
+Must be refused:
+- A run for a month before the latest run (RUN_OUT_OF_ORDER) or for a period not ended yet; reversing a run that is not the latest.
+- Disposing in a month already depreciated (DEPRECIATED_PAST_DISPOSAL); the Accountant disposing or reversing.
+- Editing a capitalised asset; changing the rate of a category that has capitalised assets (IN_USE).
+- Residual value plus accumulated brought in above the cost; two categories sharing a cost account.

@@ -57,6 +57,8 @@ export const DEFAULT_SERIES = [
   { docType: 'CYCLE_COUNT', name: 'Cycle count sheet', prefix: 'CC', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   // Owner 2026-12-04 (PRC-05, 0090): letters of credit, e.g. LOC-2627-00001 (not LC: landed-cost charges use LC).
   { docType: 'LETTER_OF_CREDIT', name: 'Letter of credit', prefix: 'LOC', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  // Owner 2026-12-04 (FIN-06, 0091): fixed asset register numbers, e.g. FA-00001 (never reset).
+  { docType: 'FIXED_ASSET', name: 'Fixed asset', prefix: 'FA', pattern: '{PREFIX}-{SEQ:5}', reset: 'NEVER' },
 ] as const;
 
 /**

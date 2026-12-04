@@ -3,6 +3,8 @@ import { z } from 'zod';
 export const FinanceReport = z.enum([
   'trial-balance', 'profit-loss', 'balance-sheet', 'general-ledger',
   'inventory-valuation', 'stock-ledger', 'batch-cost',
+  // Fixed assets (owner 2026-12-04, FIN-06; 0091).
+  'fixed-asset-register', 'depreciation-schedule',
 ]);
 export type FinanceReport = z.infer<typeof FinanceReport>;
 
