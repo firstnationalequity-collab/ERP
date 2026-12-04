@@ -148,7 +148,7 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 18 | QA Officer | `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `master.view` | `qa.deviation.manage`, `qa.line_clearance.verify` |
 | 19 | QA Manager | `dash.department.view`, `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `inv.stock.view`, `master.view`, `core.audit.view` | `qa.deviation.manage`, `qa.deviation.close`, `qa.batch.release`, `qa.lot.hold`, `qa.lot.witness`, `qa.lot.reject_fg`, `qa.access.countersign`, `master.avl.approve`, `master.formula.approve`, `inv.adjustment.approve` (second approver for adjustments), `qa.product.countersign`, `master.item.approve`, `qa.attachment.countersign` |
 | 20 | System Admin | `core.audit.view` | `core.user.manage`, `core.role.manage`, `core.settings.manage` (admin keys only) |
-| 21 | CFO | `dash.department.view`, `fin.view`, `fin.report.view`, `fin.costing.view`, `purch.view`, `master.view` | `fin.payment.approve` (vendor payment step 1) |
+| 21 | CFO | `dash.department.view`, `fin.view`, `fin.report.view`, `fin.costing.view`, `purch.view`, `master.view`, `inv.stock.view` | `fin.payment.approve` (vendor payment step 1), `inv.adjustment.approve` (stock adjustments above PKR 100,000, after Finance + QA Managers; core enhancement 4) |
 | 22 | Director | `fin.view`, `fin.report.view`, `purch.view`, `master.view` | `fin.payment.approve` (vendor payment step 2) |
 | 23 | Managing Director | `fin.view`, `fin.report.view`, `purch.view`, `master.view` | `fin.payment.approve` (vendor payment step 3) |
 | — | SYSTEM (user, not a role) | — | none; cannot log in; actor for seeds and jobs |

@@ -495,3 +495,15 @@ export const ArKind = ['SALES_INVOICE', 'TOLL_INVOICE', 'CREDIT_NOTE', 'CUSTOMER
 export type ArKind = typeof ArKind[number];
 export const ArStatus = ['DRAFT', 'PENDING_APPROVAL', 'POSTED', 'REVERSED', 'CANCELLED'] as const;
 export type ArStatus = typeof ArStatus[number];
+
+/** Stock adjustment (core enhancement 4, 0078): DRAFT → PENDING_APPROVAL → POSTED on the last approval; a rejection returns it to DRAFT. */
+export const StockAdjustmentStatus = ['DRAFT', 'PENDING_APPROVAL', 'POSTED', 'CANCELLED'] as const;
+export type StockAdjustmentStatus = (typeof StockAdjustmentStatus)[number];
+/** Reason codes; COUNT_VARIANCE comes only from a cycle count proposal. */
+export const StockAdjustmentReason = ['COUNT_VARIANCE', 'DAMAGED', 'SPILLAGE', 'LOSS_THEFT', 'FOUND_STOCK', 'DATA_CORRECTION', 'OTHER'] as const;
+export type StockAdjustmentReason = (typeof StockAdjustmentReason)[number];
+/** Cycle count sheet: OPEN (counting) → COUNTED → ADJUSTMENT_PROPOSED → CLOSED; no variance closes at submit. */
+export const CycleCountStatus = ['OPEN', 'COUNTED', 'ADJUSTMENT_PROPOSED', 'CLOSED', 'CANCELLED'] as const;
+export type CycleCountStatus = (typeof CycleCountStatus)[number];
+export const AbcClass = ['A', 'B', 'C'] as const;
+export type AbcClass = (typeof AbcClass)[number];

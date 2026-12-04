@@ -139,7 +139,7 @@ const roles: RoleSeed[] = [
   {
     code: 'CFO',
     name: 'CFO',
-    keys: ['dash.department.view', 'fin.view', 'fin.report.view', 'fin.costing.view', 'purch.view', 'master.view', 'fin.payment.approve'],
+    keys: ['dash.department.view', 'fin.view', 'fin.report.view', 'fin.costing.view', 'purch.view', 'master.view', 'inv.stock.view', 'fin.payment.approve', 'inv.adjustment.approve'],
   },
   {
     code: 'DIRECTOR',

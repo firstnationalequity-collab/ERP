@@ -10,7 +10,7 @@ Phase 1 builds the connected order-to-cash and factory chain: masters, inventory
 | --- | --- | --- |
 | Foundation | Users, roles, permissions, audit trail, e-signatures, number series, approval matrix, fiscal periods | SSO, periodic access review |
 | Masters | Items, UoM, customers, vendors, approved sources (AVL), warehouses, locations, master formula (BOM) with versions, chart of accounts | Full specification library |
-| Inventory & Warehouse | Lots, lot status, locations, immutable stock ledger, own vs customer-owned stock, FEFO, labels, adjustments | Balance integration, cycle counts |
+| Inventory & Warehouse | Lots, lot status, locations, immutable stock ledger, own vs customer-owned stock, FEFO, labels, adjustments, cycle counts (core enhancement 4) | Balance integration |
 | Sales | Customers, price lists, quotations with approval, sales orders, credit hold | Enquiry and feasibility workflow, costing-sheet versions |
 | Procurement | PR, PO with value approval, AVL block, GRN to quarantine, landed cost, vendor invoice, 3-way match, payments with WHT | LC, WeBOC and shipment tracking, RFQ comparison |
 | QC | Specs, auto sample on GRN and FG, results against limits, OOS investigation (laboratory: opened on review, closed INVALIDATED / CONFIRMED; owner 2026-11-27), approve/reject lot, CoA PDF with versions | Full manufacturing-phase OOS investigation, stability, instruments |
@@ -124,7 +124,8 @@ A seeded **SYSTEM** user (no roles, cannot log in) is the actor for seeds and ba
 | Price list (new or copied; 0045, agent default) | — | — | Sales Manager (not the creator or submitter) |
 | Sales order over credit limit | AMOUNT\_PKR | any excess | Finance Manager |
 | Vendor payment | AMOUNT\_PKR | any amount | CFO, then Director, then Managing Director, three different people (owner 2026-12-03; chain fixed in code, 0076); the creator / submitter approves no step |
-| Stock adjustment or write-off | AMOUNT\_PKR | any value | Finance Manager and QA Manager (both, any order) |
+| Stock adjustment or write-off | AMOUNT\_PKR | up to 100,000 | Finance Manager and QA Manager (both, any order) |
+| Stock adjustment or write-off | AMOUNT\_PKR | above 100,000 | Finance Manager and QA Manager, then CFO (core enhancement 4, agent default) |
 | Vendor added to AVL | — | — | QA Manager |
 | Master formula version | — | — | QA Manager |
 
@@ -334,7 +335,9 @@ Each module below lists its screens and the rules its services must enforce; end
 
 ### 7.3 Inventory and Warehouse
 
-- Screens: gate entry, stock by item / lot / location, lot card (status history, movements, where used), transfers, put-away by scan, stock adjustment request and approval, label printing, near-expiry and retest report, customer-owned stock report.
+- Screens: gate entry, stock by item / lot / location, lot card (status history, movements, where used), transfers, put-away by scan, stock adjustment request and approval, cycle counts, label printing, near-expiry and retest report, customer-owned stock report.
+- Stock adjustments (core enhancement 4, 0078; `modules/inventory`, `/api/v1/inv/adjustments`): one reason code per document (DAMAGED, SPILLAGE, LOSS_THEFT out only; FOUND_STOCK in only; DATA_CORRECTION, OTHER either way; COUNT_VARIANCE only from a cycle count); lines = lot + location + IN / OUT + quantity; DRAFT → PENDING_APPROVAL (value = Σ |qty| × lot unit cost, toll 0, measured at submit) → POSTED by the last approver in the same transaction (ADJUSTMENT_IN / ADJUSTMENT_OUT movements + STOCK_ADJUSTMENT journal); a rejection returns it to DRAFT; the requester, submitter and counter approve no step (service + DB).
+- Cycle counts (0078, `/api/v1/inv/cycle-counts`): a sheet per location and / or ABC class (A = items making the first `inv.abc.a_pct` % (80) of own-stock value, B up to `inv.abc.b_pct` % (95), C the rest) lists every lot balance above zero (REJECTED lots left out); counters (`inv.movement.post`) enter quantities blind; submit reads the book quantity and fixes the variance (no variance: CLOSED); the Warehouse Manager proposes one COUNT_VARIANCE adjustment (ADJUSTMENT_PROPOSED), whose posting closes the count and whose cancellation returns it to COUNTED.
 - Rules: lot status changes only through the QC/QA endpoints and the Warehouse Manager's disposal action (REJECTED → DESTROYED/RETURNED with a QA witness), per rule 1; FEFO suggestion on every pick (earliest expiry first, APPROVED only); scan of lot label must match the suggested or an allowed lot; transfer to a location must match the item's storage zone.
 - Traceability screen: from any lot, forward to batches, FG lots, deliveries and customers; backward from any FG lot to every material lot. Target under 5 seconds.
 

@@ -52,6 +52,8 @@ export const DEFAULT_SERIES = [
   { docType: 'DEVIATION', name: 'QA deviation', prefix: 'DEV', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'JV', name: 'Manual journal voucher', prefix: 'JV', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'SJ', name: 'System journal', prefix: 'SJ', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'STOCK_ADJUSTMENT', name: 'Stock adjustment', prefix: 'SA', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'CYCLE_COUNT', name: 'Cycle count sheet', prefix: 'CC', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
 ] as const;
 
 /**
@@ -100,7 +102,12 @@ export const DEFAULT_APPROVAL_RULES: {
   {
     docType: 'STOCK_ADJUSTMENT',
     measure: 'AMOUNT_PKR',
-    bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER'], [1, 'QA_MANAGER']] }],
+    // Core enhancement 4 (agent default 04-12-2026, PENDING OWNER): Finance Manager AND QA Manager; above PKR 100,000
+    // the CFO approves after them.
+    bands: [
+      { lower: null, upper: '100000', steps: [[1, 'FINANCE_MANAGER'], [1, 'QA_MANAGER']] },
+      { lower: '100000', upper: null, steps: [[1, 'FINANCE_MANAGER'], [1, 'QA_MANAGER'], [2, 'CFO']] },
+    ],
   },
   { docType: 'AVL', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'MASTER_FORMULA', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
@@ -299,6 +306,11 @@ async function createMissingSeries(tx: Tx, report: SeedReport): Promise<void> {
  */
 const SUPERSEDED_APPROVAL_DEFAULTS: { docType: string; steps: [number, string][]; why: string }[] = [
   { docType: 'VENDOR_PAYMENT', steps: [[1, 'FINANCE_MANAGER']], why: 'owner 2026-12-03: vendor payments approved CFO → Director → Managing Director' },
+  {
+    docType: 'STOCK_ADJUSTMENT',
+    steps: [[1, 'FINANCE_MANAGER'], [1, 'QA_MANAGER']],
+    why: 'core enhancement 4: stock adjustments above PKR 100,000 add a CFO step (agent default, PENDING OWNER)',
+  },
 ];
 
 async function replaceSupersededApprovalRules(tx: Tx, report: SeedReport): Promise<void> {

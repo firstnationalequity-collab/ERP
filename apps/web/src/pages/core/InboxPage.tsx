@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { Alert, App, Button, Checkbox, Descriptions, Drawer, Space, Table, Timeline, Typography } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ApprovalDto, ApprovedSourceDto, FormulaDto, InboxItemDto, Page, VendorPaymentDto } from '@albert/shared';
+import type { ApprovalDto, ApprovedSourceDto, FormulaDto, InboxItemDto, Page, StockAdjustmentDto, VendorPaymentDto } from '@albert/shared';
+import { AdjustmentLinesTable } from '../inv/AdjustmentLinesTable';
 import { AttachmentList } from '../../components/Attachments';
 import { RefLabel } from '../../components/RefSelect';
 import { FormulaLinesTable } from '../master/FormulasPage';
@@ -143,6 +144,11 @@ function ApprovalDocument({ approval, acknowledged, onAcknowledge }: { approval:
     queryFn: () => api<VendorPaymentDto>(`/purch/vendor-payments/${approval.docId}`),
     enabled: approval.docType === 'VENDOR_PAYMENT',
   });
+  const adjustment = useQuery({
+    queryKey: ['approvals', 'doc', 'STOCK_ADJUSTMENT', approval.docId],
+    queryFn: () => api<StockAdjustmentDto>(`/inv/adjustments/${approval.docId}`),
+    enabled: approval.docType === 'STOCK_ADJUSTMENT',
+  });
   const avl = useQuery({
     queryKey: ['approvals', 'doc', 'AVL', approval.docId],
     queryFn: () => api<ApprovedSourceDto>(`/master/approved-sources/${approval.docId}`),
@@ -186,6 +192,22 @@ function ApprovalDocument({ approval, acknowledged, onAcknowledge }: { approval:
         </Descriptions>
         <div style={{ marginTop: 8 }}>
           <FormulaLinesTable lines={f.lines ?? []} />
+        </div>
+      </>
+    );
+  }
+  if (approval.docType === 'STOCK_ADJUSTMENT' && adjustment.data) {
+    const s = adjustment.data;
+    return (
+      <>
+        <Typography.Title level={5} style={{ marginTop: 16 }}>Stock adjustment</Typography.Title>
+        <Descriptions column={1} size="small" bordered>
+          <Descriptions.Item label="Date">{formatDate(s.adjustmentDate)}</Descriptions.Item>
+          <Descriptions.Item label="Reason">{s.reasonCode.replaceAll('_', ' ')}{s.cycleCountDocNo ? ` (count sheet ${s.cycleCountDocNo})` : ''}</Descriptions.Item>
+          {s.notes && <Descriptions.Item label="Notes">{s.notes}</Descriptions.Item>}
+        </Descriptions>
+        <div style={{ marginTop: 8 }}>
+          <AdjustmentLinesTable lines={s.lines} />
         </div>
       </>
     );

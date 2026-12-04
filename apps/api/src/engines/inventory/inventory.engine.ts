@@ -1392,3 +1392,13 @@ export async function latestLotCosts(q: Queryable, companyId: string, itemIds: s
     ]),
   );
 }
+
+/** Read-only, for count sheets: every lot balance above zero (or only of these lots), with the lot's item, owner,
+ * unit cost and status; quantities at 4 dp. */
+export async function positiveBalances(
+  q: Queryable,
+  companyId: string,
+  lotIds?: string[],
+): Promise<{ lotId: string; locationId: string; itemId: string; qty: string; ownerType: string; unitCost: string; lotStatus: LotStatus }[]> {
+  return (await repo.positiveBalances(q, companyId, lotIds ? [...new Set(lotIds)] : undefined)).map((b) => ({ ...b, qty: quantity(b.qty) }));
+}

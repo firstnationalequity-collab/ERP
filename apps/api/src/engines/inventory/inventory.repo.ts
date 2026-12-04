@@ -360,3 +360,26 @@ export async function stockByStatus(
     .groupBy(lots.status, lots.lotNo)
     .orderBy(asc(lots.lotNo));
 }
+
+/** Lot balances above zero with their lot's item, owner, unit cost and status (all, or only of these lots). */
+export async function positiveBalances(
+  q: Queryable,
+  companyId: string,
+  lotIds?: string[],
+): Promise<{ lotId: string; locationId: string; itemId: string; qty: string; ownerType: string; unitCost: string; lotStatus: LotStatus }[]> {
+  if (lotIds && lotIds.length === 0) return [];
+  return q
+    .select({
+      lotId: stockBalances.lotId,
+      locationId: stockBalances.locationId,
+      itemId: lots.itemId,
+      qty: stockBalances.qty,
+      ownerType: lots.ownerType,
+      unitCost: lots.unitCost,
+      lotStatus: lots.status,
+    })
+    .from(stockBalances)
+    .innerJoin(lots, eq(lots.id, stockBalances.lotId))
+    .where(and(eq(lots.companyId, companyId), sql`${stockBalances.qty} > 0`, lotIds ? inArray(stockBalances.lotId, lotIds) : undefined))
+    .orderBy(asc(stockBalances.locationId), asc(lots.lotNo), asc(stockBalances.lotId));
+}

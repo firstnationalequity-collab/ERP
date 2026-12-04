@@ -79,6 +79,11 @@ describe('permission-driven sidebar', () => {
     expect(selectedMenuPath('/fin/journals')).toBe('/fin/journals');
   });
 
+  it('groups stock adjustments and cycle counts under Warehouse for inv.stock.view holders (core enhancement 4)', () => {
+    expect(visibleMenu(['inv.stock.view']).filter((m) => m.group === 'Warehouse').map((m) => m.key)).toEqual(['stock-adjustments', 'cycle-counts']);
+    expect(keys(['fin.view'])).not.toContain('stock-adjustments');
+  });
+
   it('shows a user with no keys only Home', () => {
     expect(keys([])).toEqual(['home']);
   });

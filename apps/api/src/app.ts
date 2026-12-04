@@ -22,6 +22,7 @@ import { salesRouter } from './modules/sales/sales.routes';
 import { traceRouter } from './modules/management/trace.routes';
 import { dashboardRouter } from './modules/management/dashboard.routes';
 import { productionRouter } from './modules/production/production.routes';
+import { inventoryRouter } from './modules/inventory/inventory.routes';
 
 export interface AppOptions {
   /** Tests: allowed CORS origins (default CORS_ORIGIN). */
@@ -59,6 +60,7 @@ export function createApp(opts: AppOptions = {}): express.Express {
   api.use('/traceability', authenticate, requireCurrentPassword, traceRouter);
   api.use('/dashboard', authenticate, requireCurrentPassword, dashboardRouter);
   api.use('/prod', authenticate, requireCurrentPassword, productionRouter);
+  api.use('/inv', authenticate, requireCurrentPassword, inventoryRouter);
 
   app.use('/api/v1', api);
   app.use(notFound);
