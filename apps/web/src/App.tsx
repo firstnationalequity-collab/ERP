@@ -18,6 +18,7 @@ const purch = () => import('./pages/purch');
 const prod = () => import('./pages/prod');
 const qc = () => import('./pages/qc');
 const qa = () => import('./pages/qa');
+const inv = () => import('./pages/inv');
 
 type PropsOf<C> = C extends ComponentType<infer P> ? P : never;
 
@@ -70,11 +71,14 @@ const GatePassesPage = page(purch, 'GatePassesPage');
 const LandedCostPage = page(purch, 'LandedCostPage');
 const VendorInvoicesPage = page(purch, 'VendorInvoicesPage');
 const VendorPaymentsPage = page(purch, 'VendorPaymentsPage');
+const LettersOfCreditPage = page(purch, 'LettersOfCreditPage');
 const DebitNotesPage = page(purch, 'DebitNotesPage');
 const ApAgeingPage = page(purch, 'ApAgeingPage');
 const VendorLedgerPage = page(purch, 'VendorLedgerPage');
 const ProductionOrdersPage = page(prod, 'ProductionOrdersPage');
 const ExtraIssuesPage = page(prod, 'ExtraIssuesPage');
+const StockAdjustmentsPage = page(inv, 'StockAdjustmentsPage');
+const CycleCountsPage = page(inv, 'CycleCountsPage');
 const SpecsPage = page(qc, 'SpecsPage');
 const SamplesPage = page(qc, 'SamplesPage');
 const DispositionPage = page(qc, 'DispositionPage');
@@ -126,6 +130,8 @@ export function App() {
         <Route path="/sales/credit-hold" element={<RequirePermission anyOf={['sales.view']}><SalesOrdersPage key="hold" creditHold /></RequirePermission>} />
         <Route path="/prod/orders" element={<RequirePermission anyOf={['prod.view']}><ProductionOrdersPage /></RequirePermission>} />
         <Route path="/prod/extra-issues" element={<RequirePermission anyOf={['prod.view', 'fin.costing.view']}><ExtraIssuesPage /></RequirePermission>} />
+        <Route path="/inv/adjustments" element={<RequirePermission anyOf={['inv.stock.view']}><StockAdjustmentsPage /></RequirePermission>} />
+        <Route path="/inv/cycle-counts" element={<RequirePermission anyOf={['inv.stock.view']}><CycleCountsPage /></RequirePermission>} />
         <Route path="/sales/price-lookup" element={<RequirePermission anyOf={['master.view', 'sales.view']}><PriceLookupPage /></RequirePermission>} />
         <Route path="/master/vendors" element={<RequirePermission anyOf={['master.view']}><VendorsPage /></RequirePermission>} />
         <Route path="/master/approved-sources" element={<RequirePermission anyOf={['master.view']}><ApprovedSourcesPage /></RequirePermission>} />
@@ -143,6 +149,7 @@ export function App() {
         <Route path="/purch/landed-costs" element={<RequirePermission anyOf={['purch.view']}><LandedCostPage /></RequirePermission>} />
         <Route path="/purch/vendor-invoices" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorInvoicesPage /></RequirePermission>} />
         <Route path="/purch/vendor-payments" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorPaymentsPage /></RequirePermission>} />
+        <Route path="/purch/lcs" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><LettersOfCreditPage /></RequirePermission>} />
         <Route path="/purch/debit-notes" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><DebitNotesPage /></RequirePermission>} />
         <Route path="/purch/vendor-ledger" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorLedgerPage /></RequirePermission>} />
         <Route path="/purch/ap-ageing" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><ApAgeingPage /></RequirePermission>} />

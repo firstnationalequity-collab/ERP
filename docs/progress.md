@@ -18,7 +18,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 
 ## Handoff (03-12-2026, M10 part A built: security and operations)
 
-**State:** We work on `main`, one commit per item, pushed. API tests need the Docker DB (`docker compose up -d`); the review worktree runs them on `albert_erp_review_test`. `pnpm typecheck` and `pnpm build` clean (build fails on a chunk over budget); 1096 tests green (1033 API, 33 web, 30 shared) on 04-12. M6–M9 checklists closed: details in `docs/progress-log.md` and decisions.md.
+**State:** We work on `main`, one commit per item, pushed. API tests need the Docker DB (`docker compose up -d`); the review worktree runs them on `albert_erp_review_test`. `pnpm typecheck` and `pnpm build` clean (build fails on a chunk over budget); 1111 tests green (1047 API, 34 web, 30 shared) on 04-12. M6–M9 checklists closed: details in `docs/progress-log.md` and decisions.md.
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
 
 **M10 part A** (owner brief 03-12: code only, deployment is the company's job; choices in decisions.md "M10 item n", verification list Management):
@@ -32,13 +32,19 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 - [x] 8. Tests: env-config, http-security, rate-limit, health (/ready), bootstrap-admin, audit table list, route-permissions (every route: login + key, listed exceptions).
 - [ ] Part B (owner to decide, verification list): Sentry, S3 attachment driver, staging deploy by the company; then M10 Done-when "staging identical to production".
 
-**Core enhancements** (owner 03-12; stock / posting / approval engines, so built here, not by Codex; choices in decisions.md "Core enhancement n"; demo `docs/demo/M10-core.md`):
+**Core enhancements** (owner 03-12; stock / posting / approval engines, so built here, not by Codex; choices in decisions.md "Core enhancement n"; demo `docs/demo/M10-core.md`, item 4 `docs/demo/M10-core-inventory.md`):
 - [x] 1. Inventory account per item category (0074): `fin.inventory_account_map`, Finance → Inventory accounts, reclass journal on remap, valuation per account. Test fixtures create categories with `mappedCategorySql()` (test/inventory-accounts.ts).
 - [x] 2b. Owner 03-12: extra issues above `prod.extra_issue.deviation_pct` (5 %) of the line's plan name an OPEN deviation of the batch (0077; service + DB; DEVIATION_REQUIRED / DEVIATION_NOT_OPEN). Items 1 and 2 designs owner-confirmed.
 - [x] 2. Extra issuance (0075): extra lot-plan row authorised by the Production Manager (witness e-signature), plan must be issued first, normal ISSUE checks; BMR section, batch cost column, Production → Extra issuances.
 - [x] 3. Multi-level payment approval (0076): AP Officer creates / submits; CFO → Director → Managing Director (new roles), three people, none the creator; chain fixed in code (`RequiredApprovalChains`, APPROVAL_CHAIN_FIXED) and re-checked by the DB; Finance Manager off payment approval; seed swaps the old FM default. Test helper `test/payment-approvals.ts`.
-- [ ] 4. Stock adjustments (reason codes, approval by value) + cycle counting.
-- [ ] 5. Budget check on requisitions.
+- [x] 4. Stock adjustments + cycle counting (0078, `modules/inventory`, `/api/v1/inv`): reason codes, value bands (≤ 100,000 FM + QA; above, CFO after them), posted by the last approver (movements + STOCK_ADJUSTMENT journal); count sheets by location / ABC class, blind count, variance → COUNT_VARIANCE proposal → approval → posting closes the count; Warehouse menu; adjustment preview in My approvals.
+- [x] 4b. Owner corrections 04-12 (0089): count sheets list ALL lots with stock, any status, and never change a status (a REJECTED lot's variance is recorded, not adjusted); the QA Manager step joins stock adjustments only for GMP item types (rule set STOCK_ADJUSTMENT_GMP via `startApproval({ withRulesOf })`, DB GMP_APPROVAL_REQUIRED). Core 2–4 defaults owner-confirmed.
+
+**Core items 04-12** (owner-approved; posting / stock engines; migrations from 0089 up; demo `docs/demo/M10-core-finance.md`):
+- [x] LC postings (PRC-05, 0090): Procurement → Letters of credit; margin deposit, bank charges, retirement, margin refund with journals (accounts 1250 / 1260 / 6500, Finance to confirm); vendor payment through the LC credits LC retirement clearing; landed cost names the LC; FM reverses with e-signature.
+- [ ] Fixed assets (FIN-06). - [ ] IPC results against limits (PRD-05). - [ ] Printed packaging reconciliation (PRD-06).
+
+- [ ] 5. Budget check on requisitions (PRC-04) and the review of Codex PRs #9 / #10: **wait until PR #9 is merged** (owner 04-12). PRs #9 / #10 use migrations 0078–0088 on their branches; ours start at 0089.
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
 

@@ -5,6 +5,10 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ApprovalMeasure,
+  StockAdjustmentStatus,
+  StockAdjustmentReason,
+  CycleCountStatus,
+  AbcClass,
   ApprovalStatus,
   ApprovalStepStatus,
   AuditAction,
@@ -120,6 +124,10 @@ const cases: [string, string, readonly string[]][] = [
   ['purch.vendor_invoices', 'status', VendorInvoiceStatus],
   ['purch.vendor_invoices', 'invoice_type', VendorInvoiceType],
   ['purch.vendor_payments', 'status', VendorPaymentStatus],
+  ['inv.stock_adjustments', 'status', StockAdjustmentStatus],
+  ['inv.stock_adjustments', 'reason_code', StockAdjustmentReason],
+  ['inv.cycle_counts', 'status', CycleCountStatus],
+  ['inv.cycle_count_lines', 'abc_class', AbcClass],
 ];
 
 beforeAll(async () => {

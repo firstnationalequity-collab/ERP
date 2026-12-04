@@ -19,7 +19,7 @@ describe('permission-driven sidebar', () => {
 
   it('shows the CEO (view keys only) the audit trail and fiscal periods, no admin pages', () => {
     expect(keys(['core.audit.view', 'fin.view', 'dash.ceo.view'])).toEqual([
-      'home', 'vendor-invoices', 'vendor-payments', 'debit-notes', 'vendor-ledger', 'ap-ageing', // fin.view reads payables (M3 tasks 5, 5b)
+      'home', 'vendor-invoices', 'vendor-payments', 'letters-of-credit', 'debit-notes', 'vendor-ledger', 'ap-ageing', // fin.view reads payables (M3 tasks 5, 5b)
       'sales-invoices', 'credit-notes', 'customer-receipts', 'fbr-submissions',
       'journals', 'accounts', 'inventory-accounts', 'posting-rules', 'cost-centers', 'exchange-rates', 'cost-rates', 'periods', 'audit',
     ]);
@@ -77,6 +77,11 @@ describe('permission-driven sidebar', () => {
     expect(selectedMenuPath('/admin/users')).toBe('/admin/users');
     expect(selectedMenuPath('/')).toBe('/');
     expect(selectedMenuPath('/fin/journals')).toBe('/fin/journals');
+  });
+
+  it('groups stock adjustments and cycle counts under Warehouse for inv.stock.view holders (core enhancement 4)', () => {
+    expect(visibleMenu(['inv.stock.view']).filter((m) => m.group === 'Warehouse').map((m) => m.key)).toEqual(['stock-adjustments', 'cycle-counts']);
+    expect(keys(['fin.view'])).not.toContain('stock-adjustments');
   });
 
   it('shows a user with no keys only Home', () => {

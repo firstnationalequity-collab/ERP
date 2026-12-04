@@ -53,6 +53,10 @@ export const DEFAULT_SERIES = [
   { docType: 'DEVIATION', name: 'QA deviation', prefix: 'DEV', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'JV', name: 'Manual journal voucher', prefix: 'JV', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'SJ', name: 'System journal', prefix: 'SJ', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'STOCK_ADJUSTMENT', name: 'Stock adjustment', prefix: 'SA', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'CYCLE_COUNT', name: 'Cycle count sheet', prefix: 'CC', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  // Owner 2026-12-04 (PRC-05, 0090): letters of credit, e.g. LOC-2627-00001 (not LC: landed-cost charges use LC).
+  { docType: 'LETTER_OF_CREDIT', name: 'Letter of credit', prefix: 'LOC', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
 ] as const;
 
 /**
@@ -101,8 +105,15 @@ export const DEFAULT_APPROVAL_RULES: {
   {
     docType: 'STOCK_ADJUSTMENT',
     measure: 'AMOUNT_PKR',
-    bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER'], [1, 'QA_MANAGER']] }],
+    // Core enhancement 4 (band agent default 04-12-2026, confirmed by the owner 04-12): Finance Manager; above
+    // PKR 100,000 the CFO approves after them. GMP items add STOCK_ADJUSTMENT_GMP beside step 1 (owner 2026-12-04).
+    bands: [
+      { lower: null, upper: '100000', steps: [[1, 'FINANCE_MANAGER']] },
+      { lower: '100000', upper: null, steps: [[1, 'FINANCE_MANAGER'], [2, 'CFO']] },
+    ],
   },
+  // Owner 2026-12-04: the QA Manager approves a stock adjustment only when a line is of a GMP item type.
+  { docType: 'STOCK_ADJUSTMENT_GMP', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'AVL', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'MASTER_FORMULA', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'BATCH_CLOSE', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'PRODUCTION_MANAGER']] }] },
@@ -306,11 +317,30 @@ async function createMissingSeries(tx: Tx, report: SeedReport): Promise<void> {
 
 /**
  * Earlier seed defaults the owner has replaced: a database whose active rule set is still exactly the old default
- * (one band, these steps) gets the new default. A rule set changed on the Approval rules page is left alone.
+ * (these steps; a step without amounts is in the one band without limits) gets the new default. A rule set changed on
+ * the Approval rules page is left alone.
  */
-const SUPERSEDED_APPROVAL_DEFAULTS: { docType: string; steps: [number, string][]; why: string }[] = [
+type OldStep = [stepNo: number, roleCode: string, lower?: string | null, upper?: string | null];
+const SUPERSEDED_APPROVAL_DEFAULTS: { docType: string; steps: OldStep[]; why: string }[] = [
   { docType: 'VENDOR_PAYMENT', steps: [[1, 'FINANCE_MANAGER']], why: 'owner 2026-12-03: vendor payments approved CFO → Director → Managing Director' },
+  {
+    docType: 'STOCK_ADJUSTMENT',
+    steps: [[1, 'FINANCE_MANAGER'], [1, 'QA_MANAGER']],
+    why: 'core enhancement 4: stock adjustments above PKR 100,000 add a CFO step (agent default, PENDING OWNER)',
+  },
+  {
+    docType: 'STOCK_ADJUSTMENT',
+    steps: [
+      [1, 'FINANCE_MANAGER', null, '100000'],
+      [1, 'QA_MANAGER', null, '100000'],
+      [1, 'FINANCE_MANAGER', '100000', null],
+      [1, 'QA_MANAGER', '100000', null],
+      [2, 'CFO', '100000', null],
+    ],
+    why: 'owner 2026-12-04: the QA Manager approves stock adjustments of GMP items only (rule set STOCK_ADJUSTMENT_GMP)',
+  },
 ];
+const sameAmount = (a: string | null, b: string | null | undefined) => (a === null || b == null ? a === (b ?? null) : Number(a) === Number(b));
 
 async function replaceSupersededApprovalRules(tx: Tx, report: SeedReport): Promise<void> {
   for (const old of SUPERSEDED_APPROVAL_DEFAULTS) {
@@ -321,7 +351,9 @@ async function replaceSupersededApprovalRules(tx: Tx, report: SeedReport): Promi
       .where(and(eq(approvalRules.docType, old.docType), eq(approvalRules.isActive, true)));
     const same =
       active.length === old.steps.length &&
-      active.every((r) => r.lower === null && r.upper === null && old.steps.some(([n, code]) => n === r.stepNo && code === r.roleCode));
+      active.every((r) =>
+        old.steps.some(([n, code, lower, upper]) => n === r.stepNo && code === r.roleCode && sameAmount(r.lower, lower) && sameAmount(r.upper, upper)),
+      );
     if (!same) continue;
     await tx.execute(sql`select set_config('app.reason', ${`seed: ${old.why}`}, true)`);
     await tx.update(approvalRules).set({ isActive: false }).where(and(eq(approvalRules.docType, old.docType), eq(approvalRules.isActive, true)));

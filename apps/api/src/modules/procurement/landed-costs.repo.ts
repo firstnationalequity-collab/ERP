@@ -14,7 +14,7 @@ type Stamp = 'id' | 'companyId' | 'createdAt' | 'createdBy' | 'updatedAt' | 'upd
 export type LandedCostTypeValues = Omit<typeof landedCostTypes.$inferInsert, Stamp | 'isActive'>;
 export type LandedCostValues = Pick<
   typeof landedCosts.$inferInsert,
-  'chargeTypeId' | 'chargeDate' | 'amount' | 'currency' | 'foreignAmount' | 'exchangeRate' | 'exchangeRateDate' | 'basis' | 'vendorId' | 'reference' | 'notes'
+  'chargeTypeId' | 'chargeDate' | 'amount' | 'currency' | 'foreignAmount' | 'exchangeRate' | 'exchangeRateDate' | 'basis' | 'vendorId' | 'lcId' | 'reference' | 'notes'
 >;
 export type LandedCostInputValues = Pick<typeof landedCostInputs.$inferInsert, 'poLineId' | 'gdAmount' | 'weightKg'>;
 export type LandedCostAllocationValues = Omit<typeof landedCostAllocations.$inferInsert, Stamp>;

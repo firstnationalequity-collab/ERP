@@ -24,6 +24,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { ESignModal } from '../../components/ESignModal';
 import { ReasonModal } from '../../components/ReasonModal';
 import { RefSelect } from '../../components/RefSelect';
+import { LcSelect } from './LettersOfCreditPage';
 import { StatusTag } from '../../components/StatusTag';
 import { companyToday, formatDate, formatDecimal, toBusinessDate } from '../../lib/format';
 
@@ -81,6 +82,7 @@ function PaymentEditor({ payment, onClose, onSaved }: { payment: VendorPaymentDt
     pkrPaid: payment && payment.currency !== 'PKR' ? payment.pkrPaid : '',
     reference: payment?.reference ?? '',
     notes: payment?.notes ?? '',
+    lcId: payment?.lcId ?? null,
   });
   const [amounts, setAmounts] = useState<Record<string, string>>(() => Object.fromEntries((payment?.allocations ?? []).map((a) => [a.invoiceId, a.amount])));
   const [error, setError] = useState<string | null>(null);
@@ -99,6 +101,7 @@ function PaymentEditor({ payment, onClose, onSaved }: { payment: VendorPaymentDt
       ...(currency !== 'PKR' && head.pkrPaid ? { pkrPaid: head.pkrPaid } : {}),
       reference: head.reference || null,
       notes: head.notes || null,
+      lcId: head.lcId,
       allocations: chosen.map(([invoiceId, amount]) => ({ invoiceId, amount })),
     };
     const parsed = payment ? UpdateVendorPaymentRequest.safeParse(body) : CreateVendorPaymentRequest.safeParse({ ...body, vendorId });
@@ -119,7 +122,9 @@ function PaymentEditor({ payment, onClose, onSaved }: { payment: VendorPaymentDt
     <Modal open width={900} title={payment ? `Edit ${payment.docNo}` : 'Draft a vendor payment'} okText="Save draft" confirmLoading={busy} onOk={save} onCancel={onClose}>
       <Space direction="vertical" style={{ width: '100%' }}>
         {error && <Alert type="error" showIcon message={error} />}
-        {!payment && <RefSelect path="/master/vendors" params={{ status: 'ACTIVE' }} aria-label="Vendor" placeholder="Vendor" value={vendorId} onChange={(v) => { setVendorId(v); setAmounts({}); }} />}
+        {!payment && <RefSelect path="/master/vendors" params={{ status: 'ACTIVE' }} aria-label="Vendor" placeholder="Vendor" value={vendorId} onChange={(v) => { setVendorId(v); setAmounts({}); setHead((h) => ({ ...h, lcId: null })); }} />}
+        {vendorId && <LcSelect vendorId={vendorId} statuses={['OPEN']} value={head.lcId} onChange={(lcId) => setHead({ ...head, lcId })} />}
+        {head.lcId && <Typography.Text type="secondary">Paid under the LC: the bank already paid the vendor, so the payment clears LC retirement clearing instead of the bank (never more than the LC's retired amount not yet settled).</Typography.Text>}
         <Space wrap>
           <DatePicker aria-label="Payment date" format="DD-MM-YYYY" value={dayjs(head.paymentDate)} onChange={(d) => d && setHead({ ...head, paymentDate: toBusinessDate(d) })} />
           <Input aria-label="Reference" placeholder="Cheque / transfer no." value={head.reference} onChange={(e) => setHead({ ...head, reference: e.target.value })} style={{ width: 200 }} />
@@ -231,6 +236,7 @@ function PaymentDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
             <Descriptions.Item label="Status"><StatusTag status={p.status} /></Descriptions.Item>
             <Descriptions.Item label="Payment date">{formatDate(p.paymentDate)}</Descriptions.Item>
             <Descriptions.Item label="Reference">{p.reference ?? '—'}</Descriptions.Item>
+            {p.lcDocNo && <Descriptions.Item label="Letter of credit" span={2}>{p.lcDocNo}: settles the bank's retirement (credits LC retirement clearing, not the bank)</Descriptions.Item>}
             <Descriptions.Item label="Settles">{p.currency} {formatDecimal(p.foreignAmount)}</Descriptions.Item>
             <Descriptions.Item label="Gross PKR">{formatDecimal(p.pkrPaid)}</Descriptions.Item>
             <Descriptions.Item label="WHT">

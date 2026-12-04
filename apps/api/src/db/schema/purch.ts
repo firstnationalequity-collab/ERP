@@ -1,6 +1,6 @@
 // Drizzle description of the `purch` schema. Source of truth: src/db/migrations/0023_procurement_pr_po.sql, 0025, 0027 (GRN), 0029 (landed cost), 0030 (landed-cost currency, corrections, reversal), 0031 (vendor invoices, payments; PKR-only charge types), 0032 (reversals, WHT base, debit notes).
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { DebitNoteReason, DebitNoteStatus, WhtBase, VendorInvoiceStatus, VendorInvoiceType, VendorPaymentStatus, GrnStatus, LandedCostBasis, LandedCostStatus, LandedCostTaxRole, Incoterm, PurchaseOrderStatus, PurchaseOrderType, PurchaseRequisitionStatus } from '@albert/shared';
+import type { LcPostingKind, LcPostingStatus, LcStatus, DebitNoteReason, DebitNoteStatus, WhtBase, VendorInvoiceStatus, VendorInvoiceType, VendorPaymentStatus, GrnStatus, LandedCostBasis, LandedCostStatus, LandedCostTaxRole, Incoterm, PurchaseOrderStatus, PurchaseOrderType, PurchaseRequisitionStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const purch = pgSchema('purch');
@@ -151,6 +151,8 @@ export const landedCosts = purch.table('landed_costs', {
   exchangeRateDate: date('exchange_rate_date', { mode: 'string' }).notNull(),
   correctionOf: bigintString('correction_of'),
   correctionReason: text('correction_reason'),
+  /** 0090: the letter of credit the charge was paid under. */
+  lcId: bigintString('lc_id'),
   basis: text('basis').$type<LandedCostBasis>(),
   vendorId: bigintString('vendor_id'),
   reference: text('reference'),
@@ -263,6 +265,8 @@ export const vendorPayments = purch.table('vendor_payments', {
   whtBasePkr: numeric('wht_base_pkr', { precision: 18, scale: 2 }),
   netPaid: numeric('net_paid', { precision: 18, scale: 2 }).notNull(),
   payeeIsFiler: boolean('payee_is_filer'),
+  /** 0090: paid through this LC's retirement (credits LC retirement clearing instead of the bank). */
+  lcId: bigintString('lc_id'),
   payeeFilerCheckedOn: date('payee_filer_checked_on', { mode: 'string' }),
   carryingPkr: numeric('carrying_pkr', { precision: 18, scale: 2 }),
   exchangeDiffPkr: numeric('exchange_diff_pkr', { precision: 18, scale: 2 }),
@@ -341,5 +345,43 @@ export const debitNoteLines = purch.table('debit_note_lines', {
   movementId: bigintString('movement_id'),
   stockValuePkr: numeric('stock_value_pkr', { precision: 18, scale: 2 }),
   priceVariancePkr: numeric('price_variance_pkr', { precision: 18, scale: 2 }),
+  ...auditColumns(),
+});
+
+// 0090 (owner 2026-12-04, PRC-05): letters of credit and their postings from the bank advice.
+export const lettersOfCredit = purch.table('letters_of_credit', {
+  id: identityId(),
+  companyId: companyId(),
+  docNo: text('doc_no').notNull(),
+  lcNo: text('lc_no').notNull(),
+  bankName: text('bank_name').notNull(),
+  vendorId: bigintString('vendor_id').notNull(),
+  poId: bigintString('po_id'),
+  currency: text('currency').notNull(),
+  lcAmount: numeric('lc_amount', { precision: 18, scale: 2 }).notNull(),
+  issueDate: date('issue_date', { mode: 'string' }).notNull(),
+  expiryDate: date('expiry_date', { mode: 'string' }).notNull(),
+  notes: text('notes'),
+  status: text('status').$type<LcStatus>().notNull(),
+  ...auditColumns(),
+});
+
+export const lcPostings = purch.table('lc_postings', {
+  id: identityId(),
+  companyId: companyId(),
+  lcId: bigintString('lc_id').notNull(),
+  kind: text('kind').$type<LcPostingKind>().notNull(),
+  postingDate: date('posting_date', { mode: 'string' }).notNull(),
+  amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+  marginApplied: numeric('margin_applied', { precision: 18, scale: 2 }).notNull(),
+  foreignAmount: numeric('foreign_amount', { precision: 18, scale: 2 }),
+  reference: text('reference').notNull(),
+  notes: text('notes'),
+  journalId: bigintString('journal_id').notNull(),
+  status: text('status').$type<LcPostingStatus>().notNull(),
+  reversedBy: bigintString('reversed_by'),
+  reversedAt: tstz('reversed_at'),
+  reversalDate: date('reversal_date', { mode: 'string' }),
+  reversalReason: text('reversal_reason'),
   ...auditColumns(),
 });

@@ -27,6 +27,7 @@ import { ReasonModal } from '../../components/ReasonModal';
 import { ESignModal } from '../../components/ESignModal';
 import { RefSelect } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
+import { LcSelect } from './LettersOfCreditPage';
 import { companyToday, formatDate, formatDecimal, toBusinessDate } from '../../lib/format';
 
 export const landedKey = ['purch', 'landed-costs'];
@@ -236,6 +237,7 @@ export function LandedCostEditor({ grn, charge, onClose, onSaved }: { grn: GrnDt
     vendorId: charge?.vendorId ?? undefined,
     reference: charge?.reference ?? '',
     notes: charge?.notes ?? '',
+    lcId: charge?.lcId ?? null,
   });
   const [inputs, setInputs] = useState<Record<string, string>>(() =>
     Object.fromEntries((charge?.inputs ?? []).map((i) => [i.poLineId, i.gdAmount ?? i.weightKg ?? ''])),
@@ -259,6 +261,7 @@ export function LandedCostEditor({ grn, charge, onClose, onSaved }: { grn: GrnDt
       vendorId: v.vendorId ?? null,
       reference: v.reference || null,
       notes: v.notes || null,
+      lcId: v.lcId,
       inputs:
         basis === 'GD_AMOUNTS' || basis === 'WEIGHT'
           ? poLines
@@ -316,6 +319,7 @@ export function LandedCostEditor({ grn, charge, onClose, onSaved }: { grn: GrnDt
           )}
         </Space>
         <RefSelect path="/master/vendors" aria-label="Billed by" placeholder="Billed by (customs, forwarder, clearing agent)" value={v.vendorId} onChange={(id) => setV({ ...v, vendorId: id })} />
+        <LcSelect statuses={['OPEN', 'CLOSED']} value={v.lcId} onChange={(lcId) => setV({ ...v, lcId })} />
         <Input aria-label="Reference" placeholder="GD / bill number" value={v.reference} onChange={(e) => setV({ ...v, reference: e.target.value })} />
         {(basis === 'GD_AMOUNTS' || basis === 'WEIGHT') && (
           <Table
@@ -442,6 +446,7 @@ export function LandedCostDrawer({ id, onClose, onChanged }: { id: string; onClo
             <Descriptions.Item label="When">{c.withGrn ? 'With the GRN: into the receipt cost' : 'Later bill'}</Descriptions.Item>
             <Descriptions.Item label="Billed by">{c.vendorName ?? '—'}</Descriptions.Item>
             <Descriptions.Item label="Reference">{c.reference ?? '—'}</Descriptions.Item>
+            <Descriptions.Item label="Letter of credit">{c.lcDocNo ?? '—'}</Descriptions.Item>
             <Descriptions.Item label="Posted">{c.postedByName ? `${formatDate(c.postingDate)} by ${c.postedByName} · journal ${c.journalDocNo ?? '—'}` : '—'}</Descriptions.Item>
             {c.notes && <Descriptions.Item label="Notes" span={2}>{c.notes}</Descriptions.Item>}
           </Descriptions>
