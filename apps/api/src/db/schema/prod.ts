@@ -101,6 +101,25 @@ export const batchStages = prod.table('batch_stages', {
   ...auditColumns(),
 });
 
+// 0093: printed packaging reconciliation of a batch (append-only; the newest row per item counts).
+export const packagingReconciliations = prod.table('packaging_reconciliations', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  itemId: bigintString('item_id').notNull(),
+  issuedQty: numeric('issued_qty', { precision: 18, scale: 4 }).notNull(),
+  returnedQty: numeric('returned_qty', { precision: 18, scale: 4 }).notNull(),
+  usedQty: numeric('used_qty', { precision: 18, scale: 4 }).notNull(),
+  destroyedQty: numeric('destroyed_qty', { precision: 18, scale: 4 }).notNull(),
+  differenceQty: numeric('difference_qty', { precision: 18, scale: 4 }).notNull(),
+  tolerancePct: numeric('tolerance_pct', { precision: 9, scale: 4 }).notNull(),
+  withinTolerance: boolean('within_tolerance').notNull(),
+  deviationId: bigintString('deviation_id'),
+  notes: text('notes'),
+  esignId: bigintString('esign_id').notNull(),
+  ...auditColumns(),
+});
+
 // 0092: IPC results entered at stage sign-off (append-only, limits copied from the check).
 export const ipcResults = prod.table('ipc_results', {
   id: identityId(),

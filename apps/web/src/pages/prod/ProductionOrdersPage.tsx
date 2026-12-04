@@ -25,6 +25,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { ReasonModal } from '../../components/ReasonModal';
 import { IssuesPanel } from './IssuesPanel';
 import { StagesPanel } from './StagesPanel';
+import { PackagingPanel } from './PackagingPanel';
 import { OutputPanel } from './OutputPanel';
 import { ClosePanel } from './ClosePanel';
 import { BatchRecordPanel } from './BatchRecordPanel';
@@ -261,6 +262,7 @@ function OrderDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose()
           />
           {o.status !== 'PLANNED' && o.status !== 'CANCELLED' && <IssuesPanel order={o} onChanged={reload} />}
           {o.status !== 'PLANNED' && o.status !== 'CANCELLED' && <StagesPanel order={o} />}
+          {o.status !== 'PLANNED' && o.status !== 'RELEASED' && o.status !== 'CANCELLED' && <PackagingPanel order={o} />}
           {o.status !== 'PLANNED' && o.status !== 'RELEASED' && o.status !== 'CANCELLED' && <OutputPanel order={o} onChanged={reload} />}
           {o.status !== 'PLANNED' && o.status !== 'RELEASED' && o.status !== 'CANCELLED' && <ClosePanel order={o} onChanged={reload} />}
           <BatchRecordPanel key={o.id} orderId={o.id} />

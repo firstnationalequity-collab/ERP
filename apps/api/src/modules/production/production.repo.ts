@@ -6,6 +6,7 @@ import {
   batchCloses,
   batchStages,
   ipcResults,
+  packagingReconciliations,
   lineClearances,
   materialIssues,
   productionOrderLots,
@@ -182,6 +183,15 @@ export type LineClearanceRow = typeof lineClearances.$inferSelect;
 
 export async function insertBatchStages(tx: Tx, rows: (typeof batchStages.$inferInsert)[]): Promise<BatchStageRow[]> {
   return rows.length === 0 ? [] : tx.insert(batchStages).values(rows).returning();
+}
+
+export type PackagingReconciliationRow = typeof packagingReconciliations.$inferSelect;
+/** Packaging reconciliations of a batch (0093), oldest first (the newest row per item counts). */
+export async function packagingReconciliationsOf(q: Queryable, orderId: string): Promise<PackagingReconciliationRow[]> {
+  return q.select().from(packagingReconciliations).where(eq(packagingReconciliations.orderId, orderId)).orderBy(asc(packagingReconciliations.id));
+}
+export async function insertPackagingReconciliation(tx: Tx, v: typeof packagingReconciliations.$inferInsert): Promise<void> {
+  await tx.insert(packagingReconciliations).values(v);
 }
 
 export type IpcResultRow = typeof ipcResults.$inferSelect;

@@ -160,6 +160,8 @@ const itemFields = {
   shelfLifeMonths: z.number().int().min(1).max(120).nullable().optional(),
   retestDays: days.nullable().optional(),
   isControlled: z.boolean().optional(),
+  /** PM items only (owner 2026-12-04, PRD-06; 0093): printed packaging (labels, cartons, leaflets), reconciled per batch. */
+  isPrinted: z.boolean().optional(),
   storageZone: z.enum(StorageZone).optional(),
   /** Default by type (qcRequiredDefault). After DRAFT a change needs a QA countersign (owner 2026-11-25; 0028). */
   qcRequired: z.boolean().optional(),
@@ -172,13 +174,14 @@ export const CreateItemRequest = z
   .strict()
   .refine(retestWithinShelfLife, { message: 'Retest period cannot exceed shelf life', path: ['retestDays'] })
   .refine((v) => v.shelfLifeMonths == null || v.type === 'FG', { message: 'Shelf life in months is for FG items', path: ['shelfLifeMonths'] })
-  .refine((v) => v.shelfLifeDays == null || v.type !== 'FG', { message: "An FG item's shelf life is in months", path: ['shelfLifeDays'] });
+  .refine((v) => v.shelfLifeDays == null || v.type !== 'FG', { message: "An FG item's shelf life is in months", path: ['shelfLifeDays'] })
+  .refine((v) => !v.isPrinted || v.type === 'PM', { message: 'Only packaging material (PM) is printed', path: ['isPrinted'] });
 export type CreateItemRequest = z.infer<typeof CreateItemRequest>;
 /**
  * Fields of a GMP item whose change after DRAFT needs a countersign by a holder of master.item.approve who is
  * not the editor (owner decision 18-11-2026; DB guard 0011). Name, category and tax code stay free.
  */
-export const GmpItemSensitiveFields = ['shelfLifeDays', 'shelfLifeMonths', 'retestDays', 'storageZone', 'isControlled'] as const;
+export const GmpItemSensitiveFields = ['shelfLifeDays', 'shelfLifeMonths', 'retestDays', 'storageZone', 'isControlled', 'isPrinted'] as const;
 /** Owner 2026-11-25 (answer 4): qc_required of ANY item type, after DRAFT, needs the same QA countersign (0028). */
 export const QcItemSensitiveFields = ['qcRequired'] as const;
 export const UpdateItemRequest = z
@@ -198,6 +201,8 @@ export interface ItemDto extends Stamped {
   shelfLifeMonths: number | null;
   retestDays: number | null;
   isControlled: boolean;
+  /** PM only: printed packaging, reconciled per batch (0093). */
+  isPrinted: boolean;
   storageZone: StorageZone;
   /** False: GRN lots are created APPROVED, no QC sample request (owner 2026-11-25). */
   qcRequired: boolean;

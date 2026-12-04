@@ -119,6 +119,9 @@ export async function updateItem(auth: AuthContext, id: string, input: UpdateIte
     if (item.type === 'FG' && changes.shelfLifeDays != null) {
       throw new AppError('VALIDATION_FAILED', "An FG item's shelf life is in months", { field: 'shelfLifeDays' });
     }
+    if (item.type !== 'PM' && changes.isPrinted) {
+      throw new AppError('VALIDATION_FAILED', 'Only packaging material (PM) is printed', { field: 'isPrinted' });
+    }
     if (item.type !== 'FG' && changes.shelfLifeMonths != null) {
       throw new AppError('VALIDATION_FAILED', 'Shelf life in months is for FG items', { field: 'shelfLifeMonths' });
     }
