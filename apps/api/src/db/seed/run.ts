@@ -54,6 +54,8 @@ export const DEFAULT_SERIES = [
   { docType: 'SJ', name: 'System journal', prefix: 'SJ', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'STOCK_ADJUSTMENT', name: 'Stock adjustment', prefix: 'SA', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'CYCLE_COUNT', name: 'Cycle count sheet', prefix: 'CC', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  // Owner 2026-12-04 (PRC-05, 0090): letters of credit, e.g. LOC-2627-00001 (not LC: landed-cost charges use LC).
+  { docType: 'LETTER_OF_CREDIT', name: 'Letter of credit', prefix: 'LOC', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
 ] as const;
 
 /**

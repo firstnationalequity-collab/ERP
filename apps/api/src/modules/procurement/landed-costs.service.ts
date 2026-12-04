@@ -61,6 +61,7 @@ import * as repo from './landed-costs.repo';
 import { poLinesOf } from './procurement.repo';
 import { userNames } from '../../core/access/access.service';
 import { invoicedOnCharges } from './invoices.repo';
+import { lcDocNos, lcForUse } from './lcs.service';
 
 /** Foreign amount POSTED vendor invoices billed on a charge (task 5). */
 async function invoicedOn(q: Queryable, chargeId: string): Promise<Decimal> {
@@ -269,6 +270,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.LandedCostRow[
     repo.correctionsOf(q, ids),
     repo.docNosOf(q, rows.flatMap((r) => (r.correctionOf ? [r.correctionOf] : []))),
   ]);
+  const lcs = await lcDocNos(q, companyId, rows.flatMap((r) => (r.lcId ? [r.lcId] : [])));
   const [poLines, grnLines, lots] = await Promise.all([
     poLinesOf(q, [...new Set([...grnById.values()].map((g) => g.poId))]),
     grnRepo.grnLinesOf(q, [...grnById.keys()]),
@@ -286,6 +288,8 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.LandedCostRow[
     return {
       id: r.id,
       docNo: r.docNo,
+      lcId: r.lcId,
+      lcDocNo: r.lcId ? (lcs.get(r.lcId) ?? null) : null,
       grnId: r.grnId,
       grnDocNo: g?.docNo ?? '',
       grnStatus: g?.status ?? '',
@@ -396,6 +400,14 @@ async function prepare(
     });
   }
   if (input.vendorId) await assertPurchVendor(q, auth.companyId, input.vendorId);
+  // 0090 (owner 2026-12-04): the charge may name the LC it was paid under (the DB re-checks).
+  if (input.lcId) {
+    const lc = (await lcForUse(q, auth.companyId, input.lcId)).row;
+    if (lc.status !== 'OPEN' && lc.status !== 'CLOSED') {
+      throw new AppError('INVALID_TRANSITION', `LC ${lc.docNo} is ${lc.status}; a charge names an OPEN or CLOSED LC`, { field: 'lcId' });
+    }
+    if (lc.poId && lc.poId !== grn.poId) throw new AppError('LC_MISMATCH', `LC ${lc.docNo} is for another PO than GRN ${grn.docNo}'s`, { field: 'lcId' });
+  }
   assertCurrencyAllowed(type, input.currency, null);
   const conversion = await convert(q, auth.companyId, input.currency, input.amount, input.chargeDate);
 
@@ -446,6 +458,7 @@ async function prepare(
       ...conversion,
       basis,
       vendorId: input.vendorId ?? null,
+      lcId: input.lcId ?? null,
       reference: input.reference?.trim() || null,
       notes: input.notes?.trim() || null,
     },
@@ -625,6 +638,7 @@ export async function createLandedCostCorrection(auth: AuthContext, originalId: 
       ...conversion,
       basis: original.basis,
       vendorId: original.vendorId,
+      lcId: original.lcId,
       reference: input.reference?.trim() || null,
       notes: null,
       correctionOf: original.id,

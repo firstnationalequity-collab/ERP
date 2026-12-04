@@ -143,6 +143,8 @@ export const Permissions = {
   'fin.rate.manage': action('Maintain daily exchange rates (Finance Manager; owner 2026-11-25, Q4)'),
   'fin.cost_rate.manage': action('Maintain dated cost rates per production line: machine-hour, labour-hour, overhead % (Finance Manager; M6, 0059)'),
   'fin.inventory_account.map': action('Map an item category to its inventory control account; a remap posts the reclassification, with an e-signature (Finance Manager; 0074)'),
+  'fin.lc.manage': action('Letters of credit: record and open LCs, post margin deposits, bank charges, retirements and margin refunds from the bank advice (Accountant; owner 2026-12-04, 0090)'),
+  'fin.lc.reverse': action('Reverse a posted LC posting, with an e-signature (Finance Manager; 0090)'),
   'fin.costing.view': view('Batch cost and margin'),
   'fin.report.view': view('Financial statements and ledgers'),
 

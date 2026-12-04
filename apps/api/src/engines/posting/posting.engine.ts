@@ -91,6 +91,11 @@ export const JournalPostingKeys: Readonly<Partial<Record<PostingEvent, Permissio
   TOLL_BATCH_COST: 'prod.batch.approve_close',
   // Core enhancement 1 (owner 03-12-2026; 0074): the Finance Manager's remap of a category's inventory account.
   INVENTORY_RECLASS: 'fin.inventory_account.map',
+  // Owner 2026-12-04 (PRC-05, 0090): the Accountant posts LC advices; a Finance Manager reverses them.
+  LC_MARGIN_DEPOSIT: 'fin.lc.manage',
+  LC_BANK_CHARGES: 'fin.lc.manage',
+  LC_RETIREMENT: 'fin.lc.manage',
+  LC_MARGIN_REFUND: 'fin.lc.manage',
 };
 
 /**
@@ -120,6 +125,10 @@ export const JournalReversalKeys: Readonly<Partial<Record<PostingEvent, Permissi
   VENDOR_PAYMENT: 'fin.payment.reverse',
   // Owner 2026-11-27: a Finance Manager reverses posted debit notes.
   VENDOR_DEBIT_NOTE: 'fin.debit_note.reverse',
+  LC_MARGIN_DEPOSIT: 'fin.lc.reverse',
+  LC_BANK_CHARGES: 'fin.lc.reverse',
+  LC_RETIREMENT: 'fin.lc.reverse',
+  LC_MARGIN_REFUND: 'fin.lc.reverse',
 };
 
 /**

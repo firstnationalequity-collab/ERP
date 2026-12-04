@@ -92,6 +92,8 @@ const chargeFields = {
   basis: z.enum(LandedCostBasis).nullable().optional(),
   /** Who bills it (customs, forwarder, clearing agent): put on the clearing line. */
   vendorId: id.nullable().optional(),
+  /** 0090: the letter of credit the charge was paid under (OPEN or CLOSED; of this GRN's PO when the LC names one). */
+  lcId: id.nullable().optional(),
   reference: optText(60),
   notes: optText(1000),
   inputs: z.array(chargeInput).max(999).default([]),
@@ -149,6 +151,8 @@ export interface LandedCostAllocationDto {
 export interface LandedCostDto {
   id: string;
   docNo: string;
+  lcId: string | null;
+  lcDocNo: string | null;
   grnId: string;
   grnDocNo: string;
   grnStatus: string;

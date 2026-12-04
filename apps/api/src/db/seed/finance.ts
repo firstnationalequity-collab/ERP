@@ -30,6 +30,9 @@ export const PLACEHOLDER_ACCOUNTS: readonly AccountSeed[] = [
   { code: '1230', name: 'Input sales tax', type: 'ASSET', parent: '1200' },
   // Owner Q21 (2026-11-19): income tax collected at import is not cost; it goes to an advance tax account (0029).
   { code: '1240', name: 'Advance income tax (collected at import)', type: 'ASSET', parent: '1200' },
+  // Owner 2026-12-04 (PRC-05, 0090): letters of credit. Placeholders: Finance to confirm.
+  { code: '1250', name: 'LC margin deposits (Finance to confirm)', type: 'ASSET', parent: '1200' },
+  { code: '1260', name: 'LC retirement clearing (Finance to confirm)', type: 'ASSET', parent: '1200' },
   { code: '1300', name: 'Stock in trade', type: 'ASSET', parent: '1000', header: true },
   { code: '1310', name: 'Stock - all item categories', type: 'ASSET', parent: '1300' },
   // Core enhancement 1 (owner 03-12-2026; 0074): placeholder control accounts Finance maps item categories to.
@@ -72,6 +75,7 @@ export const PLACEHOLDER_ACCOUNTS: readonly AccountSeed[] = [
   { code: '6300', name: 'Exchange gain / loss (Finance to confirm)', type: 'EXPENSE', parent: '6000' },
   // Owner 2026-11-27: QC samples taken out of stock (SAMPLE_ISSUE, event QC_SAMPLE; 0035). Placeholder: Finance to confirm.
   { code: '6400', name: 'QC sample expense (Finance to confirm)', type: 'EXPENSE', parent: '6000' },
+  { code: '6500', name: 'LC bank charges (Finance to confirm)', type: 'EXPENSE', parent: '6000' },
 ];
 
 /** Default account per role (rules with no item category). Finance adds per-category rules, e.g. INVENTORY by category. */
@@ -102,6 +106,9 @@ export const PLACEHOLDER_ROLE_ACCOUNTS: Readonly<Record<AccountRole, string>> = 
   QC_SAMPLE_EXPENSE: '6400',
   PRODUCTION_VARIANCE: '5500',
   TOLL_MANUFACTURING_COST: '5600',
+  LC_MARGIN: '1250',
+  LC_BANK_CHARGES: '6500',
+  LC_RETIREMENT_CLEARING: '1260',
 };
 
 /**

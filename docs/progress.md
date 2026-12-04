@@ -39,6 +39,11 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 - [x] 3. Multi-level payment approval (0076): AP Officer creates / submits; CFO → Director → Managing Director (new roles), three people, none the creator; chain fixed in code (`RequiredApprovalChains`, APPROVAL_CHAIN_FIXED) and re-checked by the DB; Finance Manager off payment approval; seed swaps the old FM default. Test helper `test/payment-approvals.ts`.
 - [x] 4. Stock adjustments + cycle counting (0078, `modules/inventory`, `/api/v1/inv`): reason codes, value bands (≤ 100,000 FM + QA; above, CFO after them), posted by the last approver (movements + STOCK_ADJUSTMENT journal); count sheets by location / ABC class, blind count, variance → COUNT_VARIANCE proposal → approval → posting closes the count; Warehouse menu; adjustment preview in My approvals.
 - [x] 4b. Owner corrections 04-12 (0089): count sheets list ALL lots with stock, any status, and never change a status (a REJECTED lot's variance is recorded, not adjusted); the QA Manager step joins stock adjustments only for GMP item types (rule set STOCK_ADJUSTMENT_GMP via `startApproval({ withRulesOf })`, DB GMP_APPROVAL_REQUIRED). Core 2–4 defaults owner-confirmed.
+
+**Core items 04-12** (owner-approved; posting / stock engines; migrations from 0089 up; demo `docs/demo/M10-core-finance.md`):
+- [x] LC postings (PRC-05, 0090): Procurement → Letters of credit; margin deposit, bank charges, retirement, margin refund with journals (accounts 1250 / 1260 / 6500, Finance to confirm); vendor payment through the LC credits LC retirement clearing; landed cost names the LC; FM reverses with e-signature.
+- [ ] Fixed assets (FIN-06). - [ ] IPC results against limits (PRD-05). - [ ] Printed packaging reconciliation (PRD-06).
+
 - [ ] 5. Budget check on requisitions (PRC-04) and the review of Codex PRs #9 / #10: **wait until PR #9 is merged** (owner 04-12). PRs #9 / #10 use migrations 0078–0088 on their branches; ours start at 0089.
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
