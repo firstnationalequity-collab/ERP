@@ -10,7 +10,9 @@ import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { companyToday } from '../../../core/dates';
+import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
+import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -89,7 +91,7 @@ async function spareItem(code: string): Promise<string> {
 /** PO (approved) → GRN (posted) of a spare: lot APPROVED, no QC. */
 async function received(qty: string, unitPrice: string, opts: { vendorId?: string; currency?: string; charges?: object[] } = {}) {
   const imp = opts.currency && opts.currency !== 'PKR';
-  const po = await call('buyer', 'post', '/purch/pos', {
+  const po = await orderAgainstRequisition(app, tokens.buyer!, {
     poDate: PO_DATE,
     vendorId: opts.vendorId ?? ids.vendor,
     poType: imp ? 'IMPORT' : 'LOCAL',
@@ -104,7 +106,7 @@ async function received(qty: string, unitPrice: string, opts: { vendorId?: strin
     [po.body.id],
   );
   expect((await call('pm', 'post', `/core/approvals/${rows[0]!.id}/approve`, sign('APPROVED'))).status).toBe(200);
-  const grn = await call('store', 'post', '/purch/grns', {
+  const grn = await createGrnThroughGate(app, tokens.store!, {
     poId: po.body.id,
     grnDate: GRN_DATE,
     locationId: ids.loc,
