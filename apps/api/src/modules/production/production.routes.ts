@@ -109,7 +109,7 @@ r.get('/orders/:id/outputs', VIEW, asyncHandler(async (req, res) => { res.json(a
 r.post('/orders/:id/outputs', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
   res.status(201).json(await outputs.recordOutput(authOf(req), idOf(req), RecordOutputRequest.parse(req.body), requestMeta(req)));
 }));
-// Printed packaging reconciliation (owner 2026-12-04, PRD-06; 0093).
+// Printed packaging reconciliation (owner 2026-12-04, PRD-06; 0098).
 r.get('/orders/:id/packaging', VIEW, asyncHandler(async (req, res) => { res.json(await packaging.batchPackaging(authOf(req), idOf(req))); }));
 r.post('/orders/:id/packaging', requirePermission('prod.stage.sign'), once, asyncHandler(async (req, res) => {
   res.status(201).json(await packaging.reconcilePackaging(authOf(req), idOf(req), ReconcilePackagingRequest.parse(req.body), requestMeta(req)));

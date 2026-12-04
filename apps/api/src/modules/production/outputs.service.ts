@@ -231,7 +231,7 @@ async function lockOutputToCheck(tx: Tx, auth: AuthContext, orderId: string, out
     if (unverified > 0) {
       throw new AppError('DISPENSING_NOT_VERIFIED', `${unverified} material issue(s) of batch ${order.batchNo} wait for the dispensing checker; verify them first`, { unverified });
     }
-    // Owner 2026-12-04 (PRD-06; 0093): printed packaging reconciled before the output is verified.
+    // Owner 2026-12-04 (PRD-06; 0098): printed packaging reconciled before the output is verified.
     await assertPackagingReconciled(tx, auth.companyId, order);
   }
   return { order, out };

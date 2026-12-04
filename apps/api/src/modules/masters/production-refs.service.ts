@@ -122,7 +122,7 @@ export async function productionItemNames(
   return new Map(rows.map((r) => [r.id, { code: r.code, name: r.name, uomCode: r.uomCode }]));
 }
 
-/** The printed PM items among these ids (0093). */
+/** The printed PM items among these ids (0098). */
 export async function productionPrintedItemIds(q: Queryable, companyId: string, itemIds: string[]): Promise<Set<string>> {
   if (itemIds.length === 0) return new Set();
   const rows = await q

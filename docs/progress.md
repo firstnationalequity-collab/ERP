@@ -44,9 +44,9 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 - [x] LC postings (PRC-05, 0090): Procurement → Letters of credit; margin deposit, bank charges, retirement, margin refund with journals (accounts 1250 / 1260 / 6500, Finance to confirm); vendor payment through the LC credits LC retirement clearing; landed cost names the LC; FM reverses with e-signature.
 - [x] Fixed assets (FIN-06, 0091): Finance → Fixed assets (register, capitalise, monthly run idempotent per month, FM reversal / disposal with e-signature), categories with own accounts (engine resolves by asset category), register + schedule reports, balance sheet by category.
 - [x] IPC results against limits (PRD-05, 0092): checks with limits per formula stage (Stages editor, locked once approved, copied to new versions); one result per check at stage sign-off, out-of-limit flagged, signed only naming an OPEN deviation of the batch; DB re-check at commit.
-- [x] Printed packaging reconciliation (PRD-06, 0093): printed flag on PM items (QA countersign); per printed line issued = used + destroyed + returned within `prod.packaging.tolerance_pct` (default 0), else an OPEN deviation; output verification waits for it (PACKAGING_NOT_RECONCILED); Production order → Printed packaging reconciliation.
+- [x] Printed packaging reconciliation (PRD-06, 0098): printed flag on PM items (QA countersign); per printed line issued = used + destroyed + returned within `prod.packaging.tolerance_pct` (default 0), else an OPEN deviation; output verification waits for it (PACKAGING_NOT_RECONCILED); Production order → Printed packaging reconciliation.
 
-- [ ] 5. Budget check on requisitions (PRC-04) and the review of Codex PRs #9 / #10: **wait until PR #9 is merged** (owner 04-12). PRs #9 / #10 use migrations 0078–0088 on their branches; ours start at 0089.
+- [ ] 5. Budget check on requisitions (PRC-04) and the review of Codex PR #10: waited for PR #9 (owner 04-12). PR #9 was merged to main 04-12 (bf6b2bb, migrations 0093–0097 codex_*); our printed packaging migration moved 0093 → 0098 to avoid the clash. Not started: next chat, on the owner's word. Next free migration: 0099.
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
 

@@ -186,7 +186,7 @@ export async function insertBatchStages(tx: Tx, rows: (typeof batchStages.$infer
 }
 
 export type PackagingReconciliationRow = typeof packagingReconciliations.$inferSelect;
-/** Packaging reconciliations of a batch (0093), oldest first (the newest row per item counts). */
+/** Packaging reconciliations of a batch (0098), oldest first (the newest row per item counts). */
 export async function packagingReconciliationsOf(q: Queryable, orderId: string): Promise<PackagingReconciliationRow[]> {
   return q.select().from(packagingReconciliations).where(eq(packagingReconciliations.orderId, orderId)).orderBy(asc(packagingReconciliations.id));
 }

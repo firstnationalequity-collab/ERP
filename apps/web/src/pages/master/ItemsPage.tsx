@@ -30,7 +30,7 @@ const commonFields: FieldDef[] = [
   { name: 'storageZone', label: 'Storage condition', kind: 'select', options: enumOptions(StorageZone) },
   ...storageRangeFields,
   { name: 'isControlled', label: 'Controlled substance', kind: 'switch' },
-  // Owner 2026-12-04 (PRD-06; 0093): printed PM is reconciled per batch.
+  // Owner 2026-12-04 (PRD-06; 0098): printed PM is reconciled per batch.
   { name: 'isPrinted', label: 'Printed packaging (PM only; reconciled per batch)', kind: 'switch' },
 ];
 

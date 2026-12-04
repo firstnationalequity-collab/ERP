@@ -1,4 +1,4 @@
-// Printed packaging reconciliation (owner 2026-12-04, PRD-06; 0093): for each printed PM item of the batch, issued =
+// Printed packaging reconciliation (owner 2026-12-04, PRD-06; 0098): for each printed PM item of the batch, issued =
 // used + destroyed + returned within the tolerance (setting prod.packaging.tolerance_pct); outside it an OPEN deviation
 // of the batch is named. The checker verifies the output only once every printed item issued is reconciled.
 import { useState } from 'react';

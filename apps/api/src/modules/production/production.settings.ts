@@ -20,7 +20,7 @@ export const extraIssueDeviationPct = (q: Queryable, companyId: string) => getSe
 /**
  * Owner 2026-12-04 (PRD-06): printed packaging reconciles (issued = used + destroyed + returned) within this per cent
  * of the issued quantity; outside it an OPEN deviation of the batch is named. Default 0 (exact; agent default, PENDING
- * OWNER). Mirrored in the database by prod.packaging_tolerance_pct (0093).
+ * OWNER). Mirrored in the database by prod.packaging_tolerance_pct (0098).
  */
 export const PACKAGING_TOLERANCE_PCT = 'prod.packaging.tolerance_pct';
 registerSetting({

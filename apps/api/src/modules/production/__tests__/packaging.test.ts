@@ -1,4 +1,4 @@
-// Printed packaging reconciliation (owner 2026-12-04, PRD-06; 0093): for each printed PM line, issued = used +
+// Printed packaging reconciliation (owner 2026-12-04, PRD-06; 0098): for each printed PM line, issued = used +
 // destroyed + returned within prod.packaging.tolerance_pct of the issued quantity; outside it an OPEN deviation of the
 // batch is named; the output is verified only once every printed item issued is reconciled against its current issues
 // and returns. HTTP happy paths and every refusal; DB backstops with raw SQL.
@@ -191,7 +191,7 @@ afterAll(async () => {
   await client.end();
 });
 
-describe('printed flag on PM items (0093)', () => {
+describe('printed flag on PM items (0098)', () => {
   it('is for PM items only and, after DRAFT, changes only with the QA countersign', async () => {
     expect(CreateItemRequest.safeParse({ code: 'RM-X', name: 'Raw', type: 'RM', baseUomId: '1', categoryId: '1', isPrinted: true }).success).toBe(false);
     expect(CreateItemRequest.safeParse({ code: 'PM-X', name: 'Label', type: 'PM', baseUomId: '1', categoryId: '1', isPrinted: true }).success).toBe(true);
@@ -200,7 +200,7 @@ describe('printed flag on PM items (0093)', () => {
   });
 });
 
-describe('printed packaging reconciliation (0093)', () => {
+describe('printed packaging reconciliation (0098)', () => {
   it('tolerance arithmetic and the signed subject', () => {
     expect(withinTolerance('1000.0000', '10.0000', '1')).toBe(true);
     expect(withinTolerance('1000.0000', '-10.0001', '1')).toBe(false);

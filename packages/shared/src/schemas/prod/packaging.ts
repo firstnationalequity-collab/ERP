@@ -1,4 +1,4 @@
-// Printed packaging reconciliation (/api/v1/prod/orders/:id/packaging; owner 2026-12-04, PRD-06; 0093).
+// Printed packaging reconciliation (/api/v1/prod/orders/:id/packaging; owner 2026-12-04, PRD-06; 0098).
 // For each printed PM material line: issued = used + destroyed + returned, within prod.packaging.tolerance_pct of the
 // issued quantity; outside it an OPEN deviation of the batch is named. Quantities travel as decimal strings (rule 10).
 import { z } from 'zod';
