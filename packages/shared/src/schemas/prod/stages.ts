@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import type { BatchStageStatus, LineClearanceStatus } from '../../enums';
 import { ESignRequest } from '../core/esign';
-import { decimalString } from '../master/masters';
+import { decimalString, type IpcCheckDto } from '../master/masters';
 
 const id = z.string().regex(/^\d+$/, 'Invalid id');
 const hours = (label: string) => decimalString(14, 4, label);
@@ -30,6 +30,13 @@ export const SignStageRequest = z
     machineHours: hours('Machine hours'),
     labourHours: hours('Labour hours'),
     ipcNotes: z.string().trim().max(4000).nullable().optional(),
+    /** One result per IPC check of the stage (owner 2026-12-04, PRD-05; 0092). */
+    ipcResults: z
+      .array(z.object({ checkId: id, value: z.string().trim().regex(/^-?\d{1,14}(\.\d{1,4})?$/, 'IPC result: a number with up to 4 decimals') }).strict())
+      .max(20)
+      .default([]),
+    /** An OPEN deviation of the batch: required when a result is outside its limits. */
+    deviationId: id.nullable().optional(),
     signature: ESignRequest,
   })
   .strict();
@@ -50,6 +57,16 @@ export interface LineClearanceDto {
   rejectReason: string | null;
 }
 
+export interface IpcResultDto {
+  checkId: string;
+  name: string;
+  unit: string | null;
+  lowerLimit: string | null;
+  upperLimit: string | null;
+  value: string;
+  withinLimits: boolean;
+}
+
 export interface BatchStageDto {
   id: string;
   stageNo: number;
@@ -63,6 +80,11 @@ export interface BatchStageDto {
   machineHours: string | null;
   labourHours: string | null;
   ipcNotes: string | null;
+  /** The checks of the stage (from its formula stage) and, once signed, their results (0092). */
+  ipcChecks: IpcCheckDto[];
+  ipcResults: IpcResultDto[];
+  ipcDeviationId: string | null;
+  ipcDeviationDocNo: string | null;
   signedBy: string | null;
   signedByName: string | null;
   signedAt: string | null;

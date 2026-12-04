@@ -236,6 +236,20 @@ export const masterFormulaStages = master.table('master_formula_stages', {
   ...auditColumns(),
 });
 
+// 0092: IPC checks with numeric limits of a formula stage (edited while DRAFT).
+export const formulaStageIpcChecks = master.table('formula_stage_ipc_checks', {
+  id: identityId(),
+  companyId: companyId(),
+  formulaId: bigintString('formula_id').notNull(),
+  formulaStageId: bigintString('formula_stage_id').notNull(),
+  seq: integer('seq').notNull(),
+  name: text('name').notNull(),
+  unit: text('unit'),
+  lowerLimit: numeric('lower_limit', { precision: 18, scale: 4 }),
+  upperLimit: numeric('upper_limit', { precision: 18, scale: 4 }),
+  ...auditColumns(),
+});
+
 // 0056: production lines (rooms / lines a batch stage runs on).
 export const productionLines = master.table('production_lines', {
   id: identityId(),

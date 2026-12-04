@@ -539,6 +539,38 @@ export const SetFormulaLinesRequest = z.object({ lines: z.array(FormulaLineInput
 export type SetFormulaLinesRequest = z.infer<typeof SetFormulaLinesRequest>;
 
 /** Routing of a formula version (0056): stages 1..n in the order given; signed in that order on every batch. */
+const ipcLimit = z
+  .string()
+  .trim()
+  .regex(/^-?\d{1,14}(\.\d{1,4})?$/, 'Limit: a number with up to 4 decimals');
+/** An exact comparison key for a number with up to 4 decimals (no floats). */
+export const scaled4 = (v: string): bigint => {
+  const neg = v.startsWith('-');
+  const [i = '0', f = ''] = v.replace('-', '').split('.');
+  const n = BigInt(`${i}${f.padEnd(4, '0')}`);
+  return neg ? -n : n;
+};
+/** One in-process control check of a stage: numeric limits, inclusive (0092). */
+export const IpcCheckInput = z
+  .object({
+    name: z.string().trim().min(2, 'IPC check: at least 2 characters').max(100),
+    unit: z.string().trim().min(1).max(20).nullable().optional(),
+    lowerLimit: ipcLimit.nullable().optional(),
+    upperLimit: ipcLimit.nullable().optional(),
+  })
+  .strict()
+  .refine((c) => c.lowerLimit != null || c.upperLimit != null, 'IPC check: give a lower or an upper limit')
+  .refine((c) => c.lowerLimit == null || c.upperLimit == null || scaled4(c.lowerLimit) <= scaled4(c.upperLimit), 'IPC check: the lower limit is above the upper');
+export type IpcCheckInput = z.infer<typeof IpcCheckInput>;
+export interface IpcCheckDto {
+  id: string;
+  seq: number;
+  name: string;
+  unit: string | null;
+  lowerLimit: string | null;
+  upperLimit: string | null;
+}
+
 export const FormulaStageInput = z
   .object({
     name: z.string().trim().min(2, 'Stage name: at least 2 characters').max(100),
@@ -547,6 +579,8 @@ export const FormulaStageInput = z
     lineClearanceRequired: z.boolean().default(true),
     /** IPC notes must be entered when the stage is signed. */
     ipcRequired: z.boolean().default(false),
+    /** IPC checks with numeric limits (owner 2026-12-04, PRD-05; 0092): a result for each is entered at sign-off. */
+    ipcChecks: z.array(IpcCheckInput).max(20).default([]),
   })
   .strict();
 export type FormulaStageInput = z.infer<typeof FormulaStageInput>;
@@ -559,6 +593,7 @@ export interface FormulaStageDto {
   instructions: string | null;
   lineClearanceRequired: boolean;
   ipcRequired: boolean;
+  ipcChecks: IpcCheckDto[];
 }
 
 export interface FormulaLineDto {

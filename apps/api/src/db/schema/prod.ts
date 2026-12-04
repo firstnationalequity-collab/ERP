@@ -94,9 +94,26 @@ export const batchStages = prod.table('batch_stages', {
   machineHours: numeric('machine_hours', { precision: 18, scale: 4 }),
   labourHours: numeric('labour_hours', { precision: 18, scale: 4 }),
   ipcNotes: text('ipc_notes'),
+  ipcDeviationId: bigintString('ipc_deviation_id'),
   signedBy: bigintString('signed_by'),
   signedAt: tstz('signed_at'),
   signEsignId: bigintString('sign_esign_id'),
+  ...auditColumns(),
+});
+
+// 0092: IPC results entered at stage sign-off (append-only, limits copied from the check).
+export const ipcResults = prod.table('ipc_results', {
+  id: identityId(),
+  companyId: companyId(),
+  orderId: bigintString('order_id').notNull(),
+  batchStageId: bigintString('batch_stage_id').notNull(),
+  ipcCheckId: bigintString('ipc_check_id').notNull(),
+  name: text('name').notNull(),
+  unit: text('unit'),
+  lowerLimit: numeric('lower_limit', { precision: 18, scale: 4 }),
+  upperLimit: numeric('upper_limit', { precision: 18, scale: 4 }),
+  resultValue: numeric('result_value', { precision: 18, scale: 4 }).notNull(),
+  withinLimits: boolean('within_limits').notNull(),
   ...auditColumns(),
 });
 
