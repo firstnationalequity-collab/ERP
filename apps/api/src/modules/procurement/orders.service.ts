@@ -26,6 +26,7 @@ import { nextDocNo } from '../../core/settings/numbering.service';
 import { assertAvlApproved, assertPurchItems, assertPurchVendor, purchItems, purchVendors } from '../masters/purch-refs.service';
 import { rateOn } from '../finance/rates.service';
 import * as repo from './procurement.repo';
+import { assertPoRfq } from './rfqs.repo';
 import { userNames } from '../../core/access/access.service';
 import { allowBulkFgPurchase, allowPoWithoutPr } from './procurement.settings';
 // Cycle with requisitions.service (it creates POs): used only inside functions, never at module load.
@@ -389,4 +390,3 @@ export async function reopenPoAfterInvoiceReversal(tx: Tx, actor: Actor, poId: s
   await transition(tx, reopenMoves, { entityId: po.id, to: 'RECEIVED', actor, reason: `Invoice ${invoiceDocNo} reversed` });
   return true;
 }
-import { assertPoRfq } from './rfqs.repo';

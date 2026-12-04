@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentType } from 'react';
 import { Spin } from 'antd';
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { departmentReports } from '@albert/shared';
 import { useAuth } from './auth/AuthContext';
 import { LoginPage } from './auth/LoginPage';
 import { ChangePasswordPage } from './auth/ChangePasswordPage';
@@ -88,6 +89,7 @@ const DeviationsPage = page(qa, 'DeviationsPage');
 const BatchReleasePage = page(qa, 'BatchReleasePage');
 const TraceabilityPage = page(qa, 'TraceabilityPage');
 const DocumentTrackingPage = page(() => import('./pages/DocumentTrackingPage'), 'DocumentTrackingPage');
+const DepartmentReportsPage = page(() => import('./pages/DepartmentReportsPage'), 'DepartmentReportsPage');
 const LotSummaryPage = page(qa, 'LotSummaryPage');
 
 const pageLoading = (
@@ -154,6 +156,7 @@ export function App() {
         <Route path="/purch/ap-ageing" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><ApAgeingPage /></RequirePermission>} />
         <Route path="/quality/traceability" element={<RequirePermission anyOf={['qa.trace.view']}><TraceabilityPage /></RequirePermission>} />
         <Route path="/reports/document-tracking" element={<RequirePermission anyOf={['purch.view','fg.view']}><DocumentTrackingPage /></RequirePermission>} />
+        <Route path="/reports/department" element={<RequirePermission anyOf={departmentReports.map((report) => report.permission)}><DepartmentReportsPage /></RequirePermission>} />
         <Route path="/quality/lots" element={<RequirePermission anyOf={['inv.stock.view','qa.trace.view']}><LotSummaryPage /></RequirePermission>} />
         <Route path="/qc/specs" element={<RequirePermission anyOf={['qc.view']}><SpecsPage /></RequirePermission>} />
         <Route path="/qc/samples" element={<RequirePermission anyOf={['qc.view']}><SamplesPage /></RequirePermission>} />

@@ -34,6 +34,7 @@ export * from './schemas/qa/lots';
 export * from './schemas/sales/quotations';
 export * from './schemas/sales/enquiries';
 export * from './schemas/purch/rfqs';
+export * from './schemas/department-reports';
 export * from './schemas/sales/orders';
 export * from './schemas/sales/deliveries';
 export * from './schemas/fin/ar';

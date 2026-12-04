@@ -6,9 +6,10 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { databaseUrl, env } from '../../../config/env';
 import { TEST_PASSWORD } from '../../../test/factories';
 import { glEqualsLedger } from '../../../test/gl-ledger';
-import { addDays, companyToday } from '../../../core/dates';
+import { addDays, companyToday, setTestToday } from '../../../core/dates';
+import { resetTestToday } from '../../../test/clock';
 import { runSeed } from '../../../db/seed/run';
-import { arCustomer, arDelivery, arDispatchSign, arGet, arOrder, arPatch, arPost, arPut, arProductFixture, arSign, assertArOk, postArFixtureInvoice, type ArProductFixture } from '../../../test/ar-delivery-fixtures';
+import { arCustomer, arDelivery, arDispatchDelivery, arDispatchSign, arGet, arOrder, arPatch, arPost, arPut, arProductFixture, arSign, assertArOk, postArFixtureInvoice, type ArProductFixture } from '../../../test/ar-delivery-fixtures';
 
 const client = new pg.Client({ connectionString: databaseUrl });
 const today = companyToday();
@@ -81,6 +82,65 @@ it('uses the posted sales invoice in the credit check and settles dispatch AR wi
     (SELECT coalesce(sum(l.debit-l.credit),0)::numeric(18,2)::text FROM fin.journal_lines l JOIN fin.accounts a ON a.id=l.account_id
      JOIN fin.journal_entries e ON e.id=l.entry_id WHERE a.code='1310' AND e.status IN ('POSTED','REVERSED')) AS gl`);
   expect(rows[0]?.gl).toBe(rows[0]?.ledger);
+});
+
+it('reports posted sales revenue, COGS, output tax and customer withholding with the posting-period filter', async () => {
+  const window = `?from=${today}&to=${today}`;
+  const gl = await client.query<{ revenue: string; cogs: string; output_tax: string; wht: string }>(`
+    SELECT coalesce(sum(l.credit-l.debit) FILTER(WHERE a.code='4100'),0)::text AS revenue,
+      coalesce(sum(l.debit-l.credit) FILTER(WHERE a.code='5100'),0)::text AS cogs,
+      coalesce(sum(l.credit-l.debit) FILTER(WHERE a.code='2210'),0)::text AS output_tax,
+      coalesce(sum(l.debit-l.credit) FILTER(WHERE a.code='1220'),0)::text AS wht
+    FROM fin.journal_entries j JOIN fin.journal_lines l ON l.entry_id=j.id JOIN fin.accounts a ON a.id=l.account_id
+    WHERE j.entry_date=$1::date AND j.status IN ('POSTED','REVERSED')`, [today]);
+  const expected = gl.rows[0]!;
+  expect(expected.revenue).toBe('200.00');
+  expect(expected.cogs).not.toBe('0.00');
+  for (const dimension of ['customer', 'product']) {
+    const report = await arGet('fm', `/department-reports/profit-by-${dimension}${window}`);
+    assertArOk(report);
+    expect(report.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      key: 'summary', cells: expect.objectContaining({ revenue: expected.revenue, cogs: expected.cogs }),
+    })]));
+  }
+  const tax = await arGet('fm', `/department-reports/sales-tax${window}`);
+  assertArOk(tax);
+  expect(tax.body.rows).toMatchObject([{ cells: { source: 'SI-2627-00001', direction: 'Output', net: '200.00', tax: expected.output_tax } }]);
+  const wht = await arGet('fm', `/department-reports/wht${window}`);
+  assertArOk(wht);
+  expect(wht.body.rows).toMatchObject([{ cells: { source: 'CR-2627-00001', direction: 'Deducted by customer', tax: expected.wht } }]);
+  const before = await arGet('fm', `/department-reports/sales-tax?from=${addDays(today, -1)}&to=${addDays(today, -1)}`);
+  assertArOk(before);
+  expect(before.body.rows).toEqual([]);
+  expect((await arGet('se', `/department-reports/profit-by-customer${window}`)).status).toBe(403);
+  expect((await arGet('se', `/department-reports/sales-tax${window}`)).status).toBe(403);
+});
+
+it('separates open quantities and on-time, incomplete and late orders on the sales reports', async () => {
+  const customer = await arCustomer('10000');
+  const due = today;
+  const earlyDue = addDays(today, -1);
+  const afterDue = addDays(today, 1);
+  const complete = await arDelivery(customer, product, '2', true, { requestedDeliveryDate: due });
+  const partial = await arDelivery(customer, product, '2', true, { orderQty: '4', requestedDeliveryDate: due });
+  const late = await arDelivery(customer, product, '2', false, { requestedDeliveryDate: due });
+  setTestToday(afterDue);
+  try { await arDispatchDelivery(late.deliveryId); } finally { resetTestToday(); }
+  const draft = await arOrder(customer, product, '2', due);
+  const range = `?from=${earlyDue}&to=${afterDue}`;
+  const book = await arGet('se', `/department-reports/order-book${range}`);
+  assertArOk(book);
+  const open = book.body.rows as { source: { id: string }; cells: { outstanding: string; delivered: string } }[];
+  expect(open.find((row) => row.source.id === partial.orderId)?.cells).toMatchObject({ outstanding: '2.0000', delivered: '2.0000' });
+  expect(open.some((row) => [complete.orderId, draft.id, late.orderId].includes(row.source.id))).toBe(false);
+  const delivery = await arGet('se', `/department-reports/otif${range}`);
+  assertArOk(delivery);
+  const detail = delivery.body.rows as { source?: { id: string }; cells: { result: string } }[];
+  expect(detail.find((row) => row.source?.id === complete.orderId)?.cells.result).toBe('On time in full');
+  expect(detail.find((row) => row.source?.id === partial.orderId)?.cells.result).toBe('Incomplete');
+  expect(detail.find((row) => row.source?.id === late.orderId)?.cells.result).toBe('Late');
+  expect(detail.some((row) => row.source?.id === draft.id)).toBe(false);
+  expect((await arGet('se', `/department-reports/otif?from=${due}&to=${earlyDue}`)).status).toBe(400);
 });
 
 function assertRefused(response: Awaited<ReturnType<typeof arPost>>, status: number, code: string) {

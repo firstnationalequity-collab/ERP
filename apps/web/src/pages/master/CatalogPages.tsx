@@ -29,6 +29,7 @@ import { RefLabel } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
 import { formatDecimal } from '../../lib/format';
 import { MasterPage, enumOptions, yesNo } from './MasterPage';
+import { storageRangeFields, storageRangeValues } from './storageRangeFields';
 
 const activeCol = <T extends { isActive: boolean }>() => ({
   key: 'isActive',
@@ -315,4 +316,3 @@ export function ProductionLinesPage() {
     />
   );
 }
-import { storageRangeFields, storageRangeValues } from './storageRangeFields';

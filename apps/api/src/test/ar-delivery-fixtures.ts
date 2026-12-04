@@ -122,14 +122,15 @@ export async function arProductFixture(options: { price: string; taxRate: string
 
 export type ArProductFixture = Awaited<ReturnType<typeof arProductFixture>>;
 
-export async function arOrder(customerId: string, item: Pick<ArProductFixture, 'itemId' | 'uomId'>, qty: string) {
-  const order = await arPost('se', '/sales/orders', { customerId, lines: [{ itemId: item.itemId, uomId: item.uomId, qty }] });
+export async function arOrder(customerId: string, item: Pick<ArProductFixture, 'itemId' | 'uomId'>, qty: string, requestedDeliveryDate?: string) {
+  const order = await arPost('se', '/sales/orders', { customerId, requestedDeliveryDate, lines: [{ itemId: item.itemId, uomId: item.uomId, qty }] });
   assertArOk(order, 201);
   return { id: String(order.body.id), lineId: String(order.body.lines[0].id) };
 }
 
-export async function arDelivery(customerId: string, fixture: ArProductFixture, qty: string, dispatch = true) {
-  const order = await arOrder(customerId, fixture, qty);
+export async function arDelivery(customerId: string, fixture: ArProductFixture, qty: string, dispatch = true,
+  options: { orderQty?: string; requestedDeliveryDate?: string } = {}) {
+  const order = await arOrder(customerId, fixture, options.orderQty ?? qty, options.requestedDeliveryDate);
   const confirmed = await arPost('se', `/sales/orders/${order.id}/confirm`);
   assertArOk(confirmed);
   if (confirmed.body.status !== 'CONFIRMED') throw new Error('AR fixture order must confirm');
@@ -137,13 +138,17 @@ export async function arDelivery(customerId: string, fixture: ArProductFixture, 
   assertArOk(create, 201);
   const deliveryId = String(create.body.id);
   const lineId = String(create.body.lines[0].id);
-  if (!dispatch) return { orderId: order.id, lineId, deliveryId, pickId: '' };
+  const pickId = dispatch ? await arDispatchDelivery(deliveryId) : '';
+  return { orderId: order.id, lineId, deliveryId, pickId };
+}
+
+export async function arDispatchDelivery(deliveryId: string): Promise<string> {
   const plan = await arGet('sk', `/sales/deliveries/${deliveryId}/pick-proposal`);
   assertArOk(plan);
   const picked = await arPost('sk', `/sales/deliveries/${deliveryId}/pick`, { picks: plan.body.proposed });
   assertArOk(picked);
   assertArOk(await arPost('wm', `/sales/deliveries/${deliveryId}/dispatch`, arDispatchSign(), true));
-  return { orderId: order.id, lineId, deliveryId, pickId: String(picked.body.picks[0].id) };
+  return String(picked.body.picks[0].id);
 }
 
 export async function postArFixtureInvoice(customerId: string, product: ArProductFixture, qty: string) {

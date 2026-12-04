@@ -263,7 +263,8 @@ describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts
   it('posts every journal of the chain on its document date, with the roles §6 gives each event, and the GL equals the ledger', async () => {
     // ---- PO: import, USD 1,000 (100 kg × 10.00), PKR 279,500.00 at the PO-date rate; Purchase Manager band.
     const po = await orderAgainstRequisition(app, tokens['buyer']!, {
-      poDate: PO_DATE, vendorId: ids.supplier, poType: 'IMPORT', currency: 'USD', incoterm: 'CIF', lines: [{ itemId: ids.api, qty: '100', unitPrice: '10' }],
+      poDate: PO_DATE, vendorId: ids.supplier, poType: 'IMPORT', currency: 'USD', incoterm: 'CIF', deliveryDate: GRN_DATE,
+      lines: [{ itemId: ids.api, qty: '100', unitPrice: '10' }],
     });
     expect([po.status, po.body.error]).toEqual([201, undefined]);
     expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).body.status).toBe('PENDING_APPROVAL');
@@ -428,6 +429,29 @@ describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts
     expect(await netOn('VENDOR_PAYMENT', 'EXCHANGE_DIFFERENCE', docs)).toBe('-5030.00');
     expect(await netOn('VENDOR_INVOICE', 'PRICE_VARIANCE', docs)).toBe('-2820.00');
     expect(await netOn('VENDOR_PAYMENT', 'BANK', docs)).toBe('377890.00');
+    const window = `?from=${PO_DATE}&to=${PAY_DATE}`;
+    const lead = await call('buyer', 'get', `/department-reports/requisition-lead-time${window}`);
+    expect([lead.status, lead.body.error]).toEqual([200, undefined]);
+    expect(lead.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      cells: expect.objectContaining({ source: po.body.docNo, days: '0', quantity: '100.0000' }),
+    })]));
+    const performance = await call('buyer', 'get', `/department-reports/vendor-performance${window}`);
+    expect([performance.status, performance.body.error]).toEqual([200, undefined]);
+    expect(performance.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      key: ids.supplier, cells: expect.objectContaining({ due_lines: '1', on_time: '1', received_lots: '1', rejected_lots: '0' }),
+    })]));
+    const tax = await call('fm', 'get', `/department-reports/sales-tax${window}`);
+    expect([tax.status, tax.body.error]).toEqual([200, undefined]);
+    expect(tax.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      source: expect.objectContaining({ type: 'LANDED_COST', id: st }),
+      cells: expect.objectContaining({ direction: 'Input', tax: '51000.00' }),
+    })]));
+    const wht = await call('fm', 'get', `/department-reports/wht${window}`);
+    expect([wht.status, wht.body.error]).toEqual([200, undefined]);
+    expect(wht.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      source: expect.objectContaining({ id: p3.id }), cells: expect.objectContaining({ base: '14000.00', tax: '560.00' }),
+    })]));
+    expect((await call('buyer', 'get', `/department-reports/wht${window}`)).status).toBe(403);
   });
 
   it('refuses a PO for a GMP material from a vendor that is not its approved source (AVL_NOT_APPROVED)', async () => {

@@ -22,6 +22,8 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 
 14. As **demo.admin**, configure `purch.rfq.min_value` with a PKR amount, for example `{"amount":"100000"}`. As **demo.purchase_officer**, create an RFQ from an approved requisition and download the request for each vendor. Record offers and compare unit prices, total PKR and dates. Select an offer to create its PO. Above the threshold, three quotes are required unless **demo.purchase_manager** approves a reason in My approvals.
 
+15. Open each department's reports and filter the dates. Check PR lead time and vendor deliveries against a PO and GRN. In Sales, compare open balances and OTIF with partial and completed deliveries. In Production, compare a planned batch with its verified output. As **demo.finance_manager**, reconcile margin, sales tax and withholding to posted journals, then export the reports to Excel.
+
 ## Refusals to verify
 
 - A requisition needs a valid department, and its lines cannot be ordered while approval is pending.
