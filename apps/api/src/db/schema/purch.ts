@@ -5,6 +5,16 @@ import { auditColumns, bigintString, companyId, identityId, tstz } from './colum
 
 export const purch = pgSchema('purch');
 
+export const importRecords = purch.table('import_records', {
+  id: identityId(), companyId: companyId(), docNo: text('doc_no').notNull(), poId: bigintString('po_id').notNull(),
+  proformaNo: text('proforma_no').notNull(), proformaDate: date('proforma_date', { mode: 'string' }).notNull(),
+  amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+  billOfLading: text('bill_of_lading'), vessel: text('vessel'), etd: date('etd', { mode: 'string' }), eta: date('eta', { mode: 'string' }),
+  arrivedOn: date('arrived_on', { mode: 'string' }), gdNo: text('gd_no'), filedOn: date('filed_on', { mode: 'string' }),
+  customsAgent: text('customs_agent'), clearedOn: date('cleared_on', { mode: 'string' }),
+  status: text('status').$type<import('@albert/shared').ImportStatus>().notNull(), ...auditColumns(),
+});
+
 export const inwardGatePasses = purch.table('inward_gate_passes', {
   id: identityId(), companyId: companyId(), docNo: text('doc_no').notNull(), poId: bigintString('po_id').notNull(),
   vendorId: bigintString('vendor_id').notNull(), vehicle: text('vehicle').notNull(), driver: text('driver').notNull(),

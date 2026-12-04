@@ -7,3 +7,4 @@ export { VendorPaymentsPage } from './VendorPaymentsPage';
 export { DebitNotesPage } from './DebitNotesPage';
 export { ApAgeingPage, VendorLedgerPage } from './PayablesPages';
 export { GatePassesPage } from './GatePassesPage';
+export { ImportRecordsPage } from './ImportRecordsPage';

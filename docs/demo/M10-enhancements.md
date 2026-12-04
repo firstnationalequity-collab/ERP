@@ -13,6 +13,7 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 7. As **demo.finance_manager**, open Document tracking. Trace a procurement line through payment and a sales order through receipt. Filter by dates, document or status. Dispatch a delivery without posting its invoice and confirm the open quantity under Dispatched but not invoiced. Export the filtered rows to Excel.
 8. As **demo.sales_executive**, maintain Contacts on a customer and choose its primary contact. Dispatch a new delivery and check the contact on the delivery note. As **demo.qa_manager**, view a recall and check the current primary contact. As **demo.purchase_officer**, add or edit a vendor’s contacts.
 9. As **demo.admin**, set the inventory alert horizons. As **demo.warehouse_manager**, open Dashboard and compare the expiry and slow-moving counts with the lists. Check that only stock with a positive balance appears in the slow-moving list.
+10. As **demo.purchase_officer**, record the vendor proforma against an import PO. Record B/L, vessel and ETD/ETA, then arrival, GD, customs agent and clearance. A local PO and a clearance before customs filing are refused.
 
 ## Refusals to verify
 

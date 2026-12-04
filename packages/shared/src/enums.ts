@@ -137,6 +137,8 @@ export const PurchaseRequisitionStatus = ['DRAFT', 'PENDING_APPROVAL', 'SUBMITTE
 export type PurchaseRequisitionStatus = (typeof PurchaseRequisitionStatus)[number];
 export const RequestingDepartment = ['Procurement', 'Production', 'Warehouse', 'Finance', 'Sales', 'QC', 'QA'] as const;
 export type RequestingDepartment = (typeof RequestingDepartment)[number];
+export const ImportStatus = ['PLANNED','IN_TRANSIT','ARRIVED','CUSTOMS_FILED','CLEARED'] as const;
+export type ImportStatus = (typeof ImportStatus)[number];
 export const purchaseRequisitionRule = (department: RequestingDepartment) => `PURCHASE_REQUISITION_${department.toUpperCase()}`;
 
 /** A LOCAL PO is in PKR; an IMPORT PO names its currency and incoterm (0023). */

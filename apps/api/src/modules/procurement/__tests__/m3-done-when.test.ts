@@ -939,3 +939,26 @@ it('uses configured expiry and slow-stock horizons in dashboard counts and drill
   assertArOk(expiry);
   expect(expiry.body.total).toBe(after.body.inventory.expiringCount);
 });
+
+it('records an import proforma, shipment and customs clearance without a journal', async () => {
+  const importPo = await one("SELECT id FROM purch.purchase_orders WHERE po_type='IMPORT' AND status<>'CANCELLED' ORDER BY id LIMIT 1");
+  const localPo = await one("SELECT id FROM purch.purchase_orders WHERE po_type='LOCAL' ORDER BY id LIMIT 1");
+  const before = await one('SELECT count(*) AS id FROM fin.journal_entries');
+  const input = { poId: importPo, proformaNo: 'PI-2026-1', proformaDate: PO_DATE, amount: '170.50' };
+  expect((await call('buyer', 'post', '/purch/imports', { ...input, poId: localPo })).status).toBe(400);
+  expect((await call('store', 'post', '/purch/imports', input)).status).toBe(403);
+  const record = await call('buyer', 'post', '/purch/imports', input);
+  expect(record.status, JSON.stringify(record.body)).toBe(201);
+  expect(record.body).toMatchObject({ docNo: expect.stringMatching(/^IMP-/), poId: importPo, currency: 'USD', status: 'PLANNED' });
+  expect((await call('buyer', 'post', '/purch/imports', input)).status).toBe(409);
+  const route = '/purch/imports/' + record.body.id;
+  expect((await call('buyer', 'post', route + '/clear-customs', { clearedOn: INV_DATE })).status).toBe(409);
+  const shipment = { billOfLading: 'BL-1', vessel: 'Test Vessel', etd: PO_DATE, eta: GRN_DATE };
+  expect((await call('buyer', 'post', route + '/sail', { ...shipment, eta: '2026-10-01' })).status).toBe(400);
+  expect((await call('buyer', 'post', route + '/sail', shipment)).body.status).toBe('IN_TRANSIT');
+  expect((await call('buyer', 'post', route + '/arrive', { arrivedOn: GRN_DATE })).body.status).toBe('ARRIVED');
+  expect((await call('buyer', 'post', route + '/file-customs', { gdNo: 'GD-1', filedOn: GRN_DATE, customsAgent: 'Test Agent' })).body.status).toBe('CUSTOMS_FILED');
+  expect((await call('buyer', 'post', route + '/clear-customs', { clearedOn: INV_DATE })).body.status).toBe('CLEARED');
+  expect((await call('buyer', 'get', '/purch/imports?search=GD-1')).body.items).toHaveLength(1);
+  expect(await one('SELECT count(*) AS id FROM fin.journal_entries')).toBe(before);
+});

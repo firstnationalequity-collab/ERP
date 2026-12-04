@@ -56,6 +56,8 @@ import * as payments from './payments.service';
 import * as ap from './ap.service';
 import * as notes from './debit-notes.service';
 import * as igps from './gate-passes.service';
+import * as imports from './import-records.service';
+import { CreateImportRecord, ImportMovement } from '@albert/shared';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -64,6 +66,21 @@ const once = idempotent({ required: false });
 
 export const procurementRouter = Router();
 const r = procurementRouter;
+
+const ImportQuery = z.object({ page: z.coerce.number().int().min(1).max(100_000).default(1), search: z.string().trim().max(120).optional() }).strict();
+r.get('/imports', VIEW, asyncHandler(async (req, res) => {
+  const { page, search } = ImportQuery.parse(req.query);
+  res.json(await imports.listImports(authOf(req), page, search));
+}));
+r.get('/imports/:id', VIEW, asyncHandler(async (req, res) => { res.json(await imports.getImport(authOf(req), idOf(req))); }));
+r.post('/imports', requirePermission('purch.po.manage'), asyncHandler(async (req, res) => {
+  res.status(201).json(await imports.createImport(authOf(req), CreateImportRecord.parse(req.body)));
+}));
+for (const action of ['sail','arrive','file-customs','clear-customs'] as const) {
+  r.post(`/imports/:id/${action}`, requirePermission('purch.po.manage'), asyncHandler(async (req, res) => {
+    res.json(await imports.moveImport(authOf(req), idOf(req), ImportMovement.parse({ ...req.body, action })));
+  }));
+}
 
 // ---------------------------------------------------------------- purchase requisitions (purch.pr.manage)
 r.get('/prs', VIEW, asyncHandler(async (req, res) => { res.json(await prs.listPrs(authOf(req), PurchListQuery.parse(req.query))); }));

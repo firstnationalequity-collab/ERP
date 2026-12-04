@@ -27,6 +27,7 @@ export const MENU: MenuEntry[] = [
   { key: 'purchase-orders', label: 'Purchase orders', path: '/purch/orders', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'grns', label: 'Goods received (GRN)', path: '/purch/grns', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'igps', label: 'Inward gate passes', path: '/purch/igps', group: 'Procurement', anyOf: ['purch.view','purch.igp.create'] },
+  { key: 'imports', label: 'Import records', path: '/purch/imports', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'procurement-tracking', label: 'Document tracking', path: '/reports/document-tracking?view=procurement', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'landed-costs', label: 'Landed costs', path: '/purch/landed-costs', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'vendor-invoices', label: 'Vendor invoices', path: '/purch/vendor-invoices', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
