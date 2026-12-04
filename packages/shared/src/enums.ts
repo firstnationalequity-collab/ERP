@@ -427,6 +427,11 @@ export const PostingEvent = [
   'PRODUCTION_VARIANCE', // batch close with the FG lot empty: conversion + true-up to production variance (owner Q11; 0059)
   'TOLL_BATCH_COST', // toll batch close: ALBERT material in WIP + conversion to cost of toll manufacturing (owner 2026-12-01; 0059)
   'INVENTORY_RECLASS', // a category's stock value moved to its new inventory account when Finance remaps it (owner 03-12-2026; 0074)
+  // Letters of credit (owner 2026-12-04, PRC-05; 0090): postings from the bank's advice.
+  'LC_MARGIN_DEPOSIT',
+  'LC_BANK_CHARGES',
+  'LC_RETIREMENT',
+  'LC_MARGIN_REFUND',
 ] as const;
 export type PostingEvent = (typeof PostingEvent)[number];
 
@@ -458,6 +463,9 @@ export const AccountRole = [
   'QC_SAMPLE_EXPENSE', // QC samples taken out of stock (owner 2026-11-27; 0035). Placeholder account 6400, Finance to confirm
   'PRODUCTION_VARIANCE', // owner Q11 (2026-11-19): batch cost not absorbed because the FG lot left before close. Placeholder 5500
   'TOLL_MANUFACTURING_COST', // owner 2026-12-01: cost of toll manufacturing (ALBERT material + conversion of toll batches). Placeholder 5600
+  'LC_MARGIN', // margin deposited with the bank against open LCs (0090). Placeholder 1250
+  'LC_BANK_CHARGES', // LC opening / amendment / retirement charges (0090). Placeholder 6500
+  'LC_RETIREMENT_CLEARING', // what the bank paid the vendor at retirement, until the vendor payment through the LC settles it (0090). Placeholder 1260
 ] as const;
 export type AccountRole = (typeof AccountRole)[number];
 
@@ -471,7 +479,8 @@ export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRo
   IMPORT_TAX: ['INPUT_TAX', 'ADVANCE_TAX', 'LANDED_COST_CLEARING'],
   // 0031: a CHARGES invoice settles landed-cost clearing (owner Q3); the rate difference → exchange gain/loss (Q4).
   VENDOR_INVOICE: ['GRNI', 'LANDED_COST_CLEARING', 'INPUT_TAX', 'PRICE_VARIANCE', 'EXCHANGE_DIFFERENCE', 'ACCOUNTS_PAYABLE'],
-  VENDOR_PAYMENT: ['ACCOUNTS_PAYABLE', 'BANK', 'WHT_PAYABLE', 'EXCHANGE_DIFFERENCE'],
+  // 0090: a payment through an LC credits LC retirement clearing instead of the bank.
+  VENDOR_PAYMENT: ['ACCOUNTS_PAYABLE', 'BANK', 'WHT_PAYABLE', 'EXCHANGE_DIFFERENCE', 'LC_RETIREMENT_CLEARING'],
   // 0032 (owner 2026-11-26): Dr AP / Cr price variance + input tax reversal.
   VENDOR_DEBIT_NOTE: ['ACCOUNTS_PAYABLE', 'PRICE_VARIANCE', 'INPUT_TAX'],
   MATERIAL_ISSUE: ['WIP', 'INVENTORY'],
@@ -494,7 +503,20 @@ export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRo
   PRODUCTION_VARIANCE: ['PRODUCTION_VARIANCE', 'WIP'],
   TOLL_BATCH_COST: ['TOLL_MANUFACTURING_COST', 'WIP'],
   INVENTORY_RECLASS: ['INVENTORY'],
+  LC_MARGIN_DEPOSIT: ['LC_MARGIN', 'BANK'],
+  LC_BANK_CHARGES: ['LC_BANK_CHARGES', 'BANK'],
+  LC_RETIREMENT: ['LC_RETIREMENT_CLEARING', 'LC_MARGIN', 'BANK'],
+  LC_MARGIN_REFUND: ['BANK', 'LC_MARGIN'],
 };
+
+/** Letter of credit (0090): DRAFT → OPEN (issued by the bank) → CLOSED; CANCELLED from DRAFT. */
+export const LcStatus = ['DRAFT', 'OPEN', 'CLOSED', 'CANCELLED'] as const;
+export type LcStatus = (typeof LcStatus)[number];
+/** LC postings from the bank advice (0090). */
+export const LcPostingKind = ['MARGIN_DEPOSIT', 'BANK_CHARGE', 'RETIREMENT', 'MARGIN_REFUND'] as const;
+export type LcPostingKind = (typeof LcPostingKind)[number];
+export const LcPostingStatus = ['POSTED', 'REVERSED'] as const;
+export type LcPostingStatus = (typeof LcPostingStatus)[number];
 
 export const ArKind = ['SALES_INVOICE', 'TOLL_INVOICE', 'CREDIT_NOTE', 'CUSTOMER_RECEIPT'] as const;
 export type ArKind = typeof ArKind[number];
@@ -504,3 +526,15 @@ export const EnquiryStatus = ['OPEN', 'CONVERTED', 'CANCELLED'] as const;
 export type EnquiryStatus = (typeof EnquiryStatus)[number];
 export const RfqStatus = ['OPEN', 'WAIVER_PENDING', 'WAIVED', 'AWARDED'] as const;
 export type RfqStatus = (typeof RfqStatus)[number];
+
+/** Stock adjustment (core enhancement 4, 0078): DRAFT → PENDING_APPROVAL → POSTED on the last approval; a rejection returns it to DRAFT. */
+export const StockAdjustmentStatus = ['DRAFT', 'PENDING_APPROVAL', 'POSTED', 'CANCELLED'] as const;
+export type StockAdjustmentStatus = (typeof StockAdjustmentStatus)[number];
+/** Reason codes; COUNT_VARIANCE comes only from a cycle count proposal. */
+export const StockAdjustmentReason = ['COUNT_VARIANCE', 'DAMAGED', 'SPILLAGE', 'LOSS_THEFT', 'FOUND_STOCK', 'DATA_CORRECTION', 'OTHER'] as const;
+export type StockAdjustmentReason = (typeof StockAdjustmentReason)[number];
+/** Cycle count sheet: OPEN (counting) → COUNTED → ADJUSTMENT_PROPOSED → CLOSED; no variance closes at submit. */
+export const CycleCountStatus = ['OPEN', 'COUNTED', 'ADJUSTMENT_PROPOSED', 'CLOSED', 'CANCELLED'] as const;
+export type CycleCountStatus = (typeof CycleCountStatus)[number];
+export const AbcClass = ['A', 'B', 'C'] as const;
+export type AbcClass = (typeof AbcClass)[number];

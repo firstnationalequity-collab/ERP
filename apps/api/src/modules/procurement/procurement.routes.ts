@@ -32,6 +32,11 @@ import {
   DeactivateRequest,
   LandedCostListQuery,
   MasterActionRequest,
+  LcListQuery,
+  LcPostingRequest,
+  LcRequest,
+  ReasonRequest,
+  ReverseLcPostingRequest,
   UpdateLandedCostRequest,
   UpdateLandedCostTypeRequest,
   CreatePoRequest,
@@ -60,6 +65,7 @@ import * as notes from './debit-notes.service';
 import * as igps from './gate-passes.service';
 import * as imports from './import-records.service';
 import { CreateImportRecord, ImportMovement } from '@albert/shared';
+import * as lcs from './lcs.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -335,3 +341,26 @@ r.post('/debit-notes/:id/cancel', requirePermission('fin.debit_note.manage'), on
 r.get('/vendors/:id/open-invoices', AP_VIEW, asyncHandler(async (req, res) => { res.json(await payments.openInvoicesOfVendor(authOf(req), idOf(req))); }));
 r.get('/vendors/:id/ledger', AP_VIEW, asyncHandler(async (req, res) => { res.json(await ap.vendorLedger(authOf(req), idOf(req), VendorLedgerQuery.parse(req.query))); }));
 r.get('/ap-ageing', AP_VIEW, asyncHandler(async (req, res) => { res.json(await ap.apAgeing(authOf(req), ApAgeingQuery.parse(req.query))); }));
+
+// ---------------------------------------------------------------- letters of credit (owner 2026-12-04, PRC-05; 0090)
+// Reads: purch.view or fin.view. The Accountant (fin.lc.manage) records LCs and posts bank advices; a Finance Manager
+// (fin.lc.reverse) reverses a posting with an e-signature. Postings carry an Idempotency-Key.
+const LC_VIEW = requireAnyPermission('purch.view', 'fin.view');
+const LC_MANAGE = requirePermission(lcs.LC_MANAGE);
+const LcIdParams = z.object({ id: z.string().regex(/^\d+$/), postingId: z.string().regex(/^\d+$/) });
+r.get('/lcs', LC_VIEW, asyncHandler(async (req, res) => { res.json(await lcs.listLcs(authOf(req), LcListQuery.parse(req.query))); }));
+r.get('/lcs/:id', LC_VIEW, asyncHandler(async (req, res) => { res.json(await lcs.getLc(authOf(req), idOf(req))); }));
+r.post('/lcs', LC_MANAGE, once, asyncHandler(async (req, res) => { res.status(201).json(await lcs.createLc(authOf(req), LcRequest.parse(req.body))); }));
+r.patch('/lcs/:id', LC_MANAGE, asyncHandler(async (req, res) => { res.json(await lcs.updateLc(authOf(req), idOf(req), LcRequest.parse(req.body))); }));
+r.post('/lcs/:id/open', LC_MANAGE, once, asyncHandler(async (req, res) => { res.json(await lcs.openLc(authOf(req), idOf(req))); }));
+r.post('/lcs/:id/cancel', LC_MANAGE, once, asyncHandler(async (req, res) => {
+  res.json(await lcs.cancelLc(authOf(req), idOf(req), ReasonRequest.parse(req.body).reason));
+}));
+r.post('/lcs/:id/close', LC_MANAGE, once, asyncHandler(async (req, res) => { res.json(await lcs.closeLc(authOf(req), idOf(req))); }));
+r.post('/lcs/:id/postings', LC_MANAGE, idempotent(), asyncHandler(async (req, res) => {
+  res.status(201).json(await lcs.postLcAdvice(authOf(req), idOf(req), LcPostingRequest.parse(req.body)));
+}));
+r.post('/lcs/:id/postings/:postingId/reverse', requirePermission(lcs.LC_REVERSE), idempotent(), asyncHandler(async (req, res) => {
+  const p = LcIdParams.parse(req.params);
+  res.json(await lcs.reverseLcPosting(authOf(req), p.id, p.postingId, ReverseLcPostingRequest.parse(req.body), requestMeta(req)));
+}));

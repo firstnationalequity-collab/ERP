@@ -6,7 +6,7 @@ export interface MenuEntry {
   key: string;
   label: string;
   path: string;
-  group?: 'Sales' | 'Procurement' | 'Production' | 'Quality' | 'Quality control' | 'Quality assurance' | 'Masters' | 'Finance' | 'Compliance' | 'Administration';
+  group?: 'Sales' | 'Procurement' | 'Warehouse' | 'Production' | 'Quality' | 'Quality control' | 'Quality assurance' | 'Masters' | 'Finance' | 'Compliance' | 'Administration';
   /** Visible when the user holds ANY of these; omitted = everyone signed in. */
   anyOf?: PermissionKey[];
 }
@@ -36,9 +36,12 @@ export const MENU: MenuEntry[] = [
   { key: 'landed-costs', label: 'Landed costs', path: '/purch/landed-costs', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'vendor-invoices', label: 'Vendor invoices', path: '/purch/vendor-invoices', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
   { key: 'vendor-payments', label: 'Vendor payments', path: '/purch/vendor-payments', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
+  { key: 'letters-of-credit', label: 'Letters of credit', path: '/purch/lcs', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
   { key: 'debit-notes', label: 'Debit notes', path: '/purch/debit-notes', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
   { key: 'vendor-ledger', label: 'Vendor ledger', path: '/purch/vendor-ledger', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
   { key: 'ap-ageing', label: 'AP ageing', path: '/purch/ap-ageing', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
+  { key: 'stock-adjustments', label: 'Stock adjustments', path: '/inv/adjustments', group: 'Warehouse', anyOf: ['inv.stock.view'] },
+  { key: 'cycle-counts', label: 'Cycle counts', path: '/inv/cycle-counts', group: 'Warehouse', anyOf: ['inv.stock.view'] },
   { key: 'prod-orders', label: 'Production orders', path: '/prod/orders', group: 'Production', anyOf: ['prod.view'] },
   { key: 'production-department-reports', label: 'Plan vs actual batches', path: '/reports/department?report=production-plan-actual', group: 'Production', anyOf: ['prod.view'] },
   { key: 'prod-extra-issues', label: 'Extra issuances', path: '/prod/extra-issues', group: 'Production', anyOf: ['prod.view', 'fin.costing.view'] },

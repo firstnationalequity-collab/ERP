@@ -45,6 +45,7 @@ import { assertPurchVendor, purchTaxCodes, purchVendors, type PurchTaxCodeRef, t
 import * as repo from './invoices.repo';
 import { userNames } from '../../core/access/access.service';
 import { filerCheckMaxDays } from './procurement.settings';
+import { lcDocNos, lcForUse } from './lcs.service';
 
 export const PAYMENT_TABLE = 'purch.vendor_payments';
 export const PAYMENT_DOC_TYPE = 'VENDOR_PAYMENT'; // number series, journal source_type, approval matrix doc type
@@ -138,6 +139,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.PaymentRow[]):
     latestApprovalIds(q, companyId, PAYMENT_TABLE, ids),
     filerCheckMaxDays(q, companyId),
   ]);
+  const lcs = await lcDocNos(q, companyId, rows.flatMap((r) => (r.lcId ? [r.lcId] : [])));
   const journals = new Map(
     await Promise.all(
       rows
@@ -153,6 +155,8 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.PaymentRow[]):
     return {
       id: r.id,
       docNo: r.docNo,
+      lcId: r.lcId,
+      lcDocNo: r.lcId ? (lcs.get(r.lcId) ?? null) : null,
       vendorId: r.vendorId,
       vendorCode: v?.code ?? '',
       vendorName: v?.name ?? '',
@@ -337,7 +341,16 @@ async function prepare(
   }
   const wht = withholding(tc, payee, pkrPaid, foreign, settled);
   if (!pkrPaid.minus(wht.amount).gt(0)) throw new AppError('VALIDATION_FAILED', 'Nothing would be paid after WHT', { field: 'pkrPaid' });
+  // 0090: a payment through an LC settles what the bank retired for this vendor, in the LC currency.
+  if (input.lcId) {
+    const lc = (await lcForUse(q, companyId, input.lcId)).row;
+    if (lc.vendorId !== vendor.id || lc.currency !== currency) {
+      throw new AppError('LC_MISMATCH', `LC ${lc.docNo} is for another vendor or currency (${lc.currency})`, { field: 'lcId' });
+    }
+    if (lc.status !== 'OPEN') throw new AppError('INVALID_TRANSITION', `LC ${lc.docNo} is ${lc.status}; a payment goes through an OPEN LC`, { field: 'lcId' });
+  }
   return {
+    lcId: input.lcId ?? null,
     vendorId: vendor.id,
     paymentDate: input.paymentDate,
     currency,
@@ -400,6 +413,7 @@ async function recompute(tx: Tx, companyId: string, row: repo.PaymentRow, payee:
       pkrPaid: row.pkrPaid,
       reference: row.reference,
       notes: row.notes,
+      lcId: row.lcId,
       allocations: allocs.map((a) => ({ invoiceId: a.invoiceId, amount: a.foreignAmount })),
     },
     invoices,
@@ -483,10 +497,19 @@ export async function postVendorPayment(auth: AuthContext, id: string, input: Po
       carrying = carrying.plus(c);
     }
     const fx = D(row.pkrPaid).minus(carrying);
+    // 0090: through an LC the bank already paid at retirement: settle LC retirement clearing, never beyond it.
+    if (row.lcId) {
+      const lc = await lcForUse(tx, auth.companyId, row.lcId);
+      if (D(row.netPaid).gt(lc.unsettled)) {
+        throw new AppError('LC_RETIREMENT_EXCEEDED', `LC ${lc.row.docNo} has ${lc.unsettled.toFixed(2)} retired and not yet settled; ${row.docNo} pays ${row.netPaid}`, {
+          unsettled: lc.unsettled.toFixed(2),
+        });
+      }
+    }
     const lines: JournalLineInput[] = [
       { role: 'ACCOUNTS_PAYABLE', vendorId: row.vendorId, debit: carrying.toFixed(2) },
       ...(fx.isZero() ? [] : [fx.gt(0) ? { role: 'EXCHANGE_DIFFERENCE' as const, debit: fx.toFixed(2) } : { role: 'EXCHANGE_DIFFERENCE' as const, credit: fx.abs().toFixed(2) }]),
-      { role: 'BANK', credit: D(row.netPaid).toFixed(2) },
+      row.lcId ? { role: 'LC_RETIREMENT_CLEARING', vendorId: row.vendorId, credit: D(row.netPaid).toFixed(2) } : { role: 'BANK', credit: D(row.netPaid).toFixed(2) },
       ...(D(row.whtAmount).isZero() ? [] : [{ role: 'WHT_PAYABLE' as const, vendorId: row.vendorId, taxCodeId: row.whtTaxCodeId!, credit: D(row.whtAmount).toFixed(2) }]),
     ];
     await postJournal(tx, auth, {

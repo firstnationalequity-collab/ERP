@@ -214,6 +214,8 @@ const paymentFields = {
   pkrPaid: above0(money('PKR paid'), 'PKR paid').optional(),
   reference: optText(60),
   notes: optText(1000),
+  /** 0090: paid through this LC's retirement (same vendor and currency): credits LC retirement clearing, not the bank. */
+  lcId: id.nullable().optional(),
   allocations: z.array(allocation).min(1, 'Settle at least one invoice').max(200),
 };
 /** Owner 2026-11-26: posting needs the bank reference or cheque number; it may be given here if the draft had none. */
@@ -236,6 +238,8 @@ export interface PaymentAllocationDto {
 export interface VendorPaymentDto {
   id: string;
   docNo: string;
+  lcId: string | null;
+  lcDocNo: string | null;
   vendorId: string;
   vendorCode: string;
   vendorName: string;

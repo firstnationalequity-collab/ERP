@@ -22,7 +22,9 @@ export async function resetTestDatabase(): Promise<void> {
   const client = new pg.Client({ connectionString: databaseUrl });
   await client.connect();
   try {
-    await client.query(`DROP SCHEMA IF EXISTS ${MODULE_SCHEMAS.join(', ')} CASCADE`);
+    // One schema per statement (each its own transaction): a single DROP of every schema takes a lock per object
+    // and ran out of the lock table ("out of shared memory") once 0078 added the inventory document tables.
+    for (const schema of [...MODULE_SCHEMAS].reverse()) await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     // Raw pg sessions in tests read the fixed test date from core.today() too (test/clock.ts). New sessions only.
     const name = new URL(databaseUrl).pathname.replace(/^\//, '');
     await client.query(`ALTER DATABASE ${pg.escapeIdentifier(name)} SET app.test_today = ${pg.escapeLiteral(TEST_TODAY)}`);
