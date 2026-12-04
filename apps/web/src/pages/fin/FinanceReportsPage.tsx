@@ -21,6 +21,8 @@ const reports: { value: FinanceReport; label: string }[] = [
   { value: 'inventory-valuation', label: 'Inventory valuation' },
   { value: 'stock-ledger', label: 'Stock ledger' },
   { value: 'batch-cost', label: 'Batch costs' },
+  { value: 'fixed-asset-register', label: 'Fixed asset register' },
+  { value: 'depreciation-schedule', label: 'Depreciation schedule' },
 ];
 
 const sourcePages: Record<string, { path: string; keys: PermissionKey[] }> = {
@@ -37,6 +39,7 @@ const sourcePages: Record<string, { path: string; keys: PermissionKey[] }> = {
   TOLL_INVOICE: { path: '/fin/sales-invoices', keys: ['fin.view'] },
   CREDIT_NOTE: { path: '/fin/credit-notes', keys: ['fin.view'] },
   CUSTOMER_RECEIPT: { path: '/fin/customer-receipts', keys: ['fin.view'] },
+  FIXED_ASSET: { path: '/fin/assets', keys: ['fin.view'] },
 };
 
 function SourceLink({ row }: { row: ReportRow }) {
@@ -84,7 +87,7 @@ function ReportView({ report, title, showPeriods }: { report: FinanceReport; tit
   const { message } = App.useApp();
   const valuation = report === 'inventory-valuation';
   const stock = report === 'stock-ledger';
-  const asOf = report === 'balance-sheet' || valuation;
+  const asOf = report === 'balance-sheet' || valuation || report === 'fixed-asset-register';
   const gl = report === 'general-ledger';
   const periods = useQuery({
     queryKey: ['core', 'periods'], queryFn: () => api<FiscalPeriodDto[]>('/core/fiscal-periods'), enabled: showPeriods,

@@ -148,6 +148,9 @@ export const Permissions = {
   'fin.inventory_account.map': action('Map an item category to its inventory control account; a remap posts the reclassification, with an e-signature (Finance Manager; 0074)'),
   'fin.lc.manage': action('Letters of credit: record and open LCs, post margin deposits, bank charges, retirements and margin refunds from the bank advice (Accountant; owner 2026-12-04, 0090)'),
   'fin.lc.reverse': action('Reverse a posted LC posting, with an e-signature (Finance Manager; 0090)'),
+  'fin.asset.manage': action('Fixed assets: register and capitalise assets, run monthly depreciation (Accountant; owner 2026-12-04 FIN-06, 0091)'),
+  'fin.asset.dispose': action('Dispose of a fixed asset, with an e-signature (Finance Manager; 0091)'),
+  'fin.asset.reverse': action('Reverse the latest depreciation run, with an e-signature (Finance Manager; 0091)'),
   'fin.costing.view': view('Batch cost and margin'),
   'fin.report.view': view('Financial statements and ledgers'),
 

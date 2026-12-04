@@ -153,6 +153,10 @@ export const ErrorCodes = [
   'LC_NOT_SETTLED',
   /** The LC is for another vendor, currency or PO (422). */
   'LC_MISMATCH',
+  /** Fixed assets (0091): a depreciation run for a month before the latest run, or a reversal of a run that is not the latest (409). */
+  'RUN_OUT_OF_ORDER',
+  /** Fixed assets (0091): the disposal date falls in or before a month already depreciated (422). */
+  'DEPRECIATED_PAST_DISPOSAL',
   /** 0048: a line asks for the formula cost but it cannot be computed (no formula, receipt cost or conversion) (422). */
   'FORMULA_COST_UNAVAILABLE',
   /** Sales orders (M5 task 4; 0049): a line's price is not its quotation's or the price list's on the order date (422). */

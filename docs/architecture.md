@@ -17,7 +17,7 @@ Phase 1 builds the connected order-to-cash and factory chain: masters, inventory
 | Production | Production order and batch number, release check, potency-adjusted issue, stage sign-off, yield, FG to quarantine | Electronic BMR depth, OEE, IPC detail |
 | QA | Deviation log, batch release checklist with e-signature | CAPA, change control, SOPs, training |
 | FG & Dispatch | Delivery order, FEFO pick by scan, gate pass, proof of delivery, returns to quarantine | DRAP Track & Trace events |
-| Finance | GL, auto-posting, AR, AP, receipts, payments, bank reconciliation, batch costing, customer margin, TB, P&L, balance sheet | Fixed assets, budgets, IFRS notes |
+| Finance | GL, auto-posting, AR, AP, receipts, payments, bank reconciliation, batch costing, customer margin, TB, P&L, balance sheet, fixed assets and depreciation (owner 2026-12-04, FIN-06) | Budgets, IFRS notes |
 | FBR | Real-time digital invoice via PRAL, sandbox first, FBR number on invoice | — |
 | Dashboards | CEO view-only: sales, margin, cash, receivables, stock, batch pipeline | Approvals by CEO |
 
@@ -302,6 +302,9 @@ Accounts are not hard-coded: `posting_rules` maps (event, account role, item cat
 | LC bank charges — `LC_BANK_CHARGES` (0090) | — | LC bank charges expense | Bank |
 | LC retirement — `LC_RETIREMENT` (0090) | — | LC retirement clearing (vendor) | LC margin deposits (margin applied); Bank (the rest) |
 | Vendor payment through an LC (0090) | — | Accounts payable; exchange difference as for any payment | LC retirement clearing (vendor) instead of Bank; WHT payable |
+| Fixed asset capitalised — `ASSET_ACQUISITION` (0091) | — | Category cost account | Category accumulated depreciation (brought in); Fixed asset clearing |
+| Monthly depreciation — `DEPRECIATION` (0091) | — | Category depreciation expense | Category accumulated depreciation |
+| Fixed asset disposed — `ASSET_DISPOSAL` (0091) | — | Category accumulated depreciation; Bank (proceeds); Loss on disposal | Category cost account; Gain on disposal |
 | Stock adjustment / write-off | ± lot | Inventory loss expense (or Inventory) | Inventory (or Inventory gain) |
 | Rejected lot destroyed (QA witness, §4) | − lot; when empty, the lot becomes DESTROYED in the same transaction | Rejection write-off expense | Inventory |
 | Rejected lot returned to vendor (QA witness, §4) | − lot; when empty, the lot becomes RETURNED in the same transaction | Accounts payable (debit note, RETURN_TO_VENDOR: billed value + input tax) | Inventory (the lot's value); Price variance (billed − lot value, either side); Input sales tax (0032) |
@@ -390,6 +393,8 @@ Each module below lists its screens and the rules its services must enforce; end
 
 - Screens: chart of accounts, journal vouchers, sales invoices, receipts, vendor invoices, payments, bank reconciliation, period close, batch cost sheet, trial balance, P&L, balance sheet, AR/AP ageing, customer margin, sales-tax register.
 - Rules: invoice only for dispatched quantity; an invoice is final only after FBR returns an invoice number (stored and printed with the FBR QR code). Period close (owner 2026-12-03; 0069): refused with `PERIOD_HAS_UNPOSTED` (service and database, no acknowledgement overrides it) while any document dated in the period is DRAFT or pending approval (GRN, landed cost, vendor invoice, vendor payment, debit note, sales / toll invoice, credit note, customer receipt, journal voucher) or a vendor invoice is in MATCH_EXCEPTION (a CANCELLED journal voucher does not block: owner 2026-12-03, 0071, a manual JV moves DRAFT → CANCELLED by its creator or the Finance Manager with a reason and never posts); open batches with WIP at the period end are shown as a warning the closer must acknowledge (the acknowledged list is kept in the close audit).
+
+- Fixed assets (owner 2026-12-04, FIN-06; 0091; Finance → Fixed assets, `/api/v1/fin/assets`, `/fin/depreciation-runs`, `/fin/asset-categories`): categories (Finance Manager, `fin.master.manage`) with method STRAIGHT_LINE (annual rate × (cost − residual)) or REDUCING_BALANCE (annual rate × net book value), the annual rate, and their own cost and accumulated depreciation accounts (each used by one category, so the balance sheet shows fixed assets by category) plus a depreciation expense account; method, rate and accounts are fixed once an asset is capitalised. Register FA-{SEQ:5} (Accountant, `fin.asset.manage`): DRAFT → ACTIVE (capitalised: ASSET_ACQUISITION) → DISPOSED, or CANCELLED; accumulated depreciation brought in for existing assets, depreciation start month. Monthly run per fiscal period (ended, OPEN), idempotent per month, catching up months not yet run, one line per asset and month (1/12 of the annual charge, rounded, never below the residual value), one DEPRECIATION journal on the period end per category; no run before the latest; the latest run is reversed by a Finance Manager (`fin.asset.reverse`, e-signature) unless an asset in it was disposed. Disposal by a Finance Manager (`fin.asset.dispose`, e-signature) after the last month depreciated: gain / loss = proceeds − net book value. Reports: fixed asset register (as of), depreciation schedule (posted and projected), both with Excel. The DB re-checks journals, month uniqueness, residual cap, order and locks.
 
 ### 7.11 FBR integration
 

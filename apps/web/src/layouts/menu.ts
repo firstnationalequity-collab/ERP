@@ -78,6 +78,7 @@ export const MENU: MenuEntry[] = [
   { key: 'journals', label: 'Journals', path: '/fin/journals', group: 'Finance', anyOf: ['fin.view'] },
   { key: 'accounts', label: 'Chart of accounts', path: '/fin/accounts', group: 'Finance', anyOf: ['fin.view', 'master.view'] },
   { key: 'inventory-accounts', label: 'Inventory accounts', path: '/fin/inventory-accounts', group: 'Finance', anyOf: ['fin.view', 'fin.report.view'] },
+  { key: 'fixed-assets', label: 'Fixed assets', path: '/fin/assets', group: 'Finance', anyOf: ['fin.view'] },
   { key: 'posting-rules', label: 'Posting rules', path: '/fin/posting-rules', group: 'Finance', anyOf: ['fin.view', 'master.view'] },
   { key: 'cost-centers', label: 'Cost centres', path: '/fin/cost-centers', group: 'Finance', anyOf: ['fin.view', 'master.view'] },
   { key: 'exchange-rates', label: 'Exchange rates', path: '/fin/exchange-rates', group: 'Finance', anyOf: ['fin.view', 'purch.view'] },

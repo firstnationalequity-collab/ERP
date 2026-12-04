@@ -1,7 +1,7 @@
 // Drizzle description of the `fin` schema. Source of truth: src/db/migrations/0012_finance_masters.sql.
 import { sql } from 'drizzle-orm';
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { AccountRole, AccountType, PostingEvent, PostingStatus } from '@albert/shared';
+import type { AccountRole, AccountType, DepreciationMethod, DepreciationRunStatus, FixedAssetStatus, PostingEvent, PostingStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const fin = pgSchema('fin');
@@ -119,5 +119,77 @@ export const costRates = fin.table('cost_rates', {
   labourRate: numeric('labour_rate', { precision: 18, scale: 6 }).notNull(),
   overheadPct: numeric('overhead_pct', { precision: 9, scale: 4 }).notNull(),
   notes: text('notes'),
+  ...auditColumns(),
+});
+
+// ---- 0091_fixed_assets.sql (owner 2026-12-04, FIN-06)
+
+export const assetCategories = fin.table('asset_categories', {
+  id: identityId(),
+  companyId: companyId(),
+  code: text('code').notNull(),
+  name: text('name').notNull(),
+  method: text('method').$type<DepreciationMethod>().notNull(),
+  ratePct: numeric('rate_pct', { precision: 9, scale: 4 }).notNull(),
+  costAccountId: bigintString('cost_account_id').notNull(),
+  accumAccountId: bigintString('accum_account_id').notNull(),
+  expenseAccountId: bigintString('expense_account_id').notNull(),
+  isActive: boolean('is_active').notNull().default(true),
+  isPlaceholder: boolean('is_placeholder').notNull().default(false),
+  ...auditColumns(),
+});
+
+export const fixedAssets = fin.table('fixed_assets', {
+  id: identityId(),
+  companyId: companyId(),
+  docNo: text('doc_no').notNull(),
+  name: text('name').notNull(),
+  categoryId: bigintString('category_id').notNull(),
+  location: text('location'),
+  serialNo: text('serial_no'),
+  vendorId: bigintString('vendor_id'),
+  acquisitionDate: date('acquisition_date', { mode: 'string' }).notNull(),
+  inServiceDate: date('in_service_date', { mode: 'string' }).notNull(),
+  depreciationStart: date('depreciation_start', { mode: 'string' }).notNull(),
+  cost: numeric('cost', { precision: 18, scale: 2 }).notNull(),
+  residualValue: numeric('residual_value', { precision: 18, scale: 2 }).notNull().default('0'),
+  openingAccumulated: numeric('opening_accumulated', { precision: 18, scale: 2 }).notNull().default('0'),
+  notes: text('notes'),
+  status: text('status').$type<FixedAssetStatus>().notNull(),
+  capitalisationDate: date('capitalisation_date', { mode: 'string' }),
+  acquisitionJournalId: bigintString('acquisition_journal_id'),
+  disposalDate: date('disposal_date', { mode: 'string' }),
+  disposalProceeds: numeric('disposal_proceeds', { precision: 18, scale: 2 }),
+  accumulatedAtDisposal: numeric('accumulated_at_disposal', { precision: 18, scale: 2 }),
+  disposalGain: numeric('disposal_gain', { precision: 18, scale: 2 }),
+  disposalReason: text('disposal_reason'),
+  disposalJournalId: bigintString('disposal_journal_id'),
+  disposedBy: bigintString('disposed_by'),
+  ...auditColumns(),
+});
+
+export const depreciationRuns = fin.table('depreciation_runs', {
+  id: identityId(),
+  companyId: companyId(),
+  periodId: bigintString('period_id').notNull(),
+  periodMonth: date('period_month', { mode: 'string' }).notNull(),
+  runDate: date('run_date', { mode: 'string' }).notNull(),
+  total: numeric('total', { precision: 18, scale: 2 }).notNull(),
+  journalId: bigintString('journal_id'),
+  status: text('status').$type<DepreciationRunStatus>().notNull(),
+  reversedBy: bigintString('reversed_by'),
+  reversedAt: tstz('reversed_at'),
+  reversalDate: date('reversal_date', { mode: 'string' }),
+  reversalReason: text('reversal_reason'),
+  ...auditColumns(),
+});
+
+export const depreciationLines = fin.table('depreciation_lines', {
+  id: identityId(),
+  companyId: companyId(),
+  runId: bigintString('run_id').notNull(),
+  assetId: bigintString('asset_id').notNull(),
+  month: date('month', { mode: 'string' }).notNull(),
+  amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
   ...auditColumns(),
 });
