@@ -175,6 +175,35 @@ afterAll(async () => {
   await client.end();
 });
 
+describe('GRN storage compatibility', () => {
+  it('warns when the storage zone or ranges differ and still posts an otherwise valid receipt', async () => {
+    const po = await approvedPo([{ itemId: ids.spare!, qty: '5', unitPrice: '50' }]);
+    const locationId = await inTx('1', () => one(`INSERT INTO master.locations
+      (warehouse_id, code, name, storage_zone, min_temperature, max_temperature, min_humidity, max_humidity)
+      SELECT warehouse_id, 'WHS07', 'Test storage', 'COLD_2_8C', '2', '8', '20', '70' FROM master.locations WHERE id=$1 RETURNING id`, [ids.loc]));
+    expect((await call('wm', 'patch', `/master/items/${ids.spare}`, {
+      minTemperature: '2', maxTemperature: '8', minHumidity: '30', maxHumidity: '60',
+    })).status).toBe(200);
+    const warningPath = `/purch/grns/storage-warnings?locationId=${locationId}&items=${ids.spare}`;
+    const warnings = await call('store', 'get', warningPath);
+    expect(warnings.status).toBe(200);
+    expect(warnings.body[0]).toMatch(/zone AMBIENT required.*humidity range/);
+    const draft = await createGrnThroughGate(app, tokens.store!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '1' }], { locationId }));
+    expect(draft.status).toBe(201);
+    expect(draft.body.storageWarnings).toEqual(warnings.body);
+    expect((await post('store', draft.body.id)).status).toBe(200);
+    expect((await call('wm', 'patch', `/master/locations/${locationId}`, {
+      storageZone: 'AMBIENT', minHumidity: '30', maxHumidity: '60',
+    })).status).toBe(200);
+    expect((await call('store', 'get', warningPath)).body).toEqual([]);
+    expect((await call('wm', 'patch', `/master/locations/${locationId}`, { minTemperature: '9' })).status).toBe(400);
+    expect((await call('wm', 'patch', `/master/items/${ids.rm}`, { minHumidity: '30', maxHumidity: '60' })).status).toBe(403);
+    await expect(inTx('1', () => client.query('UPDATE master.locations SET max_humidity=101 WHERE id=$1', [locationId])))
+      .rejects.toThrow('locations_storage_humidity');
+    await inTx('1', () => client.query('UPDATE master.items SET min_temperature=NULL,max_temperature=NULL,min_humidity=NULL,max_humidity=NULL WHERE id=$1', [ids.spare]));
+  });
+});
+
 describe('GRN: scan the PO', () => {
   it('finds the PO by its number and shows what each line may still receive (2% tolerance) and the APPROVED sources', async () => {
     const po = await approvedPo([

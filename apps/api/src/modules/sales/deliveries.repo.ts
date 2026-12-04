@@ -1,10 +1,29 @@
 import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import type { Queryable, Tx } from '../../db/client';
-import { deliveryLines, deliveryOrders, deliveryPicks, returnReceipts, salesOrderLines, salesOrders } from '../../db/schema/sales';
+import { deliveryLines, deliveryOrders, deliveryPicks, dispatchEvidence, returnReceipts, salesOrderLines, salesOrders } from '../../db/schema/sales';
 
 export type DeliveryRow = typeof deliveryOrders.$inferSelect;
 export type DeliveryLineRow = typeof deliveryLines.$inferSelect;
 export type PickRow = typeof deliveryPicks.$inferSelect;
+
+export async function evidence(q: Queryable, companyId: string, deliveryId: string) {
+  const [row] = await q.select({ id: dispatchEvidence.id, vehicle: dispatchEvidence.vehicle,
+    driver: dispatchEvidence.driver, transporter: dispatchEvidence.transporter }).from(dispatchEvidence)
+    .where(and(eq(dispatchEvidence.companyId, companyId), eq(dispatchEvidence.deliveryId, deliveryId)));
+  return row;
+}
+
+export async function createEvidence(tx: Tx, values: typeof dispatchEvidence.$inferInsert) {
+  await tx.insert(dispatchEvidence).values(values);
+}
+
+export async function proofTargetExists(q: Queryable, id: string) {
+  if (!/^[1-9]\d{0,17}$/.test(id)) return false;
+  const [row] = await q.select({ id: dispatchEvidence.id }).from(dispatchEvidence)
+    .innerJoin(deliveryOrders, eq(deliveryOrders.id, dispatchEvidence.deliveryId))
+    .where(and(eq(dispatchEvidence.id, id), eq(deliveryOrders.status, 'DISPATCHED')));
+  return !!row;
+}
 
 export async function delivery(q: Queryable, companyId: string, id: string, lock = false) {
   const query = q.select().from(deliveryOrders).where(and(eq(deliveryOrders.id, id), eq(deliveryOrders.companyId, companyId)));

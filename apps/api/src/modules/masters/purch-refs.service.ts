@@ -1,7 +1,7 @@
 // Master data the procurement module needs, exported so modules/procurement never reads master tables itself
 // (CLAUDE.md "Modules talk to each other only through exported service functions"). Run inside the caller's
 // query or transaction; no permission checks here (the calling module's route did them).
-import { AvlItemTypes, type ItemStatus, type ItemType, type PartyStatus, type TaxKind, type WhtBase } from '@albert/shared';
+import { AvlItemTypes, type ItemStatus, type ItemType, type PartyStatus, type StorageRanges, type StorageZone, type TaxKind, type WhtBase } from '@albert/shared';
 import type { Queryable } from '../../db/client';
 import { AppError } from '../../core/errors';
 import * as repo from './purch-refs.repo';
@@ -42,7 +42,7 @@ export async function purchTaxCodes(q: Queryable, companyId: string, ids: string
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-export interface PurchItemRef {
+export interface PurchItemRef extends StorageRanges {
   id: string;
   code: string;
   name: string;
@@ -54,6 +54,7 @@ export interface PurchItemRef {
   shelfLifeDays: number | null;
   /** False: GRN lots start APPROVED with no QC sample request (owner 2026-11-25; 0028). */
   qcRequired: boolean;
+  storageZone: StorageZone;
 }
 
 export async function purchVendors(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, PurchVendorRef>> {
@@ -157,12 +158,24 @@ export async function assertReceiptSource(
   return source;
 }
 
-export interface PurchLocationRef {
+export interface PurchLocationRef extends StorageRanges {
   id: string;
   code: string;
   name: string;
   warehouseCode: string;
   isActive: boolean;
+  storageZone: StorageZone;
+}
+
+export function storageMismatch(item: PurchItemRef, location: PurchLocationRef): string | null {
+  const outside = (requiredMin: string | null, requiredMax: string | null, locationMin: string | null, locationMax: string | null) =>
+    requiredMin !== null && requiredMax !== null &&
+    (locationMin === null || locationMax === null || Number(locationMin) < Number(requiredMin) || Number(locationMax) > Number(requiredMax));
+  const differences = [];
+  if (item.storageZone !== location.storageZone) differences.push(`zone ${item.storageZone} required; location is ${location.storageZone}`);
+  if (outside(item.minTemperature, item.maxTemperature, location.minTemperature, location.maxTemperature)) differences.push('temperature range is missing or outside the item limits');
+  if (outside(item.minHumidity, item.maxHumidity, location.minHumidity, location.maxHumidity)) differences.push('humidity range is missing or outside the item limits');
+  return differences.length ? `${item.code} at ${location.warehouseCode}/${location.code}: ${differences.join(', ')}` : null;
 }
 
 export async function purchLocations(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, PurchLocationRef>> {

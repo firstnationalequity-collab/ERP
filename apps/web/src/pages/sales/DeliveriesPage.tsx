@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import { Alert, App, Button, Drawer, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
 import { FinancialImpact } from '../../components/FinancialImpact';
+import { AttachmentsPanel } from '../../components/Attachments';
+import { DispatchTransport } from '@albert/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CreateDeliveryRequest, DeliveryStatus, PickDeliveryRequest, ReceiveReturnRequest } from '@albert/shared';
 import { api, apiBlob, errorText, newIdempotencyKey } from '../../api/client';
@@ -15,6 +17,7 @@ import { saveBlob } from '../../lib/excel';
 const path = '/sales/deliveries';
 type Delivery = { id: string; docNo: string; orderNo: string; customerName: string; status: DeliveryStatus; fileName: string | null };
 type Detail = Delivery & {
+  dispatchEvidence: { id: string; vehicle: string | null; driver: string | null; transporter: string | null } | null;
   lines: { id: string; lineNo: number; itemName: string; qty: string; baseQty: string }[];
   picks: { id: string; lineId: string; lotNo: string; qty: string; returnable: string; overrideReason: string | null }[];
 };
@@ -116,6 +119,7 @@ export function DeliveriesPage() {
   const [deliverySearch, setDeliverySearch] = useState('');
   const [qty, setQty] = useState<Record<string, string>>({});
   const [action, setAction] = useState<'dispatch' | 'cancel'>();
+  const [transport, setTransport] = useState({ vehicle: '', driver: '', transporter: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const list = useQuery({ queryKey: ['deliveries', 'list', deliverySearch], queryFn: () => api<Delivery[]>(`${path}?search=${encodeURIComponent(deliverySearch)}`) });
@@ -192,9 +196,22 @@ export function DeliveriesPage() {
         ]} />}
         {row.status === 'DRAFT' && can('fg.delivery.manage') && <PickForm key={row.id} delivery={row} saved={refresh} />}
         {row.status === 'DISPATCHED' && <FinancialImpact sourceType="DELIVERY_ORDER" sourceId={row.id} />}
+        {row.status === 'DISPATCHED' && <>
+          {row.dispatchEvidence?.vehicle && <Typography.Text>
+            {row.dispatchEvidence.vehicle} · {row.dispatchEvidence.driver} · {row.dispatchEvidence.transporter}
+          </Typography.Text>}
+          <Typography.Title level={5}>Customer-signed proof of delivery</Typography.Title>
+          {row.dispatchEvidence ? <AttachmentsPanel recordTable="sales.dispatch_evidence" recordId={row.dispatchEvidence.id}
+            canUpload={can('fg.gatepass.approve')} /> : can('fg.gatepass.approve') && <Button onClick={async () => {
+              try { await api(`${path}/${row.id}/proof`, { method: 'POST' }); await refresh(); }
+              catch (reason) { void message.error(errorText(reason)); }
+            }}>Add proof of delivery</Button>}
+        </>}
         <Space wrap>
           {(row.status === 'DRAFT' || row.status === 'PICKED') && can('fg.delivery.manage') && <Button danger onClick={() => setAction('cancel')}>Cancel delivery</Button>}
-          {row.status === 'PICKED' && can('fg.gatepass.approve') && <Button type="primary" onClick={() => setAction('dispatch')}>Dispatch</Button>}
+          {row.status === 'PICKED' && can('fg.gatepass.approve') && <Button type="primary" onClick={() => {
+            setTransport({ vehicle: '', driver: '', transporter: '' }); setAction('dispatch');
+          }}>Dispatch</Button>}
           {row.status === 'DISPATCHED' && <Button onClick={() => void downloadNote(row)}>Download delivery note</Button>}
         </Space>
       </Space>}
@@ -202,9 +219,20 @@ export function DeliveriesPage() {
     <ESignModal open={action === 'dispatch'} title={`Dispatch ${row?.docNo ?? ''}`} meaning="APPROVED" onCancel={() => setAction(undefined)}
       onSubmit={async ({ signature }) => {
         if (!row) return;
-        await api(`${path}/${row.id}/dispatch`, { method: 'POST', body: { signature }, idempotencyKey: newIdempotencyKey() });
+        const parsed = DispatchTransport.safeParse(transport);
+        if (!parsed.success) throw new Error('Enter the vehicle, driver and transporter.');
+        await api(`${path}/${row.id}/dispatch`, { method: 'POST', body: { ...parsed.data, signature }, idempotencyKey: newIdempotencyKey() });
         await refresh();
-      }} />
+      }}>
+        <Space direction="vertical" style={{ width: '100%' }}>
+          <Input aria-label="Vehicle" placeholder="Vehicle" value={transport.vehicle} maxLength={80}
+            onChange={(e) => setTransport((value) => ({ ...value, vehicle: e.target.value }))} />
+          <Input aria-label="Driver" placeholder="Driver" value={transport.driver} maxLength={120}
+            onChange={(e) => setTransport((value) => ({ ...value, driver: e.target.value }))} />
+          <Input aria-label="Transporter" placeholder="Transporter" value={transport.transporter} maxLength={120}
+            onChange={(e) => setTransport((value) => ({ ...value, transporter: e.target.value }))} />
+        </Space>
+      </ESignModal>
     <ReasonModal open={action === 'cancel'} title="Cancel delivery" reasonRequired onCancel={() => setAction(undefined)} onSubmit={async (reason) => {
       if (!row) return;
       await api(`${path}/${row.id}/cancel`, { method: 'POST', body: { reason } });

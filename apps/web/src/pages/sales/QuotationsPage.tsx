@@ -6,12 +6,14 @@ import dayjs from 'dayjs';
 import { Alert, App, Button, DatePicker, Descriptions, Drawer, Input, Modal, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import { CalculatorOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import {
   CreateQuotationRequest,
   QuotationStatus,
   UpdateQuotationRequest,
   type CostGap,
   type CostSheet,
+  type EnquiryDto,
   type FormulaCostDto,
   type QuotationDto,
   type QuotationLineDto,
@@ -42,8 +44,15 @@ function issues(err: { issues: { path: (string | number)[]; message: string }[] 
 export function QuotationsPage() {
   const { can } = useAuth();
   const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const enquiryId = params.get('enquiry');
+  const enquiry = useQuery({
+    queryKey: ['sales', 'enquiries', enquiryId],
+    queryFn: () => api<EnquiryDto>(`/sales/enquiries/${enquiryId}`),
+    enabled: !!enquiryId && can('sales.quotation.manage'),
+  });
   const [editing, setEditing] = useState<QuotationDto | 'new' | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(() => params.get('quotation'));
   const refresh = () => qc.invalidateQueries({ queryKey: qKey });
   return (
     <>
@@ -53,6 +62,8 @@ export function QuotationsPage() {
         Finance Manager too, whatever the discount. RM and PM can be filled from the approved formula and each material’s latest lot cost (receipt price plus duty, freight and other landed cost). An approved
         quotation is locked: Revise makes a new version.
       </PageHeader>
+      {enquiry.isError && <Alert type="error" message={errorText(enquiry.error)} closable onClose={() => setParams({})} />}
+      {enquiryId && enquiry.data?.status && enquiry.data.status !== 'OPEN' && <Alert type="warning" message="This enquiry is closed." closable onClose={() => setParams({})} />}
       <DataTable<QuotationDto>
         title="Quotations"
         path="/sales/quotations"
@@ -89,6 +100,12 @@ export function QuotationsPage() {
           }}
         />
       )}
+      {enquiryId && enquiry.data?.status === 'OPEN' && !editing && <QuotationEditor
+        quote={null} enquiry={enquiry.data} onClose={() => setParams({})}
+        onSaved={async (id) => {
+          await Promise.all([refresh(), qc.invalidateQueries({ queryKey: ['sales', 'enquiries'] })]);
+          setOpenId(id);
+        }} />}
       {openId && <QuotationDrawer id={openId} onClose={() => setOpenId(null)} onOpen={setOpenId} onEdit={(q) => setEditing(q)} onChanged={refresh} />}
     </>
   );
@@ -112,13 +129,14 @@ function gapText(gaps: CostGap[], bucket?: 'RM' | 'PM'): string[] {
     .map((g) => `${g.bucket ? `${g.bucket}: ` : ''}${g.itemCode ? `${g.itemCode} — ` : ''}${GAP_TEXT[g.code]}`);
 }
 
-function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | null; onClose(): void; onSaved(id: string): Promise<void> }) {
-  const [customerId, setCustomerId] = useState<string | undefined>(quote?.customerId);
+function QuotationEditor({ quote, enquiry, onClose, onSaved }: { quote: QuotationDto | null; enquiry?: EnquiryDto; onClose(): void; onSaved(id: string): Promise<void> }) {
+  const [customerId, setCustomerId] = useState<string | undefined>(quote?.customerId ?? enquiry?.customerId);
   const [validUntil, setValidUntil] = useState<string>(quote?.validUntil ?? dayjs(companyToday()).add(30, 'day').format('YYYY-MM-DD'));
   const [currency, setCurrency] = useState<string>(quote?.currency ?? 'PKR');
   const [notes, setNotes] = useState<string>(quote?.notes ?? '');
   const [lines, setLines] = useState<EditLine[]>(() =>
-    (quote?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.pricePer1000 ?? l.unitPrice, per1000: l.pricePer1000 !== null, costSheet: l.costSheet, gaps: l.costGaps, notes: l.notes })),
+    enquiry ? [{ key: 0, itemId: enquiry.itemId, uomId: enquiry.uomId, qty: enquiry.qty, unitPrice: '', per1000: false, costSheet: emptySheet(), notes: `${enquiry.strength} · ${enquiry.pack}` }]
+      : (quote?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, uomId: l.uomId, qty: l.qty, unitPrice: l.pricePer1000 ?? l.unitPrice, per1000: l.pricePer1000 !== null, costSheet: l.costSheet, gaps: l.costGaps, notes: l.notes })),
   );
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -147,6 +165,7 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
 
   const save = async () => {
     const body = {
+      ...(enquiry && { enquiryId: enquiry.id }),
       customerId,
       validUntil,
       currency,
@@ -182,7 +201,7 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
       {errors.length > 0 && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={errors.map((e, i) => <div key={i}>{e}</div>)} />}
       <Space wrap style={{ marginBottom: 12 }}>
         <div style={{ width: 340 }}>
-          <RefSelect path="/master/customers" params={{ status: 'ACTIVE' }} value={customerId} onChange={setCustomerId} disabled={fixedParty} placeholder="Customer" aria-label="Customer" />
+          <RefSelect path="/master/customers" params={{ status: 'ACTIVE' }} value={customerId} onChange={setCustomerId} disabled={fixedParty || !!enquiry} placeholder="Customer" aria-label="Customer" />
         </div>
         <DatePicker
           aria-label="Valid until"
@@ -206,10 +225,10 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
           {
             title: 'Product',
             width: 240,
-            render: (_, l) => <RefSelect path="/master/items" params={{ status: 'ACTIVE', type: 'FG' }} value={l.itemId} onChange={(v) => update(l.key, { itemId: v })} aria-label="Product" />,
+            render: (_, l) => <RefSelect path="/master/items" params={{ status: 'ACTIVE', type: 'FG' }} value={l.itemId} onChange={(v) => update(l.key, { itemId: v })} disabled={!!enquiry} aria-label="Product" />,
           },
-          { title: 'Unit', width: 120, render: (_, l) => <RefSelect path="/master/uoms" value={l.uomId} onChange={(v) => update(l.key, { uomId: v })} aria-label="Unit" /> },
-          { title: 'Quantity', width: 110, render: (_, l) => <Input aria-label="Quantity" inputMode="decimal" value={l.qty} onChange={(e) => update(l.key, { qty: e.target.value.trim() })} /> },
+          { title: 'Unit', width: 120, render: (_, l) => <RefSelect path="/master/uoms" value={l.uomId} onChange={(v) => update(l.key, { uomId: v })} disabled={!!enquiry} aria-label="Unit" /> },
+          { title: 'Quantity', width: 110, render: (_, l) => <Input aria-label="Quantity" inputMode="decimal" value={l.qty} onChange={(e) => update(l.key, { qty: e.target.value.trim() })} disabled={!!enquiry} /> },
           {
             title: 'Formula',
             width: 60,
@@ -260,16 +279,16 @@ function QuotationEditor({ quote, onClose, onSaved }: { quote: QuotationDto | nu
               </Space.Compact>
             ),
           },
-          { title: '', width: 40, render: (_, l) => <Button type="text" danger aria-label="Remove line" icon={<DeleteOutlined />} onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))} /> },
+          { title: '', width: 40, render: (_, l) => !enquiry && <Button type="text" danger aria-label="Remove line" icon={<DeleteOutlined />} onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))} /> },
         ]}
       />
-      <Button
+      {!enquiry && <Button
         icon={<PlusOutlined />}
         style={{ marginTop: 8 }}
         onClick={() => setLines((cur) => [...cur, { key: Math.max(0, ...cur.map((l) => l.key)) + 1, qty: '', unitPrice: '', per1000: false, costSheet: emptySheet() }])}
       >
         Add line
-      </Button>
+      </Button>}
     </Modal>
   );
 }

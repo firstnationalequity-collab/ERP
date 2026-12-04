@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentType } from 'react';
 import { Spin } from 'antd';
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { departmentReports } from '@albert/shared';
 import { useAuth } from './auth/AuthContext';
 import { LoginPage } from './auth/LoginPage';
 import { ChangePasswordPage } from './auth/ChangePasswordPage';
@@ -50,6 +51,7 @@ const FormulasPage = page(master, 'FormulasPage');
 const PriceListsPage = page(master, 'PriceListsPage');
 const PriceLookupPage = page(sales, 'PriceLookupPage');
 const QuotationsPage = page(sales, 'QuotationsPage');
+const EnquiriesPage = page(sales, 'EnquiriesPage');
 const CustomerReturnsPage = page(sales, 'CustomerReturnsPage');
 const DeliveriesPage = page(sales, 'DeliveriesPage');
 const SalesOrdersPage = page(sales, 'SalesOrdersPage');
@@ -69,6 +71,8 @@ const PurchaseOrdersPage = page(purch, 'PurchaseOrdersPage');
 const RequisitionsPage = page(purch, 'RequisitionsPage');
 const GrnPage = page(purch, 'GrnPage');
 const GatePassesPage = page(purch, 'GatePassesPage');
+const ImportRecordsPage = page(purch, 'ImportRecordsPage');
+const RfqsPage = page(purch, 'RfqsPage');
 const LandedCostPage = page(purch, 'LandedCostPage');
 const VendorInvoicesPage = page(purch, 'VendorInvoicesPage');
 const VendorPaymentsPage = page(purch, 'VendorPaymentsPage');
@@ -90,6 +94,7 @@ const DeviationsPage = page(qa, 'DeviationsPage');
 const BatchReleasePage = page(qa, 'BatchReleasePage');
 const TraceabilityPage = page(qa, 'TraceabilityPage');
 const DocumentTrackingPage = page(() => import('./pages/DocumentTrackingPage'), 'DocumentTrackingPage');
+const DepartmentReportsPage = page(() => import('./pages/DepartmentReportsPage'), 'DepartmentReportsPage');
 const LotSummaryPage = page(qa, 'LotSummaryPage');
 
 const pageLoading = (
@@ -125,6 +130,7 @@ export function App() {
         <Route path="/master/customers" element={<RequirePermission anyOf={['master.view']}><CustomersPage /></RequirePermission>} />
         <Route path="/master/price-lists" element={<RequirePermission anyOf={['master.view']}><PriceListsPage /></RequirePermission>} />
         <Route path="/sales/quotations" element={<RequirePermission anyOf={['sales.view']}><QuotationsPage /></RequirePermission>} />
+        <Route path="/sales/enquiries" element={<RequirePermission anyOf={['sales.view']}><EnquiriesPage /></RequirePermission>} />
         <Route path="/sales/delivery-orders" element={<RequirePermission anyOf={['fg.view']}><DeliveriesPage /></RequirePermission>} />
         <Route path="/sales/customer-returns" element={<RequirePermission anyOf={['fg.view']}><CustomerReturnsPage /></RequirePermission>} />
         <Route path="/sales/orders" element={<RequirePermission anyOf={['sales.view']}><SalesOrdersPage /></RequirePermission>} />
@@ -147,6 +153,8 @@ export function App() {
         <Route path="/purch/orders" element={<RequirePermission anyOf={['purch.view']}><PurchaseOrdersPage /></RequirePermission>} />
         <Route path="/purch/grns" element={<RequirePermission anyOf={['purch.view']}><GrnPage /></RequirePermission>} />
         <Route path="/purch/igps" element={<RequirePermission anyOf={['purch.view','purch.igp.create']}><GatePassesPage /></RequirePermission>} />
+        <Route path="/purch/imports" element={<RequirePermission anyOf={['purch.view']}><ImportRecordsPage /></RequirePermission>} />
+        <Route path="/purch/rfqs" element={<RequirePermission anyOf={['purch.view']}><RfqsPage /></RequirePermission>} />
         <Route path="/purch/landed-costs" element={<RequirePermission anyOf={['purch.view']}><LandedCostPage /></RequirePermission>} />
         <Route path="/purch/vendor-invoices" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorInvoicesPage /></RequirePermission>} />
         <Route path="/purch/vendor-payments" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorPaymentsPage /></RequirePermission>} />
@@ -156,6 +164,7 @@ export function App() {
         <Route path="/purch/ap-ageing" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><ApAgeingPage /></RequirePermission>} />
         <Route path="/quality/traceability" element={<RequirePermission anyOf={['qa.trace.view']}><TraceabilityPage /></RequirePermission>} />
         <Route path="/reports/document-tracking" element={<RequirePermission anyOf={['purch.view','fg.view']}><DocumentTrackingPage /></RequirePermission>} />
+        <Route path="/reports/department" element={<RequirePermission anyOf={departmentReports.map((report) => report.permission)}><DepartmentReportsPage /></RequirePermission>} />
         <Route path="/quality/lots" element={<RequirePermission anyOf={['inv.stock.view','qa.trace.view']}><LotSummaryPage /></RequirePermission>} />
         <Route path="/qc/specs" element={<RequirePermission anyOf={['qc.view']}><SpecsPage /></RequirePermission>} />
         <Route path="/qc/samples" element={<RequirePermission anyOf={['qc.view']}><SamplesPage /></RequirePermission>} />

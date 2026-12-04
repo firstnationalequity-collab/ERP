@@ -5,6 +5,7 @@ import { AppError } from '../../core/errors';
 import * as repo from './dashboard.repo';
 import { db } from '../../db/client';
 import { gatePassOverdueHours } from '../procurement/procurement.settings';
+import './inventory-alerts.settings';
 
 const permissions: Partial<Record<string, PermissionKey>> = {
   sales: 'sales.view', ar: 'fin.report.view', ap: 'purch.view', cash: 'fin.report.view', credit: 'sales.view',
@@ -30,4 +31,8 @@ export async function managementDashboard(auth: AuthContext, filters: DashboardQ
 
 export function dashboardLots(auth: AuthContext, query: DashboardLotsQuery) {
   return repo.dashboardLots(auth.companyId, companyToday(), auth.permissions.has('fin.report.view'), query);
+}
+
+export function dashboardSlowStock(auth: AuthContext, page: number, pageSize: number) {
+  return repo.slowStock(auth.companyId, companyToday(), page, pageSize);
 }

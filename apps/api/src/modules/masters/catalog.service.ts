@@ -5,7 +5,7 @@
 // the routes; references to other masters must exist and be active.
 import { Decimal } from 'decimal.js';
 import { eq } from 'drizzle-orm';
-import { PriceListStatus } from '@albert/shared';
+import { PriceListStatus, validStorageRanges } from '@albert/shared';
 import type {
   CategoryDto,
   ConversionDto,
@@ -323,8 +323,12 @@ export async function createLocation(auth: AuthContext, input: CreateLocationReq
 }
 export async function updateLocation(auth: AuthContext, id: string, input: UpdateLocationRequest): Promise<LocationDto> {
   await withTransaction(txContext(auth), async (tx) => {
-    found(await repo.findLocation(tx, auth.companyId, id), 'Location');
-    await repo.updateLocation(tx, id, sent(input));
+    const location = found(await repo.findLocation(tx, auth.companyId, id), 'Location');
+    const changes = sent(input);
+    if (!validStorageRanges({ ...location, ...changes })) {
+      throw new AppError('VALIDATION_FAILED', 'Give a valid minimum and maximum for each storage range');
+    }
+    await repo.updateLocation(tx, id, changes);
   });
   return getLocation(auth, id);
 }

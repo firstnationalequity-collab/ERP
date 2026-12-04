@@ -264,36 +264,38 @@ export async function authorizeExcess(auth: AuthContext, prId: string, lineId: s
 
 /** Order chosen lines of a SUBMITTED requisition on a new DRAFT PO; CONVERTED once every line is ordered. */
 export async function convertPr(auth: AuthContext, id: string, input: ConvertPrRequest): Promise<PoDto> {
-  const { lines: picked, ...header } = input;
-  const poId = await withTransaction(txContext(auth, 'convert purchase requisition'), async (tx) => {
-    const pr = await lockPr(tx, auth.companyId, id);
-    if (!['SUBMITTED','CONVERTED'].includes(pr.status)) {
-      throw new AppError('INVALID_TRANSITION', `Requisition ${pr.docNo} is ${pr.status}; department approval is required`);
-    }
-    const prLines = new Map((await repo.prLinesOf(tx, [id])).map((l) => [l.id, l]));
-    const ids = picked.map((p) => p.prLineId);
-    if (new Set(ids).size !== ids.length) throw new AppError('VALIDATION_FAILED', 'A requisition line is picked twice');
-    const foreign = ids.filter((x) => !prLines.has(x));
-    if (foreign.length > 0) throw new AppError('VALIDATION_FAILED', 'Lines do not belong to this requisition', { prLineIds: foreign });
-    const quantities = await repo.requisitionLineQuantities(tx, ids);
-    const newPo = await createPoInTx(
-      tx,
-      auth,
-      header,
-      picked.map((p) => {
-        const l = prLines.get(p.prLineId);
-        if (!l) throw new AppError('VALIDATION_FAILED', 'Line not found');
-        const { ordered, excess } = quantities.get(l.id)!;
-        const remaining = new Decimal(l.qty).plus(excess).minus(ordered);
-        const qty = p.qty ?? remaining.toFixed(4);
-        if (remaining.lte(0) || new Decimal(qty).gt(remaining)) {
-          throw new AppError('INVALID_TRANSITION', 'Ordered quantity exceeds requisition and authorized excess', { prLineId: l.id });
-        }
-        return { itemId: l.itemId, qty, unitPrice: p.unitPrice, notes: l.notes, prLineId: l.id };
-      }),
-    );
-    await refreshRequisitionCoverage(tx, auth, [id], 'Purchase order quantities changed');
-    return newPo;
-  });
+  const poId = await withTransaction(txContext(auth, 'convert purchase requisition'), (tx) => convertPrInTx(tx, auth, id, input));
   return getPo(auth, poId);
+}
+
+export async function convertPrInTx(tx: Tx, auth: AuthContext, id: string, input: ConvertPrRequest): Promise<string> {
+  const { lines: picked, ...header } = input;
+  const pr = await lockPr(tx, auth.companyId, id);
+  if (!['SUBMITTED','CONVERTED'].includes(pr.status)) {
+    throw new AppError('INVALID_TRANSITION', `Requisition ${pr.docNo} is ${pr.status}; department approval is required`);
+  }
+  const prLines = new Map((await repo.prLinesOf(tx, [id])).map((l) => [l.id, l]));
+  const ids = picked.map((p) => p.prLineId);
+  if (new Set(ids).size !== ids.length) throw new AppError('VALIDATION_FAILED', 'A requisition line is picked twice');
+  const foreign = ids.filter((x) => !prLines.has(x));
+  if (foreign.length > 0) throw new AppError('VALIDATION_FAILED', 'Lines do not belong to this requisition', { prLineIds: foreign });
+  const quantities = await repo.requisitionLineQuantities(tx, ids);
+  const newPo = await createPoInTx(
+    tx,
+    auth,
+    header,
+    picked.map((p) => {
+      const l = prLines.get(p.prLineId);
+      if (!l) throw new AppError('VALIDATION_FAILED', 'Line not found');
+      const { ordered, excess } = quantities.get(l.id)!;
+      const remaining = new Decimal(l.qty).plus(excess).minus(ordered);
+      const qty = p.qty ?? remaining.toFixed(4);
+      if (remaining.lte(0) || new Decimal(qty).gt(remaining)) {
+        throw new AppError('INVALID_TRANSITION', 'Ordered quantity exceeds requisition and authorized excess', { prLineId: l.id });
+      }
+      return { itemId: l.itemId, qty, unitPrice: p.unitPrice, notes: l.notes, prLineId: l.id };
+    }),
+  );
+  await refreshRequisitionCoverage(tx, auth, [id], 'Purchase order quantities changed');
+  return newPo;
 }

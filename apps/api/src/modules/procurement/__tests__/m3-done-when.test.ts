@@ -275,7 +275,8 @@ describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts
   it('posts every journal of the chain on its document date, with the roles §6 gives each event, and the GL equals the ledger', async () => {
     // ---- PO: import, USD 1,000 (100 kg × 10.00), PKR 279,500.00 at the PO-date rate; Purchase Manager band.
     const po = await orderAgainstRequisition(app, tokens['buyer']!, {
-      poDate: PO_DATE, vendorId: ids.supplier, poType: 'IMPORT', currency: 'USD', incoterm: 'CIF', lines: [{ itemId: ids.api, qty: '100', unitPrice: '10' }],
+      poDate: PO_DATE, vendorId: ids.supplier, poType: 'IMPORT', currency: 'USD', incoterm: 'CIF', deliveryDate: GRN_DATE,
+      lines: [{ itemId: ids.api, qty: '100', unitPrice: '10' }],
     });
     expect([po.status, po.body.error]).toEqual([201, undefined]);
     expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).body.status).toBe('PENDING_APPROVAL');
@@ -440,6 +441,29 @@ describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts
     expect(await netOn('VENDOR_PAYMENT', 'EXCHANGE_DIFFERENCE', docs)).toBe('-5030.00');
     expect(await netOn('VENDOR_INVOICE', 'PRICE_VARIANCE', docs)).toBe('-2820.00');
     expect(await netOn('VENDOR_PAYMENT', 'BANK', docs)).toBe('377890.00');
+    const window = `?from=${PO_DATE}&to=${PAY_DATE}`;
+    const lead = await call('buyer', 'get', `/department-reports/requisition-lead-time${window}`);
+    expect([lead.status, lead.body.error]).toEqual([200, undefined]);
+    expect(lead.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      cells: expect.objectContaining({ source: po.body.docNo, days: '0', quantity: '100.0000' }),
+    })]));
+    const performance = await call('buyer', 'get', `/department-reports/vendor-performance${window}`);
+    expect([performance.status, performance.body.error]).toEqual([200, undefined]);
+    expect(performance.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      key: ids.supplier, cells: expect.objectContaining({ due_lines: '1', on_time: '1', received_lots: '1', rejected_lots: '0' }),
+    })]));
+    const tax = await call('fm', 'get', `/department-reports/sales-tax${window}`);
+    expect([tax.status, tax.body.error]).toEqual([200, undefined]);
+    expect(tax.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      source: expect.objectContaining({ type: 'LANDED_COST', id: st }),
+      cells: expect.objectContaining({ direction: 'Input', tax: '51000.00' }),
+    })]));
+    const wht = await call('fm', 'get', `/department-reports/wht${window}`);
+    expect([wht.status, wht.body.error]).toEqual([200, undefined]);
+    expect(wht.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      source: expect.objectContaining({ id: p3.id }), cells: expect.objectContaining({ base: '14000.00', tax: '560.00' }),
+    })]));
+    expect((await call('buyer', 'get', `/department-reports/wht${window}`)).status).toBe(403);
   });
 
   it('refuses a PO for a GMP material from a vendor that is not its approved source (AVL_NOT_APPROVED)', async () => {
@@ -924,3 +948,53 @@ it('tracks procurement through payment and keeps unbilled dispatches until an in
   expect(sales.body.items[0].stages.invoice).toBeNull();
   expect((await arGet('qa', '/document-tracking?view=procurement')).status).toBe(403);
 }, 60_000);
+
+it('uses configured expiry and slow-stock horizons in dashboard counts and drilldowns', async () => {
+  const set = (key: string, days: number) => inTx('1', () => client.query(
+    'INSERT INTO core.settings (key,value) VALUES ($1,to_jsonb($2::integer)) ON CONFLICT (company_id,key) DO UPDATE SET value=EXCLUDED.value',
+    [key, days],
+  ));
+  await set('inv.alert.near_expiry_days', 1);
+  await set('inv.alert.slow_moving_days', 1);
+  const before = await arGet('wm', '/dashboard');
+  assertArOk(before);
+  expect(before.body.inventory).toMatchObject({ expiringDays: 1, expiringCount: 0 });
+  expect(before.body.slowStock.days).toBe(1);
+  const slow = await arGet('wm', '/dashboard/slow-stock');
+  assertArOk(slow);
+  expect(slow.body.total).toBe(before.body.slowStock.count);
+  expect(slow.body.items).toContainEqual(expect.objectContaining({ id: ids.api, code: 'E2E-API' }));
+  expect((await arGet('ar', '/dashboard/slow-stock')).status).toBe(403);
+  await set('inv.alert.near_expiry_days', 730);
+  await set('inv.alert.slow_moving_days', 730);
+  const after = await arGet('wm', '/dashboard');
+  assertArOk(after);
+  expect(after.body.inventory.expiringCount).toBeGreaterThan(0);
+  expect(after.body.slowStock).toEqual({ days: 730, count: 0 });
+  const expiry = await arGet('wm', '/dashboard/lots?kind=expiry');
+  assertArOk(expiry);
+  expect(expiry.body.total).toBe(after.body.inventory.expiringCount);
+});
+
+it('records an import proforma, shipment and customs clearance without a journal', async () => {
+  const importPo = await one("SELECT id FROM purch.purchase_orders WHERE po_type='IMPORT' AND status<>'CANCELLED' ORDER BY id LIMIT 1");
+  const localPo = await one("SELECT id FROM purch.purchase_orders WHERE po_type='LOCAL' ORDER BY id LIMIT 1");
+  const before = await one('SELECT count(*) AS id FROM fin.journal_entries');
+  const input = { poId: importPo, proformaNo: 'PI-2026-1', proformaDate: PO_DATE, amount: '170.50' };
+  expect((await call('buyer', 'post', '/purch/imports', { ...input, poId: localPo })).status).toBe(400);
+  expect((await call('store', 'post', '/purch/imports', input)).status).toBe(403);
+  const record = await call('buyer', 'post', '/purch/imports', input);
+  expect(record.status, JSON.stringify(record.body)).toBe(201);
+  expect(record.body).toMatchObject({ docNo: expect.stringMatching(/^IMP-/), poId: importPo, currency: 'USD', status: 'PLANNED' });
+  expect((await call('buyer', 'post', '/purch/imports', input)).status).toBe(409);
+  const route = '/purch/imports/' + record.body.id;
+  expect((await call('buyer', 'post', route + '/clear-customs', { clearedOn: INV_DATE })).status).toBe(409);
+  const shipment = { billOfLading: 'BL-1', vessel: 'Test Vessel', etd: PO_DATE, eta: GRN_DATE };
+  expect((await call('buyer', 'post', route + '/sail', { ...shipment, eta: '2026-10-01' })).status).toBe(400);
+  expect((await call('buyer', 'post', route + '/sail', shipment)).body.status).toBe('IN_TRANSIT');
+  expect((await call('buyer', 'post', route + '/arrive', { arrivedOn: GRN_DATE })).body.status).toBe('ARRIVED');
+  expect((await call('buyer', 'post', route + '/file-customs', { gdNo: 'GD-1', filedOn: GRN_DATE, customsAgent: 'Test Agent' })).body.status).toBe('CUSTOMS_FILED');
+  expect((await call('buyer', 'post', route + '/clear-customs', { clearedOn: INV_DATE })).body.status).toBe('CLEARED');
+  expect((await call('buyer', 'get', '/purch/imports?search=GD-1')).body.items).toHaveLength(1);
+  expect(await one('SELECT count(*) AS id FROM fin.journal_entries')).toBe(before);
+});

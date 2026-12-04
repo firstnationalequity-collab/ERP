@@ -28,7 +28,7 @@ describe('permission-driven sidebar', () => {
   it('requires financial report access to show customer ledger and AR ageing', () => {
     expect(keys(['fin.view'])).not.toContain('customer-ledger');
     expect(keys(['fin.view'])).not.toContain('ar-ageing');
-    expect(keys(['fin.report.view'])).toEqual(['home', 'customer-ledger', 'ar-ageing', 'fin-reports', 'inventory-accounts']);
+    expect(keys(['fin.report.view'])).toEqual(['home', 'customer-ledger', 'ar-ageing', 'fin-reports', 'finance-department-reports', 'inventory-accounts']);
   });
 
   it('shows purch.view holders requisitions, purchase orders and exchange rates, not journals', () => {
@@ -61,9 +61,12 @@ describe('permission-driven sidebar', () => {
       'price-lists',
       'price-lookup',
       'quotations',
+      'enquiries',
       'sales-orders',
+      'sales-department-reports',
     ]);
     expect(keys(['master.view'])).not.toContain('quotations');
+    expect(keys(['master.view'])).not.toContain('enquiries');
   });
 
   it('shows the credit-hold queue only to holders of sales.order.credit_override (M5 task 4)', () => {

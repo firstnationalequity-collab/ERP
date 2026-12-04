@@ -12,6 +12,17 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 6. Order part of an approved requisition line on one PO, then order the balance on another. For an excess, sign the additional quantity and reason as **demo.purchase_manager** before creating or editing the PO. Cancel an unreceived PO and confirm its quantity becomes available again.
 7. As **demo.finance_manager**, open Document tracking. Trace a procurement line through payment and a sales order through receipt. Filter by dates, document or status. Dispatch a delivery without posting its invoice and confirm the open quantity under Dispatched but not invoiced. Export the filtered rows to Excel.
 8. As **demo.sales_executive**, maintain Contacts on a customer and choose its primary contact. Dispatch a new delivery and check the contact on the delivery note. As **demo.qa_manager**, view a recall and check the current primary contact. As **demo.purchase_officer**, add or edit a vendor’s contacts.
+9. As **demo.admin**, set the inventory alert horizons. As **demo.warehouse_manager**, open Dashboard and compare the expiry and slow-moving counts with the lists. Check that only stock with a positive balance appears in the slow-moving list.
+10. As **demo.purchase_officer**, record the vendor proforma against an import PO. Record B/L, vessel and ETD/ETA, then arrival, GD, customs agent and clearance. A local PO and a clearance before customs filing are refused.
+11. As **demo.warehouse_manager**, dispatch a picked delivery with vehicle, driver and transporter. Upload the signed copy under Proof of delivery. Verify that the issued delivery note remains available. Dispatch without transport details and proof attached before dispatch are refused.
+
+12. As **demo.sales_executive**, record a customer enquiry with strength, pack and quantity. Choose Create quotation, fill in the price and cost sheet, and save. The enquiry links to the draft. A cancelled or converted enquiry cannot create another quotation.
+
+13. As **demo.warehouse_manager**, record a storage zone and temperature and humidity limits on a location and item. As **demo.storekeeper**, receive a GRN into that location and verify the warning appears for a different zone or unsuitable range, and clears for a compatible location. Editing an active GMP item's limits needs the QA countersign.
+
+14. As **demo.admin**, configure `purch.rfq.min_value` with a PKR amount, for example `{"amount":"100000"}`. As **demo.purchase_officer**, create an RFQ from an approved requisition and download the request for each vendor. Record offers and compare unit prices, total PKR and dates. Select an offer to create its PO. Above the threshold, three quotes are required unless **demo.purchase_manager** approves a reason in My approvals.
+
+15. Open each department's reports and filter the dates. Check PR lead time and vendor deliveries against a PO and GRN. In Sales, compare open balances and OTIF with partial and completed deliveries. In Production, compare a planned batch with its verified output. As **demo.finance_manager**, reconcile margin, sales tax and withholding to posted journals, then export the reports to Excel.
 
 ## Refusals to verify
 

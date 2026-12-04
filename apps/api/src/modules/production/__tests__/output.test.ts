@@ -370,6 +370,11 @@ describe('output / yield: the doer signs, a different user verifies', () => {
   it('a different Supervisor verifies: FG lot in QUARANTINE at the provisional value, OUTPUT + FG_OUTPUT (Dr FG / Cr WIP), QC sample request', async () => {
     const res = await check('sup2', ids.order!, ids.out2!, 'verify', 'REVIEWED', 'Count and labels checked');
     expectOk(res);
+    const report = await get('sup2', `/department-reports/production-plan-actual?from=2026-11-01&to=${TODAY}`);
+    expectOk(report);
+    expect(report.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      key: ids.order, cells: expect.objectContaining({ actual_qty: '990.0000', expected_output: '1000.0000', variance_qty: '-10.0000' }),
+    })]));
     // 10 kg × 12.50 issued = 125.00 provisional; 125.00 ÷ 990 = 0.126263 per tablet.
     expect(res.body.outputs[0]).toMatchObject({ status: 'VERIFIED', checkedBy: userIds.sup2, lotNo: ids.batchNo, lotStatus: 'QUARANTINE', outputValue: '125.00' });
     expect(await lotOf(ids.batchNo!)).toMatchObject({

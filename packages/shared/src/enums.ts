@@ -137,6 +137,8 @@ export const PurchaseRequisitionStatus = ['DRAFT', 'PENDING_APPROVAL', 'SUBMITTE
 export type PurchaseRequisitionStatus = (typeof PurchaseRequisitionStatus)[number];
 export const RequestingDepartment = ['Procurement', 'Production', 'Warehouse', 'Finance', 'Sales', 'QC', 'QA'] as const;
 export type RequestingDepartment = (typeof RequestingDepartment)[number];
+export const ImportStatus = ['PLANNED','IN_TRANSIT','ARRIVED','CUSTOMS_FILED','CLEARED'] as const;
+export type ImportStatus = (typeof ImportStatus)[number];
 export const purchaseRequisitionRule = (department: RequestingDepartment) => `PURCHASE_REQUISITION_${department.toUpperCase()}`;
 
 /** A LOCAL PO is in PKR; an IMPORT PO names its currency and incoterm (0023). */
@@ -546,6 +548,10 @@ export const ArKind = ['SALES_INVOICE', 'TOLL_INVOICE', 'CREDIT_NOTE', 'CUSTOMER
 export type ArKind = typeof ArKind[number];
 export const ArStatus = ['DRAFT', 'PENDING_APPROVAL', 'POSTED', 'REVERSED', 'CANCELLED'] as const;
 export type ArStatus = typeof ArStatus[number];
+export const EnquiryStatus = ['OPEN', 'CONVERTED', 'CANCELLED'] as const;
+export type EnquiryStatus = (typeof EnquiryStatus)[number];
+export const RfqStatus = ['OPEN', 'WAIVER_PENDING', 'WAIVED', 'AWARDED'] as const;
+export type RfqStatus = (typeof RfqStatus)[number];
 
 /** Stock adjustment (core enhancement 4, 0078): DRAFT → PENDING_APPROVAL → POSTED on the last approval; a rejection returns it to DRAFT. */
 export const StockAdjustmentStatus = ['DRAFT', 'PENDING_APPROVAL', 'POSTED', 'CANCELLED'] as const;

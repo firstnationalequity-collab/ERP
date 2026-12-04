@@ -153,6 +153,15 @@ function GrnEditor({ grn, onClose, onSaved }: { grn: GrnDto | null; onClose(): v
   );
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const itemIds = [...new Set(lines.flatMap((line) => {
+    const item = receipt?.lines.find((source) => source.poLineId === line.poLineId);
+    return item ? [item.itemId] : [];
+  }))].sort().join(',');
+  const storage = useQuery({
+    queryKey: ['purch', 'storage-warnings', header.locationId, itemIds],
+    enabled: !!header.locationId && !!itemIds,
+    queryFn: () => api<string[]>(`/purch/grns/storage-warnings?${new URLSearchParams({ locationId: header.locationId ?? '', items: itemIds })}`),
+  });
 
   // An existing draft loads its PO at once; a new GRN waits for the scan.
   useQuery({
@@ -248,6 +257,8 @@ function GrnEditor({ grn, onClose, onSaved }: { grn: GrnDto | null; onClose(): v
             <Input aria-label="Delivery note" placeholder="Vendor delivery note no." style={{ width: 200 }} value={header.deliveryNoteNo} onChange={(e) => setHeader((h) => ({ ...h, deliveryNoteNo: e.target.value }))} />
             <Input aria-label="Notes" placeholder="Notes" style={{ width: 300 }} value={header.notes} onChange={(e) => setHeader((h) => ({ ...h, notes: e.target.value }))} />
           </Space>
+          {storage.isError && <Alert type="warning" message="Storage compatibility could not be checked." />}
+          {!!storage.data?.length && <Alert type="warning" showIcon message="Storage conditions differ" description={storage.data.join('. ')} />}
           <Table<EditLine>
             rowKey="key"
             size="small"
@@ -380,6 +391,7 @@ function GrnDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): 
     >
       {g && (
         <>
+          {g.status === 'DRAFT' && !!g.storageWarnings.length && <Alert type="warning" showIcon message="Storage conditions differ" description={g.storageWarnings.join('. ')} />}
           <Descriptions size="small" column={2} bordered>
             <Descriptions.Item label="PO">{g.poDocNo}</Descriptions.Item>
             <Descriptions.Item label="Status"><StatusTag status={g.status} /></Descriptions.Item>

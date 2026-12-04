@@ -29,6 +29,7 @@ import { RefLabel } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
 import { formatDecimal } from '../../lib/format';
 import { MasterPage, enumOptions, yesNo } from './MasterPage';
+import { storageRangeFields, storageRangeValues } from './storageRangeFields';
 
 const activeCol = <T extends { isActive: boolean }>() => ({
   key: 'isActive',
@@ -261,16 +262,18 @@ export function LocationsPage() {
             { name: 'code', label: 'Code', kind: 'text' },
             { name: 'name', label: 'Name', kind: 'text' },
             { name: 'storageZone', label: 'Storage condition', kind: 'select', options: enumOptions(StorageZone) },
+            ...storageRangeFields,
             { name: 'isReturnsArea', label: 'Returns area (customer returns are received here)', kind: 'switch' },
           ],
         },
         edit: {
           schema: UpdateLocationRequest,
           readOnly: (r) => [{ label: 'Code', value: r.code }, { label: 'Warehouse', value: <RefLabel path="/master/warehouses" id={r.warehouseId} /> }],
-          initial: (r) => ({ name: r.name, storageZone: r.storageZone, isReturnsArea: r.isReturnsArea }),
+          initial: (r) => ({ name: r.name, storageZone: r.storageZone, isReturnsArea: r.isReturnsArea, ...storageRangeValues(r) }),
           fields: () => [
             { name: 'name', label: 'Name', kind: 'text' },
             { name: 'storageZone', label: 'Storage condition', kind: 'select', options: enumOptions(StorageZone) },
+            ...storageRangeFields,
             { name: 'isReturnsArea', label: 'Returns area (customer returns are received here)', kind: 'switch' },
           ],
         },

@@ -35,6 +35,11 @@ export async function itemsByIds(q: Queryable, companyId: string, ids: string[])
       categoryId: items.categoryId,
       shelfLifeDays: items.shelfLifeDays,
       qcRequired: items.qcRequired,
+      storageZone: items.storageZone,
+      minTemperature: items.minTemperature,
+      maxTemperature: items.maxTemperature,
+      minHumidity: items.minHumidity,
+      maxHumidity: items.maxHumidity,
     })
     .from(items)
     .innerJoin(uoms, eq(uoms.id, items.baseUomId))
@@ -92,7 +97,14 @@ export async function approvedSourcesFor(q: Queryable, companyId: string, vendor
 export async function locationsByIds(q: Queryable, companyId: string, ids: string[]) {
   if (ids.length === 0) return [];
   return q
-    .select({ id: locations.id, code: locations.code, name: locations.name, warehouseCode: warehouses.code, isActive: locations.isActive })
+    .select({
+      id: locations.id, code: locations.code, name: locations.name, warehouseCode: warehouses.code, isActive: locations.isActive,
+      storageZone: locations.storageZone,
+      minTemperature: locations.minTemperature,
+      maxTemperature: locations.maxTemperature,
+      minHumidity: locations.minHumidity,
+      maxHumidity: locations.maxHumidity,
+    })
     .from(locations)
     .innerJoin(warehouses, eq(warehouses.id, locations.warehouseId))
     .where(and(eq(locations.companyId, companyId), inArray(locations.id, ids)));

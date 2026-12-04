@@ -150,7 +150,25 @@ export interface CategoryDto extends Stamped {
   isActive: boolean;
 }
 
+const temperature = z.string().regex(/^-?\d{1,4}(\.\d{1,2})?$/).refine((value) => Number(value) >= -273.15 && Number(value) <= 1000).nullable().optional();
+const humidity = z.string().regex(/^\d{1,3}(\.\d{1,2})?$/).refine((value) => Number(value) <= 100).nullable().optional();
+const storageRangeFields = {
+  minTemperature: temperature, maxTemperature: temperature, minHumidity: humidity, maxHumidity: humidity,
+};
+export interface StorageRanges {
+  minTemperature: string | null;
+  maxTemperature: string | null;
+  minHumidity: string | null;
+  maxHumidity: string | null;
+}
+export const StorageRangeKeys = ['minTemperature', 'maxTemperature', 'minHumidity', 'maxHumidity'] as const;
+export function validStorageRanges(values: Partial<StorageRanges>): boolean {
+  const ordered = (min: string | null | undefined, max: string | null | undefined) =>
+    min == null ? max == null : max != null && Number(min) <= Number(max);
+  return ordered(values.minTemperature, values.maxTemperature) && ordered(values.minHumidity, values.maxHumidity);
+}
 const itemFields = {
+  ...storageRangeFields,
   name,
   categoryId: id,
   taxCodeId: id.nullable().optional(),
@@ -172,6 +190,7 @@ const retestWithinShelfLife = (v: { shelfLifeDays?: number | null; retestDays?: 
 export const CreateItemRequest = z
   .object({ code: code(/^[A-Z0-9][A-Z0-9_./-]*$/, 40), type: z.enum(ItemType), baseUomId: id, ...itemFields })
   .strict()
+  .refine(validStorageRanges, 'Give both limits of each storage range, with the minimum at or below the maximum')
   .refine(retestWithinShelfLife, { message: 'Retest period cannot exceed shelf life', path: ['retestDays'] })
   .refine((v) => v.shelfLifeMonths == null || v.type === 'FG', { message: 'Shelf life in months is for FG items', path: ['shelfLifeMonths'] })
   .refine((v) => v.shelfLifeDays == null || v.type !== 'FG', { message: "An FG item's shelf life is in months", path: ['shelfLifeDays'] })
@@ -181,14 +200,16 @@ export type CreateItemRequest = z.infer<typeof CreateItemRequest>;
  * Fields of a GMP item whose change after DRAFT needs a countersign by a holder of master.item.approve who is
  * not the editor (owner decision 18-11-2026; DB guard 0011). Name, category and tax code stay free.
  */
-export const GmpItemSensitiveFields = ['shelfLifeDays', 'shelfLifeMonths', 'retestDays', 'storageZone', 'isControlled', 'isPrinted'] as const;
+export const GmpItemSensitiveFields = [
+  'shelfLifeDays', 'shelfLifeMonths', 'retestDays', 'storageZone', 'isControlled', 'isPrinted', ...StorageRangeKeys,
+] as const;
 /** Owner 2026-11-25 (answer 4): qc_required of ANY item type, after DRAFT, needs the same QA countersign (0028). */
 export const QcItemSensitiveFields = ['qcRequired'] as const;
 export const UpdateItemRequest = z
   .object({ ...itemFields, name: name.optional(), categoryId: id.optional(), countersign: WitnessSignRequest.optional() })
   .strict();
 export type UpdateItemRequest = z.infer<typeof UpdateItemRequest>;
-export interface ItemDto extends Stamped {
+export interface ItemDto extends Stamped, StorageRanges {
   code: string;
   name: string;
   type: ItemType;
@@ -252,14 +273,14 @@ export interface ProductionLineDto extends Stamped {
 }
 
 export const CreateLocationRequest = z
-  .object({ warehouseId: id, code: code(/^[A-Z0-9][A-Z0-9_./-]*$/, 30), name, storageZone: z.enum(StorageZone).default('AMBIENT'), isReturnsArea: z.boolean().default(false) })
-  .strict();
+  .object({ warehouseId: id, code: code(/^[A-Z0-9][A-Z0-9_./-]*$/, 30), name, storageZone: z.enum(StorageZone).default('AMBIENT'), isReturnsArea: z.boolean().default(false), ...storageRangeFields })
+  .strict().refine(validStorageRanges, 'Give both limits of each storage range, with the minimum at or below the maximum');
 export type CreateLocationRequest = z.infer<typeof CreateLocationRequest>;
 export const UpdateLocationRequest = z
-  .object({ name: name.optional(), storageZone: z.enum(StorageZone).optional(), isReturnsArea: z.boolean().optional() })
+  .object({ name: name.optional(), storageZone: z.enum(StorageZone).optional(), isReturnsArea: z.boolean().optional(), ...storageRangeFields })
   .strict();
 export type UpdateLocationRequest = z.infer<typeof UpdateLocationRequest>;
-export interface LocationDto extends Stamped {
+export interface LocationDto extends Stamped, StorageRanges {
   warehouseId: string;
   code: string;
   name: string;

@@ -24,6 +24,8 @@ import { requirePermission } from '../../core/rbac/require-permission';
 import { asyncHandler, authOf } from '../../core/auth/middleware';
 import { idempotent } from '../../core/idempotency/idempotency';
 import * as quotations from './quotations.service';
+import { CreateEnquiry, EnquiryQuery } from '@albert/shared';
+import * as enquiries from './enquiries.service';
 import * as orders from './orders.service';
 import * as deliveries from './deliveries.service';
 
@@ -35,6 +37,19 @@ const once = idempotent({ required: false });
 
 export const salesRouter = Router();
 const r = salesRouter;
+
+r.get('/enquiries', VIEW, asyncHandler(async (req, res) => {
+  res.json(await enquiries.listEnquiries(authOf(req), EnquiryQuery.parse(req.query)));
+}));
+r.get('/enquiries/:id', VIEW, asyncHandler(async (req, res) => {
+  res.json(await enquiries.getEnquiry(authOf(req), idOf(req)));
+}));
+r.post('/enquiries', MANAGE, asyncHandler(async (req, res) => {
+  res.status(201).json(await enquiries.createEnquiry(authOf(req), CreateEnquiry.parse(req.body)));
+}));
+r.post('/enquiries/:id/cancel', MANAGE, asyncHandler(async (req, res) => {
+  res.json(await enquiries.cancelEnquiry(authOf(req), idOf(req), QuotationReasonRequest.parse(req.body).reason));
+}));
 
 // ---------------------------------------------------------------- quotations (sales.quotation.manage; approval in the inbox)
 r.get('/quotations', VIEW, asyncHandler(async (req, res) => { res.json(await quotations.listQuotations(authOf(req), QuotationListQuery.parse(req.query))); }));
@@ -113,6 +128,9 @@ r.post('/deliveries/:id/dispatch', DISPATCH, posting, asyncHandler(async (req, r
 r.get('/deliveries/:id/note/pdf', FG_VIEW, asyncHandler(async (req, res) => {
   const { bytes, fileName } = await deliveries.deliveryNote(authOf(req), idOf(req));
   res.attachment(fileName).type('application/pdf').send(bytes);
+}));
+r.post('/deliveries/:id/proof', DISPATCH, asyncHandler(async (req, res) => {
+  res.json(await deliveries.openDeliveryProof(authOf(req), idOf(req)));
 }));
 r.get('/return-locations', FG_VIEW, asyncHandler(async (req, res) => {
   res.json(await deliveries.returnLocations(authOf(req)));

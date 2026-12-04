@@ -57,6 +57,7 @@ import {
   assertReceiptSource,
   purchItems,
   purchLocations,
+  storageMismatch,
   purchVendors,
   type PurchItemRef,
 } from '../masters/purch-refs.service';
@@ -241,6 +242,11 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.GrnRow[]): Pro
       locationId: r.locationId,
       locationCode: loc ? `${loc.warehouseCode}/${loc.code}` : '',
       locationName: loc?.name ?? '',
+      storageWarnings: loc ? [...new Set(lines.filter((line) => line.grnId === r.id).flatMap((line) => {
+        const item = items.get(line.itemId);
+        const warning = item && storageMismatch(item, loc);
+        return warning ? [warning] : [];
+      }))] : [],
       deliveryNoteNo: r.deliveryNoteNo,
       notes: r.notes,
       exchangeRate: r.exchangeRate,
@@ -289,6 +295,16 @@ export async function getGrn(auth: AuthContext, id: string): Promise<GrnDto> {
   const [dto] = await toDtos(db, auth.companyId, [row]);
   if (!dto) throw new AppError('NOT_FOUND', 'GRN not found');
   return dto;
+}
+
+export async function checkStorage(auth: AuthContext, locationId: string, itemIds: string[]): Promise<string[]> {
+  const [locations, items] = await Promise.all([
+    purchLocations(db, auth.companyId, [locationId]),
+    purchItems(db, auth.companyId, itemIds),
+  ]);
+  const location = locations.get(locationId);
+  if (!location) throw new AppError('NOT_FOUND', 'Location not found');
+  return [...items.values()].flatMap((item) => storageMismatch(item, location) ?? []);
 }
 
 // ---------------------------------------------------------------- writing

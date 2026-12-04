@@ -396,6 +396,38 @@ describe('quotations (sales.quotation.manage)', () => {
   });
 });
 
+describe('customer enquiries', () => {
+  const enquiry = () => ({ customerId: ids.cust, itemId: ids.fg, uomId: ids.tab, strength: '500 mg', pack: '30 tablets', qty: '10000' });
+
+  it('records, finds and converts an enquiry through the standard quotation workflow exactly once', async () => {
+    const opened = await post('se', '/sales/enquiries', enquiry());
+    expectOk(opened, 201);
+    const id = opened.body.id as string;
+    expect(opened.body).toMatchObject({ ...enquiry(), qty: '10000.0000', status: 'OPEN', quotationId: null });
+    const listed = await get('se', '/sales/enquiries?status=OPEN&search=City');
+    expectOk(listed);
+    expect(listed.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ id })]));
+    expectError(await post('se', '/sales/quotations', quote({ enquiryId: id, lines: [tabLine({ qty: '9999' })] })), 400, 'VALIDATION_FAILED');
+    expect((await get('se', `/sales/enquiries/${id}`)).body.status).toBe('OPEN');
+    const converted = await post('se', '/sales/quotations', quote({ enquiryId: id }));
+    expectOk(converted, 201);
+    expect((await get('se', `/sales/enquiries/${id}`)).body).toMatchObject({ status: 'CONVERTED', quotationId: converted.body.id });
+    expectError(await post('se', '/sales/quotations', quote({ enquiryId: id })), 409, 'INVALID_TRANSITION');
+    await expect(asSystem("UPDATE sales.enquiries SET strength='100mg' WHERE id=$1", [id])).rejects.toThrow('RECORD_LOCKED');
+  });
+
+  it('requires sales permissions and substantive details and refuses conversion after cancellation', async () => {
+    expectError(await post('wm', '/sales/enquiries', enquiry()), 403, 'FORBIDDEN');
+    expectError(await post('se', '/sales/enquiries', { ...enquiry(), strength: '' }), 400, 'VALIDATION_FAILED');
+    const opened = await post('se', '/sales/enquiries', enquiry());
+    expectOk(opened, 201);
+    const id = opened.body.id as string;
+    expectOk(await post('se', `/sales/enquiries/${id}/cancel`, { reason: 'Customer withdrew their request' }));
+    expect((await get('se', `/sales/enquiries/${id}`)).body.status).toBe('CANCELLED');
+    expectError(await post('se', '/sales/quotations', quote({ enquiryId: id })), 409, 'INVALID_TRANSITION');
+  });
+});
+
 describe('quotation versions (approved = locked; a change is a new version)', () => {
   it('revises an APPROVED or SENT quotation into a new DRAFT version; the old version moves no more', async () => {
     const v1 = await approvedQuote(quote({ validUntil: day(9) }));
