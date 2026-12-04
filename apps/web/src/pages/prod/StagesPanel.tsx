@@ -1,11 +1,13 @@
 // Batch stages (M6 task 4; 0056): signed in routing order. Before a stage that needs it, Production clears the line
 // and signs (PERFORMED); IPQA verifies (REVIEWED) or rejects (REJECTED) the clearance. The stage is signed (PERFORMED)
 // on the verified line with its machine / labour hours and IPC notes. Owner 2026-12-01: no stage is signed while an
-// issue of the batch waits for its dispensing checker.
+// issue of the batch waits for its dispensing checker. IPC checks (owner 2026-12-04, PRD-05; 0092): one result per check
+// of the stage, flagged here against its limits; a result outside its limits needs an OPEN deviation of the batch.
 import { useState } from 'react';
 import { Alert, Button, Descriptions, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { BatchStageDto, BatchStagesDto, LineClearanceDto, ProductionOrderDto } from '@albert/shared';
+import { scaled4, type BatchOpenDeviationDto, type BatchStageDto, type BatchStagesDto, type IpcCheckDto, type LineClearanceDto, type ProductionOrderDto } from '@albert/shared';
+import { ipcCheckText } from '../master/FormulaStages';
 import { api, newIdempotencyKey } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
 import { ESignModal } from '../../components/ESignModal';
@@ -19,8 +21,16 @@ interface LineRef {
 
 type Pending =
   | { kind: 'clear'; stage: BatchStageDto; lineId: string; notes: string }
-  | { kind: 'sign'; stage: BatchStageDto; lineId: string; machineHours: string; labourHours: string; ipcNotes: string }
+  | { kind: 'sign'; stage: BatchStageDto; lineId: string; machineHours: string; labourHours: string; ipcNotes: string; ipc: Record<string, string>; deviationId: string | undefined }
   | { kind: 'verify' | 'reject'; clearance: LineClearanceDto };
+
+const NUMBER = /^-?\d{1,14}(\.\d{1,4})?$/;
+/** Within the check's inclusive limits; null while the value is not a number yet (the server decides). */
+function ipcWithin(c: IpcCheckDto, value: string | undefined): boolean | null {
+  if (!value || !NUMBER.test(value)) return null;
+  const v = scaled4(value);
+  return (c.lowerLimit === null || v >= scaled4(c.lowerLimit)) && (c.upperLimit === null || v <= scaled4(c.upperLimit));
+}
 
 export function StagesPanel({ order }: { order: ProductionOrderDto }) {
   const { can, user } = useAuth();
@@ -30,6 +40,13 @@ export function StagesPanel({ order }: { order: ProductionOrderDto }) {
   const lines = useQuery({ queryKey: ['prod', 'production-lines'], queryFn: () => api<LineRef[]>('/prod/production-lines') });
   const [form, setForm] = useState<Pending | null>(null);
   const [signing, setSigning] = useState<Pending | null>(null);
+  const signForm = form?.kind === 'sign' ? form : null;
+  const outside = signForm ? signForm.stage.ipcChecks.filter((c) => ipcWithin(c, signForm.ipc[c.id]) === false) : [];
+  const openDeviations = useQuery({
+    queryKey: ['prod', 'orders', order.id, 'open-deviations'],
+    enabled: outside.length > 0,
+    queryFn: () => api<BatchOpenDeviationDto[]>(`/prod/orders/${order.id}/open-deviations`),
+  });
   const stages = data.data?.stages ?? [];
   const next = stages.find((s) => s.status === 'PENDING');
   const open = (s: BatchStageDto) => s.clearances.find((c) => c.status !== 'REJECTED');
@@ -44,7 +61,15 @@ export function StagesPanel({ order }: { order: ProductionOrderDto }) {
     if (p.kind === 'sign') {
       await api(`${base}/stages/${p.stage.id}/sign`, {
         ...opts,
-        body: { productionLineId: p.lineId, machineHours: p.machineHours, labourHours: p.labourHours, ipcNotes: p.ipcNotes.trim() || null, signature },
+        body: {
+          productionLineId: p.lineId,
+          machineHours: p.machineHours,
+          labourHours: p.labourHours,
+          ipcNotes: p.ipcNotes.trim() || null,
+          ipcResults: p.stage.ipcChecks.map((c) => ({ checkId: c.id, value: p.ipc[c.id] ?? '' })),
+          deviationId: p.stage.ipcChecks.some((c) => ipcWithin(c, p.ipc[c.id]) === false) ? (p.deviationId ?? null) : null,
+          signature,
+        },
       });
     }
     if (p.kind === 'verify' || p.kind === 'reject') await api(`${base}/clearances/${p.clearance.id}/${p.kind}`, { ...opts, body: { signature } });
@@ -61,7 +86,7 @@ export function StagesPanel({ order }: { order: ProductionOrderDto }) {
           <Button size="small" onClick={() => setForm({ kind: 'clear', stage: s, lineId: '', notes: '' })}>Clear line</Button>
         )}
         {order.status === 'IN_PROCESS' && (!s.lineClearanceRequired || c?.status === 'VERIFIED') && (
-          <Button size="small" type="primary" onClick={() => setForm({ kind: 'sign', stage: s, lineId: verifiedLine(s) ?? '', machineHours: '', labourHours: '', ipcNotes: '' })}>
+          <Button size="small" type="primary" onClick={() => setForm({ kind: 'sign', stage: s, lineId: verifiedLine(s) ?? '', machineHours: '', labourHours: '', ipcNotes: '', ipc: {}, deviationId: undefined })}>
             Sign stage
           </Button>
         )}
@@ -105,17 +130,42 @@ export function StagesPanel({ order }: { order: ProductionOrderDto }) {
         dataSource={stages}
         locale={{ emptyText: 'No stages: the batch is not released yet' }}
         expandable={{
-          rowExpandable: (s) => Boolean(s.instructions || s.ipcNotes),
+          rowExpandable: (s) => Boolean(s.instructions || s.ipcNotes || s.ipcChecks.length > 0),
           expandedRowRender: (s) => (
             <Descriptions size="small" column={1}>
               {s.instructions && <Descriptions.Item label="Instructions">{s.instructions}</Descriptions.Item>}
               {s.ipcNotes && <Descriptions.Item label="IPC notes">{s.ipcNotes}</Descriptions.Item>}
+              {s.ipcChecks.length > 0 && (
+                <Descriptions.Item label="IPC checks">
+                  <Space direction="vertical" size={0}>
+                    {s.ipcChecks.map((c) => {
+                      const r = s.ipcResults.find((x) => x.checkId === c.id);
+                      return (
+                        <span key={c.id}>
+                          {ipcCheckText(c)}
+                          {r && <Tag color={r.withinLimits ? 'green' : 'red'} style={{ marginLeft: 6 }}>{`${formatDecimal(r.value, 4)}${r.withinLimits ? '' : ' — out of limits'}`}</Tag>}
+                        </span>
+                      );
+                    })}
+                    {s.ipcDeviationDocNo && <Typography.Text type="secondary">{`Deviation ${s.ipcDeviationDocNo}`}</Typography.Text>}
+                  </Space>
+                </Descriptions.Item>
+              )}
             </Descriptions>
           ),
         }}
         columns={[
           { title: '#', dataIndex: 'stageNo', width: 40 },
-          { title: 'Stage', render: (_, s) => <>{s.name}{s.ipcRequired && <Tag style={{ marginLeft: 6 }}>IPC</Tag>}</> },
+          {
+            title: 'Stage',
+            render: (_, s) => (
+              <>
+                {s.name}
+                {(s.ipcRequired || s.ipcChecks.length > 0) && <Tag style={{ marginLeft: 6 }}>IPC</Tag>}
+                {s.ipcResults.some((r) => !r.withinLimits) && <Tag color="red">IPC out of limits</Tag>}
+              </>
+            ),
+          },
           { title: 'Line clearance', render: (_, s) => clearanceCell(s) },
           {
             title: 'Signed',
@@ -142,7 +192,14 @@ export function StagesPanel({ order }: { order: ProductionOrderDto }) {
           title={`${form.kind === 'clear' ? 'Clear the line for' : 'Sign'} stage ${form.stage.stageNo} — ${form.stage.name}`}
           okText="Continue to e-signature"
           okButtonProps={{
-            disabled: !form.lineId || (form.kind === 'sign' && (!form.machineHours || !form.labourHours || (form.stage.ipcRequired && !form.ipcNotes.trim()))),
+            disabled:
+              !form.lineId ||
+              (form.kind === 'sign' &&
+                (!form.machineHours ||
+                  !form.labourHours ||
+                  (form.stage.ipcRequired && !form.ipcNotes.trim()) ||
+                  form.stage.ipcChecks.some((c) => ipcWithin(c, form.ipc[c.id]) === null) ||
+                  (outside.length > 0 && !form.deviationId))),
           }}
           onCancel={() => setForm(null)}
           onOk={() => {
@@ -174,6 +231,35 @@ export function StagesPanel({ order }: { order: ProductionOrderDto }) {
                   onChange={(e) => setForm({ ...form, ipcNotes: e.target.value })}
                   aria-label="IPC notes"
                 />
+                {form.stage.ipcChecks.map((c) => {
+                  const within = ipcWithin(c, form.ipc[c.id]);
+                  return (
+                    <Input
+                      key={c.id}
+                      addonBefore={ipcCheckText(c)}
+                      inputMode="decimal"
+                      status={within === false ? 'error' : undefined}
+                      suffix={within === false ? <Typography.Text type="danger">Out of limits</Typography.Text> : within ? <Typography.Text type="success">Within</Typography.Text> : undefined}
+                      value={form.ipc[c.id] ?? ''}
+                      onChange={(e) => setForm({ ...form, ipc: { ...form.ipc, [c.id]: e.target.value.trim() } })}
+                      aria-label={`IPC result ${c.name}`}
+                    />
+                  );
+                })}
+                {outside.length > 0 && (
+                  <>
+                    <Alert type="error" showIcon message={`${outside.map((c) => c.name).join(', ')} outside the limits: name an open deviation of this batch (raise one in QA → Deviations).`} />
+                    <Select
+                      style={{ width: '100%' }}
+                      placeholder="Open deviation of the batch"
+                      aria-label="Deviation"
+                      loading={openDeviations.isLoading}
+                      value={form.deviationId}
+                      options={(openDeviations.data ?? []).map((d) => ({ value: d.id, label: `${d.docNo} — ${d.description}` }))}
+                      onChange={(v: string) => setForm({ ...form, deviationId: v })}
+                    />
+                  </>
+                )}
               </>
             )}
           </Space>

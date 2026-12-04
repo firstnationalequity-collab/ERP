@@ -11,6 +11,7 @@ import {
   locations,
   masterFormulaLines,
   masterFormulaStages,
+  formulaStageIpcChecks,
   masterFormulas,
   priceListLines,
   priceLists,
@@ -39,6 +40,7 @@ export type ProductRow = typeof products.$inferSelect;
 export type FormulaRow = typeof masterFormulas.$inferSelect;
 export type FormulaLineRow = typeof masterFormulaLines.$inferSelect;
 export type FormulaStageRow = typeof masterFormulaStages.$inferSelect;
+export type IpcCheckRow = typeof formulaStageIpcChecks.$inferSelect;
 export type ProductionLineRow = typeof productionLines.$inferSelect;
 export type PriceListRow = typeof priceLists.$inferSelect;
 export type PriceListLineRow = typeof priceListLines.$inferSelect;
@@ -457,8 +459,30 @@ export async function formulaStages(q: Queryable, formulaId: string): Promise<Fo
 export async function deleteFormulaStages(tx: Tx, formulaId: string): Promise<void> {
   await tx.delete(masterFormulaStages).where(eq(masterFormulaStages.formulaId, formulaId));
 }
-export async function insertFormulaStages(tx: Tx, rows: (typeof masterFormulaStages.$inferInsert)[]): Promise<void> {
-  if (rows.length > 0) await tx.insert(masterFormulaStages).values(rows);
+/** Inserts stages and returns their ids by stage number. */
+export async function insertFormulaStages(tx: Tx, rows: (typeof masterFormulaStages.$inferInsert)[]): Promise<{ id: string; stageNo: number }[]> {
+  if (rows.length === 0) return [];
+  return tx.insert(masterFormulaStages).values(rows).returning({ id: masterFormulaStages.id, stageNo: masterFormulaStages.stageNo });
+}
+/** IPC checks of a formula's stages (0092), in stage then seq order. */
+export async function formulaIpcChecks(q: Queryable, formulaId: string): Promise<IpcCheckRow[]> {
+  return q
+    .select()
+    .from(formulaStageIpcChecks)
+    .where(eq(formulaStageIpcChecks.formulaId, formulaId))
+    .orderBy(asc(formulaStageIpcChecks.formulaStageId), asc(formulaStageIpcChecks.seq));
+}
+/** IPC checks of one formula stage (0092), in seq order. */
+export async function stageIpcChecks(q: Queryable, formulaStageIds: string[]): Promise<IpcCheckRow[]> {
+  if (formulaStageIds.length === 0) return [];
+  return q
+    .select()
+    .from(formulaStageIpcChecks)
+    .where(inArray(formulaStageIpcChecks.formulaStageId, formulaStageIds))
+    .orderBy(asc(formulaStageIpcChecks.formulaStageId), asc(formulaStageIpcChecks.seq));
+}
+export async function insertIpcChecks(tx: Tx, rows: (typeof formulaStageIpcChecks.$inferInsert)[]): Promise<void> {
+  if (rows.length > 0) await tx.insert(formulaStageIpcChecks).values(rows);
 }
 
 // ---------------------------------------------------------------- price lists
