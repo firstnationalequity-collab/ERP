@@ -1,7 +1,9 @@
+import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 // M3 task 5 (0031): vendor invoices with 3-way match (MATCH_EXCEPTION, owner Q5), CHARGES invoices settling
 // landed-cost clearing (Q3), IAS 21 rate differences (Q4), payments with WHT and the approval matrix, vendor ledger,
 // AP ageing, PO → CLOSED; plus the owner's 2026-11-26 change: PKR-only charge types. Happy paths and refusals through
 // the HTTP endpoints, and the 0031 database guards.
+import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -90,7 +92,7 @@ async function spareItem(code: string): Promise<string> {
 /** PO (approved) → GRN (posted) of a spare: lot APPROVED, no QC. */
 async function received(qty: string, unitPrice: string, opts: { vendorId?: string; currency?: string; charges?: object[] } = {}) {
   const imp = opts.currency && opts.currency !== 'PKR';
-  const po = await call('buyer', 'post', '/purch/pos', {
+  const po = await orderAgainstRequisition(app, tokens['buyer']!, {
     poDate: PO_DATE,
     vendorId: opts.vendorId ?? ids.vendor,
     poType: imp ? 'IMPORT' : 'LOCAL',
@@ -105,7 +107,7 @@ async function received(qty: string, unitPrice: string, opts: { vendorId?: strin
     [po.body.id],
   );
   expect((await call('pm', 'post', `/core/approvals/${rows[0]!.id}/approve`, sign('APPROVED'))).status).toBe(200);
-  const grn = await call('store', 'post', '/purch/grns', {
+  const grn = await createGrnThroughGate(app, tokens['store']!, {
     poId: po.body.id,
     grnDate: GRN_DATE,
     locationId: ids.loc,

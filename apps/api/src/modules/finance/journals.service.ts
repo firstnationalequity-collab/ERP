@@ -1,7 +1,7 @@
 // Journals, read only (M2 task 7): list and detail behind fin.view (checked in the routes). Journals are written
 // only by engines/posting inside the business transaction that causes them; manual vouchers come with M8.
-import { gte, ilike, isNull, isNotNull, lte, or, eq } from 'drizzle-orm';
-import type { JournalEntryDetailDto, JournalEntryDto, JournalListQuery, Page } from '@albert/shared';
+import { and, gte, ilike, inArray, isNull, isNotNull, lte, or, eq, sql } from 'drizzle-orm';
+import type { JournalEntryDetailDto, JournalEntryDto, JournalImpactQuery, JournalLineDto, JournalListQuery, Page } from '@albert/shared';
 import { txContext, type RequestMeta } from '../../core/auth/auth.service';
 import { withTransaction, type Tx } from '../../db/client';
 import { recordSignature, verifySignature } from '../../core/esign/esign.service';
@@ -16,6 +16,7 @@ import { journalEntries } from '../../db/schema/fin';
 import { AppError } from '../../core/errors';
 import type { AuthContext } from '../../core/auth/auth.service';
 import * as repo from './finance.repo';
+import { stockPostingTime } from '../../engines/inventory';
 
 function toDto(e: repo.JournalEntryRow): JournalEntryDto {
   return {
@@ -75,22 +76,35 @@ export async function getJournal(auth: AuthContext, id: string): Promise<Journal
     ...toDto(entry),
     approvalId: approval?.id,
     approvalStatus: approval?.status,
-    lines: lines.map((l) => ({
-      id: l.id,
-      lineNo: l.lineNo,
-      accountId: l.accountId,
-      accountCode: l.accountCode,
-      accountName: l.accountName,
-      debit: l.debit,
-      credit: l.credit,
-      costCenterId: l.costCenterId,
-      customerId: l.customerId,
-      vendorId: l.vendorId,
-      productionOrderId: l.productionOrderId,
-      taxCodeId: l.taxCodeId,
-      narration: l.narration,
-    })),
+    lines: lines.map(journalLineDto),
   };
+}
+
+function journalLineDto(line: repo.JournalLineRow): JournalLineDto {
+  return {
+    id: line.id, lineNo: line.lineNo, accountId: line.accountId, accountCode: line.accountCode,
+    accountName: line.accountName, debit: line.debit, credit: line.credit, costCenterId: line.costCenterId,
+    customerId: line.customerId, vendorId: line.vendorId, productionOrderId: line.productionOrderId,
+    taxCodeId: line.taxCodeId, narration: line.narration,
+  };
+}
+
+export async function documentImpact(auth: AuthContext, query: JournalImpactQuery): Promise<Page<JournalEntryDetailDto>> {
+  const pageSize = 10;
+  return db.transaction(async (tx) => {
+    const movementTime = query.movementId
+      ? await stockPostingTime(tx, auth.companyId, query.movementId, query.sourceType, query.sourceId) : undefined;
+    if (query.movementId && !movementTime) throw new AppError('NOT_FOUND', 'Posting movement not found');
+    const where = and(eq(journalEntries.companyId, auth.companyId), eq(journalEntries.sourceType, query.sourceType),
+      eq(journalEntries.sourceId, query.sourceId), inArray(journalEntries.status, ['POSTED', 'REVERSED']),
+      movementTime ? sql`${journalEntries.createdAt} = ${movementTime}::timestamptz` : undefined,
+      query.events ? inArray(journalEntries.event, query.events) : undefined);
+    const rows = await repo.listJournalEntries(tx, where, { limit: pageSize, offset: (query.page - 1) * pageSize });
+    const lines = await repo.journalLinesOfEntries(tx, rows.map((row) => row.id));
+    const total = await repo.countJournalEntries(tx, where);
+    return { page: query.page, pageSize, total,
+      items: rows.map((row) => ({ ...toDto(row), lines: lines.filter((line) => line.entryId === row.id).map(journalLineDto) })) };
+  }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
 }
 
 async function manualDraft(tx: Tx, auth: AuthContext, id: string) {

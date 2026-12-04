@@ -1,3 +1,4 @@
+import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 // M3 close-out (task 6): the build-plan Done-when, end to end through the HTTP endpoints.
 //   PO (import, USD) → approve → GRN of a GMP material (approved source; lot in QUARANTINE) with landed costs (duty and
 //   freight capitalised; import sales tax and income tax to input / advance tax) → GOODS invoice at the invoice-date
@@ -18,8 +19,9 @@ import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { companyToday } from '../../../core/dates';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 
-import { arCustomer, arGet, arGetPdf, arPost, arProductFixture, arSign, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
+import { arCustomer, arDelivery, arGet, arGetPdf, arPost, arProductFixture, arSign, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
 
 const app = createApp();
@@ -42,6 +44,24 @@ function call(who: string, method: 'get' | 'post' | 'patch', url: string, body?:
 }
 const act = (who: string, url: string, body?: object) => call(who, 'post', url, body).set('Idempotency-Key', `m3-e2e-${++keyNo}`);
 const sign = (meaning: 'APPROVED' | 'REVERSED', reason = 'Checked against the documents') => ({ signature: { password: TEST_PASSWORD, meaning, reason } });
+
+it('records approved available stock and unreceived quantities on approved POs when raising a requisition', async () => {
+  const sku = await item('E2E-PR-STOCK', 'SPARE');
+  const po = await orderAgainstRequisition(app, tokens['buyer']!, { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR',
+    lines: [{ itemId: sku, qty: '10', unitPrice: '500' }] });
+  expect(po.status).toBe(201);
+  expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).status).toBe(200);
+  expect((await approve('pm', 'purch.purchase_orders', po.body.id)).status).toBe(200);
+  const grn = await createGrnThroughGate(app, tokens['store']!, { poId: po.body.id, grnDate: GRN_DATE, locationId: ids.loc,
+    lines: [{ poLineId: po.body.lines[0].id, qty: '3', manufacturer: 'Spares Co' }] });
+  expect(grn.status).toBe(201);
+  expect((await act('store', `/purch/grns/${grn.body.id}/post`)).status).toBe(200);
+  const expected = { itemId: sku, approvedStockQty: '3.0000', openPoQty: '7.0000' };
+  expect((await call('buyer', 'get', `/purch/prs/quantities?items=${sku}`)).body).toEqual([expected]);
+  const pr = await call('buyer', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Warehouse', lines: [{ itemId: sku, qty: '4' }] });
+  expect(pr.status).toBe(201);
+  expect(pr.body.lines).toEqual([expect.objectContaining(expected)]);
+});
 
 async function inTx<T>(userId: string, work: () => Promise<T>): Promise<T> {
   await client.query('BEGIN');
@@ -254,7 +274,7 @@ afterAll(async () => {
 describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts the GL exactly as architecture §6', () => {
   it('posts every journal of the chain on its document date, with the roles §6 gives each event, and the GL equals the ledger', async () => {
     // ---- PO: import, USD 1,000 (100 kg × 10.00), PKR 279,500.00 at the PO-date rate; Purchase Manager band.
-    const po = await call('buyer', 'post', '/purch/pos', {
+    const po = await orderAgainstRequisition(app, tokens['buyer']!, {
       poDate: PO_DATE, vendorId: ids.supplier, poType: 'IMPORT', currency: 'USD', incoterm: 'CIF', lines: [{ itemId: ids.api, qty: '100', unitPrice: '10' }],
     });
     expect([po.status, po.body.error]).toEqual([201, undefined]);
@@ -264,7 +284,7 @@ describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts
     const poLineId = po.body.lines[0].id as string;
 
     // ---- GRN with the charges known at receipt.
-    const grn = await call('store', 'post', '/purch/grns', {
+    const grn = await createGrnThroughGate(app, tokens['store']!, {
       poId: po.body.id,
       grnDate: GRN_DATE,
       locationId: ids.loc,
@@ -434,9 +454,9 @@ describe('M3 Done-when: PO → GRN → landed cost → invoice → payment posts
 
 describe('M3 segregation of duties (rule 9; build-plan M3): PO creator ≠ approver ≠ GRN receiver; payment creator ≠ approver', () => {
   const localPo = (who: string) =>
-    call(who, 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty: '2', unitPrice: '500' }] });
+    orderAgainstRequisition(app, tokens[who]!, { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty: '2', unitPrice: '500' }] });
   const grnOf = (who: string, po: { id: string; lines: { id: string }[] }) =>
-    call(who, 'post', '/purch/grns', { poId: po.id, grnDate: GRN_DATE, locationId: ids.loc, lines: [{ poLineId: po.lines[0]!.id, qty: '2', manufacturer: 'Spares Co' }] });
+    createGrnThroughGate(app, tokens[who]!, { poId: po.id, grnDate: GRN_DATE, locationId: ids.loc, lines: [{ poLineId: po.lines[0]!.id, qty: '2', manufacturer: 'Spares Co' }] });
 
   it('the PO creator does not approve it, even holding the approver role (submitted by them or by someone else)', async () => {
     const po = await localPo('buyerpm');
@@ -650,6 +670,35 @@ it('matches current assets, liabilities and equity to the Finance balance sheet'
   expect(Object.values(d.balanceSheet!).some((value) => !new Decimal(value).isZero())).toBe(true);
 });
 
+it('loads a posted document’s voucher lines and selects the exact posting for a batch issue', async () => {
+  const { rows: [grn] } = await client.query<{ id: string }>(
+    "SELECT id FROM purch.grns WHERE status = 'POSTED' ORDER BY id LIMIT 1",
+  );
+  const url = `/fin/journals/impact?sourceType=GRN&sourceId=${grn!.id}`;
+  const impact = await call('fm', 'get', url);
+  expect(impact.status).toBe(200);
+  expect(impact.body.items).toEqual(expect.arrayContaining([expect.objectContaining({
+    event: 'GRN_RECEIPT', sourceId: grn!.id,
+    lines: expect.arrayContaining([expect.objectContaining({ accountCode: expect.any(String),
+      debit: expect.any(String), credit: expect.any(String), costCenterId: null })]),
+  })]));
+  const journal = impact.body.items.find((entry: { event: string }) => entry.event === 'GRN_RECEIPT');
+  const detail = await call('fm', 'get', `/fin/journals/${journal.id}`);
+  expect(detail.status).toBe(200);
+  expect(journal.lines).toEqual(detail.body.lines);
+  expect((await call('buyer', 'get', url)).status).toBe(403);
+
+  const { rows: [issue] } = await client.query<{ id: string; source_id: string }>(
+    "SELECT id, ref_doc_id AS source_id FROM inv.stock_movements WHERE movement_type = 'ISSUE' AND value <> 0 ORDER BY id LIMIT 1",
+  );
+  const byMovement = await call('fm', 'get',
+    `/fin/journals/impact?sourceType=PROD_ORDER&sourceId=${issue!.source_id}&movementId=${issue!.id}&events=MATERIAL_ISSUE`);
+  expect(byMovement.status).toBe(200);
+  expect(byMovement.body.items).toHaveLength(1);
+  expect(byMovement.body.items[0]).toMatchObject({ event: 'MATERIAL_ISSUE', sourceId: issue!.source_id });
+  expect((await call('fm', 'get', `${url}&movementId=${issue!.id}`)).status).toBe(404);
+});
+
 it('ranks net expense accounts in the period from the trial balance and hides them from QA', async () => {
   const [accounts, tb] = await Promise.all([call('fm', 'get', '/fin/accounts?pageSize=200'),
     call('fm', 'get', `/fin/reports/trial-balance?from=${TODAY}&to=${TODAY}`)]);
@@ -676,12 +725,12 @@ it('traces two actual GRN lots through a batch and two customers in both directi
     const source = await approvedSource(ids.local!, itemId);
     const lots = [];
     for (const index of [1, 2]) {
-      const po = await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR',
+      const po = await orderAgainstRequisition(app, tokens['buyer']!, { poDate: PO_DATE, vendorId: ids.local, poType: 'LOCAL', currency: 'PKR',
         lines: [{ itemId, qty: '0.5', unitPrice: '1010' }] });
       expect(po.status).toBe(201);
       expect((await call('buyer', 'post', `/purch/pos/${po.body.id}/submit`)).status).toBe(200);
       expect((await approve('pm', 'purch.purchase_orders', po.body.id)).status).toBe(200);
-      const grn = await call('store', 'post', '/purch/grns', { poId: po.body.id, grnDate: GRN_DATE, locationId,
+      const grn = await createGrnThroughGate(app, tokens['store']!, { poId: po.body.id, grnDate: GRN_DATE, locationId,
         lines: [{ poLineId: po.body.lines[0].id, qty: '0.5', approvedSourceId: source, mfrBatchNo: `${prefix}-${index}`,
           mfgDate: '2026-06-01', expiryDate: '2028-05-31', retestDate: '2027-05-31' }] });
       assertArOk(grn, 201);
@@ -739,19 +788,23 @@ it('traces two actual GRN lots through a batch and two customers in both directi
     invoices: invoices.map((r) => String(r.posted.body.docNo)) };
 }, 60_000);
 
+function pdfText(pdf: Buffer) {
+  const raw = pdf.toString('latin1');
+  return [...raw.matchAll(/stream\r?\n/g)].flatMap((stream) => {
+    const pos = stream.index + stream[0].length;
+    try { return [inflateSync(pdf.subarray(pos, raw.indexOf('endstream',pos))).toString('latin1')]; } catch { return []; }
+  }).flatMap((stream) => [...stream.matchAll(/\[(.*?)\]\s*TJ/gs)])
+    .flatMap((entry) => [...entry[1]!.matchAll(/<([0-9a-f]+)>/gi)])
+    .map((entry) => Buffer.from(entry[1]!,'hex').toString('latin1')).join('');
+}
+
 it('renders recall lots, deliveries, quantities and recorded addresses with a verifiable SHA-256', async () => {
   const path = `/traceability/recall.pdf?kind=LOT&id=${traceBatch.materials[0]}`;
   const res = await arGetPdf('qa', path);
   assertArOk(res);
   const pdf = res.body as Buffer;
   expect(res.headers['x-content-sha256']).toBe(createHash('sha256').update(pdf).digest('hex'));
-  const raw = pdf.toString('latin1');
-  const text = [...raw.matchAll(/stream\r?\n/g)].flatMap((stream) => {
-    const pos = stream.index + stream[0].length;
-    try { return [inflateSync(pdf.subarray(pos, raw.indexOf('endstream',pos))).toString('latin1')]; } catch { return []; }
-  }).flatMap((stream) => [...stream.matchAll(/\[(.*?)\]\s*TJ/gs)])
-    .flatMap((entry) => [...entry[1]!.matchAll(/<([0-9a-f]+)>/gi)])
-    .map((entry) => Buffer.from(entry[1]!,'hex').toString('latin1')).join('');
+  const text = pdfText(pdf);
   for (const word of ['Recall report',traceBatch.number,'Recall Avenue 1','Recall Avenue 2','12.0000','7.0000']) expect(text).toContain(word);
   expect((await arGet('se', `/traceability/graph?kind=BATCH&id=${traceBatch.id}`)).status).toBe(403);
   expect((await arGet('se', path)).status).toBe(403);
@@ -800,4 +853,74 @@ it('review of PR #8: sales include toll conversion and material charges; receiva
   expect(d.receivables?.total).toBe(buckets.toFixed(2));
   expect(d.receivables?.buckets).toEqual(ageing.body.totals.map((row: { amount: string }) => row.amount));
   expect(new Decimal(d.receivables!.total).minus(advances).toFixed(2)).toBe(closing('1210').toFixed(2));
+}, 60_000);
+
+it('switches the primary party contact and includes it in recall and newly dispatched delivery PDFs', async () => {
+  const trace = await arGet('qa', `/traceability/graph?kind=BATCH&id=${traceBatch.id}`);
+  assertArOk(trace);
+  const recallCustomer: string = trace.body.deliveries[0].customerId;
+  const contact = { name: 'Recall Liaison', designation: 'Quality lead', phone: '+92 12345', email: 'recall@example.test', isPrimary: true };
+  assertArOk(await arPost('se', `/master/customers/${recallCustomer}/contacts`, contact), 201);
+  const recall = await arGetPdf('qa', `/traceability/recall.pdf?kind=BATCH&id=${traceBatch.id}`);
+  assertArOk(recall);
+  expect(pdfText(recall.body as Buffer)).toContain('Recall Liaison');
+
+  const customerId = await arCustomer('1000');
+  const url = `/master/customers/${customerId}/contacts`;
+  const first = await arPost('se', url, { ...contact, name: 'Previous Contact' });
+  assertArOk(first, 201);
+  const primary = await arPost('se', url, { ...contact, name: 'Delivery Liaison' });
+  assertArOk(primary, 201);
+  expect((await arGet('se', url)).body.map((row: { isPrimary: boolean }) => row.isPrimary)).toEqual([true, false]);
+  expect((await arPost('qa', url, contact)).status).toBe(403);
+  expect((await arPost('se', url, { ...contact, email: 'invalid' })).status).toBe(400);
+  const vendorUrl = `/master/vendors/${ids.local}/contacts`;
+  const vendor = await call('buyer', 'post', vendorUrl, { ...contact, name: 'Supplier Contact' });
+  assertArOk(vendor, 201);
+  const edited = await call('buyer', 'patch', `${vendorUrl}/${vendor.body.id}`, { ...contact, name: 'Updated Supplier' });
+  assertArOk(edited);
+  expect(edited.body.name).toBe('Updated Supplier');
+  expect((await call('buyer', 'patch', `${vendorUrl}/${primary.body.id}`, contact)).status).toBe(404);
+
+  const product = await arProductFixture({ price: '5', taxRate: '0', priceCustomerId: customerId });
+  const delivery = await arDelivery(customerId, product, '1');
+  const note = await arGetPdf('sk', `/sales/deliveries/${delivery.deliveryId}/note/pdf`);
+  assertArOk(note);
+  const text = pdfText(note.body as Buffer);
+  expect(text).toContain('Delivery Liaison');
+  expect(text).toContain('recall@example.test');
+  expect(text).not.toContain('Previous Contact');
+}, 60_000);
+
+it('tracks procurement through payment and keeps unbilled dispatches until an invoice posts', async () => {
+  const procurement = await call('fm', 'get', '/document-tracking?view=procurement&status=POSTED&from=2026-11-01&to=2026-11-30');
+  expect(procurement.status, JSON.stringify(procurement.body.error)).toBe(200);
+  expect(procurement.body.items).toContainEqual(expect.objectContaining({ stages: expect.objectContaining({
+    pr: expect.objectContaining({ status: 'CONVERTED' }), po: expect.objectContaining({ status: 'CLOSED' }),
+    igp: expect.objectContaining({ status: 'RECORDED' }), grn: expect.objectContaining({ status: 'POSTED' }),
+    qc: expect.objectContaining({ status: expect.any(String) }),
+    invoice: expect.objectContaining({ status: 'POSTED' }), payment: expect.objectContaining({ status: 'POSTED' }),
+  }) }));
+  const customerId = await arCustomer('1000');
+  const product = await arProductFixture({ price: '5', taxRate: '0', priceCustomerId: customerId });
+  const delivery = await arDelivery(customerId, product, '4');
+  const detail = await arGet('sk', '/sales/deliveries/' + delivery.deliveryId);
+  assertArOk(detail);
+  const query = '/document-tracking?view=uninvoiced&search=' + encodeURIComponent(detail.body.docNo);
+  const before = await arGet('fm', query);
+  assertArOk(before);
+  expect(before.body.items).toHaveLength(1);
+  expect(before.body.items[0]).toMatchObject({ unbilledQty: '4.0000', stages: { do: { id: delivery.deliveryId } } });
+  const invoice = await arPost('ar', '/fin/sales-invoices', { customerId, date: TODAY, deliveryLineIds: [delivery.lineId] });
+  assertArOk(invoice, 201);
+  expect((await arGet('fm', query)).body.total).toBe(1);
+  assertArOk(await arPost('ar', '/fin/sales-invoices/' + invoice.body.id + '/post', {}, true));
+  expect((await arGet('fm', query)).body.total).toBe(0);
+  const visible = await arGet('fm', '/document-tracking?view=sales&search=' + encodeURIComponent(detail.body.docNo));
+  assertArOk(visible);
+  expect(visible.body.items[0].stages.invoice).toMatchObject({ id: invoice.body.id, status: 'POSTED' });
+  const sales = await arGet('se', '/document-tracking?view=sales&search=' + encodeURIComponent(detail.body.docNo));
+  assertArOk(sales);
+  expect(sales.body.items[0].stages.invoice).toBeNull();
+  expect((await arGet('qa', '/document-tracking?view=procurement')).status).toBe(403);
 }, 60_000);

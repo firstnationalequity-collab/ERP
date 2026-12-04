@@ -106,6 +106,8 @@ export type ApprovalValue =
 
 export interface StartApprovalInput {
   docType: string;
+  /** A departmental matrix can use a distinct rule set while records retain a single document type. */
+  ruleDocType?: string;
   /** "<schema>.<table>" of the document. */
   docTable: string;
   docId: string;
@@ -172,8 +174,9 @@ function inBand(rule: ApprovalRuleRow, v: Decimal | null): boolean {
 /** Start the approval of a document, inside the document's own transaction. */
 export async function startApproval(tx: Tx, actor: Actor, input: StartApprovalInput): Promise<ApprovalRow> {
   handlerFor(input.docType);
-  const rules = await repo.activeRules(tx, actor.companyId, input.docType);
-  if (rules.length === 0) throw new AppError('APPROVAL_RULE_MISSING', `No approval rules are set up for ${input.docType}`);
+  const ruleDocType = input.ruleDocType ?? input.docType;
+  const rules = await repo.activeRules(tx, actor.companyId, ruleDocType);
+  if (rules.length === 0) throw new AppError('APPROVAL_RULE_MISSING', `No approval rules are set up for ${ruleDocType}`);
   const ruleMeasure = rules[0]!.measure;
   if (ruleMeasure !== input.value.measure) {
     throw new AppError('VALIDATION_FAILED', `${input.docType} approvals are measured as ${ruleMeasure}`);

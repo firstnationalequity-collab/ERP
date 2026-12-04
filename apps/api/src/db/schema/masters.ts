@@ -19,6 +19,12 @@ import { auditColumns, bigintString, companyId, identityId } from './columns';
 
 export const master = pgSchema('master');
 
+export const partyContacts = master.table('party_contacts', {
+  id: identityId(), companyId: companyId(), customerId: bigintString('customer_id'), vendorId: bigintString('vendor_id'),
+  name: text('name').notNull(), designation: text('designation'), phone: text('phone'), email: text('email'),
+  isPrimary: boolean('is_primary').notNull().default(false), ...auditColumns(),
+});
+
 export const taxCodes = master.table('tax_codes', {
   id: identityId(),
   companyId: companyId(),

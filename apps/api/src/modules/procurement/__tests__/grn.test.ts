@@ -1,5 +1,7 @@
+import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 // M3 task 3 + owner answers 2026-11-25 (0028: rates, qc_required, shelf life, cancel, reversal). GRN from PO → lots in QUARANTINE, receipt movement + GRN_RECEIPT journal, QC sample request, PO
 // received; labels. Happy paths and every refusal, through the real HTTP endpoints, plus the 0027 database guards.
+import { createGrnThroughGate, recordTestGatePass } from '../../../test/gate-pass-fixtures';
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -107,7 +109,7 @@ async function approvedPo(
 ): Promise<{ id: string; docNo: string; lineIds: string[] }> {
   const creator = opts.creator ?? 'buyer';
   const imp = opts.currency && opts.currency !== 'PKR';
-  const res = await call(creator, 'post', '/purch/pos', {
+  const res = await orderAgainstRequisition(app, tokens[creator]!, {
     poDate: PO_DATE,
     vendorId: opts.vendorId ?? ids.vendor,
     poType: imp ? 'IMPORT' : 'LOCAL',
@@ -195,7 +197,7 @@ describe('GRN posting (happy path, local PO)', () => {
       { itemId: ids.rm!, qty: '100', unitPrice: '50.125' },
       { itemId: ids.spare!, qty: '3', unitPrice: '1200' },
     ]);
-    const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, [
+    const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [
       rmLine(po.lineIds[0]!, '60', { containers: 3, mfrBatchNo: 'RMB-1', expiryDate: '2028-01-31', manufacturer: 'ignored for GMP' }),
       { poLineId: po.lineIds[1], qty: '3', manufacturer: 'Spares Co' },
     ], { deliveryNoteNo: 'DN-881' }));
@@ -254,7 +256,9 @@ describe('GRN posting (happy path, local PO)', () => {
     expect(poNow.lines.map((l: { receivedQty: string }) => l.receivedQty)).toEqual(['60.0000', '3.0000']);
 
     // The rest, within tolerance (40 + 2 = 102 of 100): RECEIVED.
-    const rest = await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '42', { mfrBatchNo: 'RMB-2' })]));
+    const waitingAtGate = await recordTestGatePass(app, po.id);
+    expect(waitingAtGate.status).toBe(201);
+    const rest = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '42', { mfrBatchNo: 'RMB-2' })]));
     expect(rest.status).toBe(201);
     expect((await post('store', rest.body.id)).status).toBe(200);
     expect((await call('buyer', 'get', `/purch/pos/${po.id}`)).body.status).toBe('RECEIVED');
@@ -268,7 +272,8 @@ describe('GRN posting (happy path, local PO)', () => {
     ]);
 
     // A received PO takes no more GRNs; a posted GRN never changes.
-    const more = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[1], qty: '1' }]));
+    const { poId: _poId, ...moreBody } = grnBody(po.id, [{ poLineId: po.lineIds[1], qty: '1' }]);
+    const more = await call('store', 'post', '/purch/grns', { ...moreBody, igpId: waitingAtGate.body.id });
     expect([more.status, more.body.error.code]).toEqual([409, 'INVALID_TRANSITION']);
     const edit = await call('store', 'patch', `/purch/grns/${g.id}`, { grnDate: GRN_DATE, locationId: ids.loc, lines: [{ poLineId: po.lineIds[1], qty: '1' }] });
     expect([edit.status, edit.body.error.code]).toEqual([409, 'RECORD_LOCKED']);
@@ -283,7 +288,7 @@ describe('GRN posting (happy path, local PO)', () => {
 describe('GRN at the GRN-date exchange rate (owner 2026-11-25)', () => {
   it('refuses RATE_MISSING without a rate within 3 days of the GRN date, then values the lot at PO price × GRN rate', async () => {
     const po = await approvedPo([{ itemId: ids.api!, qty: '10', unitPrice: '12.3456' }], { vendorId: ids.usdVendor, currency: 'USD' });
-    const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '10', approvedSourceId: ids.usdApiSource, ...apiDates }]));
+    const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '10', approvedSourceId: ids.usdApiSource, ...apiDates }]));
     expect(draft.status).toBe(201);
     const lotsBefore = await count(`SELECT count(*) AS n FROM inv.lots`);
     const missing = await post('store', draft.body.id); // latest USD rate is of 20-11, 4 days before 24-11
@@ -302,14 +307,14 @@ describe('GRN at the GRN-date exchange rate (owner 2026-11-25)', () => {
 describe('GRN refusals', () => {
   it('OVER_RECEIPT above ordered + 2% (across lines of the same PO line); exactly at the limit is accepted', async () => {
     const po = await approvedPo([{ itemId: ids.rm!, qty: '50', unitPrice: '10' }]);
-    const over = await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '30'), rmLine(po.lineIds[0]!, '21.0001')]));
+    const over = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '30'), rmLine(po.lineIds[0]!, '21.0001')]));
     expect([over.status, over.body.error.code]).toEqual([422, 'OVER_RECEIPT']);
     expect(over.body.error.details).toMatchObject({ maxQty: '51.0000', tolerancePct: 2 });
-    const ok = await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '30'), rmLine(po.lineIds[0]!, '21')]));
+    const ok = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '30'), rmLine(po.lineIds[0]!, '21')]));
     expect(ok.status).toBe(201);
     // Two drafts together would exceed it: the second is refused at posting (received counts only posted GRNs).
-    const first = await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '49')]));
-    const second = await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '3')]));
+    const first = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '49')]));
+    const second = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '3')]));
     expect([first.status, second.status]).toEqual([201, 201]);
     expect((await post('store', first.body.id)).status).toBe(200); // 49 of 50: PARTIALLY_RECEIVED
     const late = await post('store', second.body.id); // 49 + 3 = 52 > 51
@@ -322,20 +327,20 @@ describe('GRN refusals', () => {
   it('an API needs manufacturer batch, mfg, expiry and retest dates; expired or future-mfg material is refused', async () => {
     const po = await approvedPo([{ itemId: ids.api!, qty: '5', unitPrice: '100' }]);
     const base = { poLineId: po.lineIds[0], qty: '5', approvedSourceId: ids.apiSource };
-    const noDates = await call('store', 'post', '/purch/grns', grnBody(po.id, [base]));
+    const noDates = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [base]));
     expect([noDates.status, noDates.body.error.code, noDates.body.error.details.field]).toEqual([400, 'VALIDATION_FAILED', 'mfrBatchNo']);
-    const expired = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ ...base, ...apiDates, expiryDate: GRN_DATE }]));
+    const expired = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ ...base, ...apiDates, expiryDate: GRN_DATE }]));
     expect(expired.body.error.details.field).toBe('expiryDate');
-    const futureMfg = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ ...base, ...apiDates, mfgDate: '2026-11-25' }]));
+    const futureMfg = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ ...base, ...apiDates, mfgDate: '2026-11-25' }]));
     expect(futureMfg.body.error.details.field).toBe('mfgDate');
-    const future = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ ...base, ...apiDates }], { grnDate: '2099-01-01' }));
+    const future = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ ...base, ...apiDates }], { grnDate: '2099-01-01' }));
     expect(future.body.error.details.field).toBe('grnDate');
   });
 
   it('expiry / retest given as month and year only (MM-YYYY) are stored as the last day of that month, on the line and the lot', async () => {
     const po = await approvedPo([{ itemId: ids.api!, qty: '5', unitPrice: '100' }]);
     const line = { poLineId: po.lineIds[0], qty: '5', approvedSourceId: ids.apiSource, ...apiDates, expiryDate: '02-2028', retestDate: '11-2027' };
-    const bad = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ ...line, expiryDate: '13-2028' }]));
+    const bad = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ ...line, expiryDate: '13-2028' }]));
     expect([bad.status, bad.body.error.code]).toEqual([400, 'VALIDATION_FAILED']);
     const grn = await postedGrn(po, [line]);
     expect([grn.lines[0].expiryDate, grn.lines[0].retestDate]).toEqual(['2028-02-29', '2027-11-30']);
@@ -348,16 +353,16 @@ describe('GRN refusals', () => {
 
   it('AVL at receipt: a GMP line needs an APPROVED source of this vendor; a source blocked after the draft stops the posting', async () => {
     const po = await approvedPo([{ itemId: ids.rm!, qty: '20', unitPrice: '10' }]);
-    const none = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '20' }]));
+    const none = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '20' }]));
     expect([none.status, none.body.error.code]).toEqual([422, 'AVL_NOT_APPROVED']);
-    const otherVendors = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '20', approvedSourceId: ids.usdApiSource }]));
+    const otherVendors = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '20', approvedSourceId: ids.usdApiSource }]));
     expect(otherVendors.body.error.code).toBe('AVL_NOT_APPROVED');
-    const spareSource = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '20', approvedSourceId: ids.rmSource }]));
+    const spareSource = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '20', approvedSourceId: ids.rmSource }]));
     expect(spareSource.status).toBe(201);
 
     // QA blocks the source while the draft waits: posting is refused, nothing is written.
     const blocked = await approvedSource(ids.vendor!, ids.rm!, 'Second Maker');
-    const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '5', approvedSourceId: blocked }]));
+    const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '5', approvedSourceId: blocked }]));
     expect(draft.status).toBe(201);
     await inTx(users.qa!, async () => {
       await history('master.approved_sources', blocked, 'APPROVED', 'BLOCKED', users.qa!);
@@ -372,13 +377,13 @@ describe('GRN refusals', () => {
 
   it('segregation (rule 9): the PO creator and the PO approver cannot receive its goods (403)', async () => {
     const byCreator = await approvedPo([{ itemId: ids.spare!, qty: '1', unitPrice: '10' }], { creator: 'buyerstore' });
-    const d1 = await call('buyerstore', 'post', '/purch/grns', grnBody(byCreator.id, [{ poLineId: byCreator.lineIds[0], qty: '1' }]));
+    const d1 = await createGrnThroughGate(app, tokens['buyerstore']!, grnBody(byCreator.id, [{ poLineId: byCreator.lineIds[0], qty: '1' }]));
     expect(d1.status).toBe(201); // drafting is allowed; receiving (posting) is not
     const r1 = await post('buyerstore', d1.body.id);
     expect([r1.status, r1.body.error.code, r1.body.error.details.rule]).toEqual([403, 'SEGREGATION_OF_DUTIES', 'PO creator ≠ GRN receiver']);
 
     const byApprover = await approvedPo([{ itemId: ids.spare!, qty: '1', unitPrice: '10' }], { approver: 'pmstore' });
-    const d2 = await call('pmstore', 'post', '/purch/grns', grnBody(byApprover.id, [{ poLineId: byApprover.lineIds[0], qty: '1' }]));
+    const d2 = await createGrnThroughGate(app, tokens['pmstore']!, grnBody(byApprover.id, [{ poLineId: byApprover.lineIds[0], qty: '1' }]));
     const r2 = await post('pmstore', d2.body.id);
     expect([r2.status, r2.body.error.code, r2.body.error.details.rule]).toEqual([403, 'SEGREGATION_OF_DUTIES', 'PO approver ≠ GRN receiver']);
     expect((await post('store', d2.body.id)).status).toBe(200); // another storekeeper receives it
@@ -387,21 +392,52 @@ describe('GRN refusals', () => {
   it('permissions: only purch.grn.post creates and posts; a PO not yet approved receives nothing', async () => {
     const po = await approvedPo([{ itemId: ids.spare!, qty: '1', unitPrice: '10' }]);
     const body = grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '1' }]);
-    expect((await call('buyer', 'post', '/purch/grns', body)).status).toBe(403);
-    const draft = await call('store', 'post', '/purch/grns', body);
+    expect((await createGrnThroughGate(app, tokens['buyer']!, body)).status).toBe(403);
+    const draft = await createGrnThroughGate(app, tokens['store']!, body);
     expect((await post('buyer', draft.body.id)).status).toBe(403);
     expect((await call('qa', 'get', '/purch/grns')).status).toBe(403); // no purch.view
 
-    const pending = await call('buyer', 'post', '/purch/pos', { poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty: '1', unitPrice: '1' }] });
-    const res = await call('store', 'post', '/purch/grns', grnBody(pending.body.id, [{ poLineId: pending.body.lines[0].id, qty: '1' }]));
+    const pending = await orderAgainstRequisition(app, tokens['buyer']!, { poDate: PO_DATE, vendorId: ids.vendor, poType: 'LOCAL', currency: 'PKR', lines: [{ itemId: ids.spare, qty: '1', unitPrice: '1' }] });
+    const res = await recordTestGatePass(app, pending.body.id);
     expect([res.status, res.body.error.code]).toEqual([409, 'INVALID_TRANSITION']);
   });
+});
+
+it('requires a matching unused gate pass and exposes overdue arrivals to Procurement', async () => {
+  const po = await approvedPo([{ itemId: ids.spare!, qty: '10', unitPrice: '5' }]);
+  const other = await approvedPo([{ itemId: ids.spare!, qty: '10', unitPrice: '5' }]);
+  const input = grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '1' }]);
+  expect((await call('store', 'post', '/purch/grns', input)).status).toBe(400);
+  expect((await call('store', 'post', '/purch/igps', { poId: po.id, vehicle: 'Truck', driver: 'Driver', challanNo: '1', packages: 1 })).status).toBe(403);
+  const dashboard = await call('pm', 'get', '/dashboard');
+  expect(dashboard.status).toBe(200);
+  const gate = await recordTestGatePass(app, po.id, `${GRN_DATE}T08:00:00+05:00`);
+  expect(gate.status).toBe(201);
+  expect(gate.body).toMatchObject({ docNo: expect.stringMatching(/^IGP-2627-\d{5}$/), poId: po.id, grnId: null });
+  const listing = await call('buyer', 'get', `/purch/igps?overdue=true&search=${gate.body.docNo}`);
+  expect(listing.body.items).toHaveLength(1);
+  expect((await call('pm', 'get', '/dashboard')).body.overdueGatePasses).toBe(dashboard.body.overdueGatePasses + 1);
+  expect((await call('qa', 'get', `/purch/igps/${gate.body.id}`)).status).toBe(403);
+  const { poId: _po, ...body } = input;
+  const wrong = await call('store', 'post', '/purch/grns', { ...body, igpId: gate.body.id, lines: [{ poLineId: other.lineIds[0], qty: '1' }] });
+  expect(wrong.status).toBe(400);
+  const valid = await call('store', 'post', '/purch/grns', { ...body, igpId: gate.body.id });
+  expect(valid.status).toBe(201);
+  expect(valid.body).toMatchObject({ poId: po.id, igpId: gate.body.id, vendorId: gate.body.vendorId });
+  await expect(raw(`INSERT INTO purch.grns (doc_no, grn_date, po_id, vendor_id, location_id, currency, status)
+    SELECT 'GRN-NO-GATE', grn_date, po_id, vendor_id, location_id, currency, 'DRAFT' FROM purch.grns WHERE id=$1`,
+    [valid.body.id], users.store)).rejects.toThrow(/requires a gate pass/);
+  const again = await call('store', 'post', '/purch/grns', { ...body, igpId: gate.body.id });
+  expect([again.status, again.body.error.code]).toEqual([409, 'ALREADY_EXISTS']);
+  const done = await call('buyer', 'get', `/purch/igps?overdue=true&search=${gate.body.docNo}`);
+  expect(done.body.items).toHaveLength(0);
+  expect((await call('pm', 'get', '/dashboard')).body.overdueGatePasses).toBe(dashboard.body.overdueGatePasses);
 });
 
 describe('GRN labels (pdfmake + bwip-js)', () => {
   it('prints one label per container of a posted GRN; refuses a draft and users without inv.label.print', async () => {
     const po = await approvedPo([{ itemId: ids.rm!, qty: '10', unitPrice: '10' }]);
-    const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '10', { containers: 4 })]));
+    const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '10', { containers: 4 })]));
     const early = await call('store', 'get', `/purch/grns/${draft.body.id}/labels.pdf`);
     expect([early.status, early.body.error.code]).toEqual([409, 'INVALID_TRANSITION']);
     expect((await post('store', draft.body.id)).status).toBe(200);
@@ -422,7 +458,7 @@ describe('GRN labels (pdfmake + bwip-js)', () => {
 describe('GRN database guards (0027)', () => {
   it('a posted GRN and its lines never change; received quantities must equal posted GRN lines; PO status must match', async () => {
     const po = await approvedPo([{ itemId: ids.spare!, qty: '5', unitPrice: '10' }]);
-    const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '2' }]));
+    const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '2' }]));
     expect((await post('store', draft.body.id)).status).toBe(200);
     await expect(raw(`UPDATE purch.grns SET notes = 'x' WHERE id = $1`, [draft.body.id])).rejects.toThrow(/RECORD_LOCKED/);
     await expect(raw(`UPDATE purch.grn_lines SET qty = 1 WHERE grn_id = $1`, [draft.body.id])).rejects.toThrow(/RECORD_LOCKED/);
@@ -442,7 +478,7 @@ describe('GRN database guards (0027)', () => {
 
   it('refuses posting a GRN whose lines have no lot, movement or sample request', async () => {
     const po = await approvedPo([{ itemId: ids.spare!, qty: '5', unitPrice: '10' }]);
-    const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '1' }]));
+    const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '1' }]));
     await expect(
       inTx(users.store!, async () => {
         await history('purch.grns', draft.body.id, 'DRAFT', 'POSTED', users.store!);
@@ -471,7 +507,7 @@ async function actorOf(who: string): Promise<Actor> {
 
 /** A posted GRN receiving the given PO lines in full; returns the GRN dto. */
 async function postedGrn(po: { id: string; lineIds: string[] }, lines: object[]) {
-  const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, lines));
+  const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, lines));
   expect(draft.status).toBe(201);
   const res = await post('store', draft.body.id);
   expect(res.status).toBe(200);
@@ -551,24 +587,24 @@ describe('GRN remaining shelf life (owner 2026-11-25, answer 3)', () => {
     const po = await approvedPo([{ itemId: ids.rm!, qty: '50', unitPrice: '1' }]);
     const short = { mfgDate: '2026-01-01', expiryDate: '2027-01-01' }; // 38 of 365 days left on 24-11-2026
     const long = { mfgDate: '2026-11-01', expiryDate: '2028-11-24' };
-    const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '5', short)]));
+    const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '5', short)]));
     expect(draft.status).toBe(201); // setting 0 = off
     try {
       await setShelfPct(50);
-      const refused = await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '5', short)]));
+      const refused = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '5', short)]));
       expect([refused.status, refused.body.error.code]).toEqual([422, 'SHELF_LIFE_TOO_SHORT']);
       expect(refused.body.error.details).toMatchObject({ daysLeft: 38, totalDays: 365, minPct: 50 });
       // The draft saved while the setting was off is refused at posting.
       expect((await post('store', draft.body.id)).body.error.code).toBe('SHELF_LIFE_TOO_SHORT');
-      expect((await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '5', long)]))).status).toBe(201);
+      expect((await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '5', long)]))).status).toBe(201);
       // No mfg date: the item's shelf life is the total; without one, the mfg date is asked for.
-      const noMfg = await call('store', 'post', '/purch/grns', grnBody(po.id, [rmLine(po.lineIds[0]!, '5', { expiryDate: '2027-06-01' })]));
+      const noMfg = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [rmLine(po.lineIds[0]!, '5', { expiryDate: '2027-06-01' })]));
       expect([noMfg.status, noMfg.body.error.details.field]).toEqual([400, 'mfgDate']);
       await raw(`UPDATE master.items SET shelf_life_days = 365 WHERE id = $1`, [ids.spare], users.pm);
       const spPo = await approvedPo([{ itemId: ids.spare!, qty: '5', unitPrice: '1' }]);
-      const spShort = await call('store', 'post', '/purch/grns', grnBody(spPo.id, [{ poLineId: spPo.lineIds[0], qty: '1', expiryDate: '2027-01-24' }]));
+      const spShort = await createGrnThroughGate(app, tokens['store']!, grnBody(spPo.id, [{ poLineId: spPo.lineIds[0], qty: '1', expiryDate: '2027-01-24' }]));
       expect([spShort.status, spShort.body.error.details]).toEqual([422, expect.objectContaining({ daysLeft: 61, totalDays: 365 })]);
-      expect((await call('store', 'post', '/purch/grns', grnBody(spPo.id, [{ poLineId: spPo.lineIds[0], qty: '1', expiryDate: '2027-11-24' }]))).status).toBe(201);
+      expect((await createGrnThroughGate(app, tokens['store']!, grnBody(spPo.id, [{ poLineId: spPo.lineIds[0], qty: '1', expiryDate: '2027-11-24' }]))).status).toBe(201);
       // Database backstop on the line.
       await expect(raw(`UPDATE purch.grn_lines SET mfg_date = '2026-01-01', expiry_date = '2027-01-01' WHERE grn_id = $1`, [draft.body.id], users.store)).rejects.toThrow(/SHELF_LIFE_TOO_SHORT/);
     } finally {
@@ -581,7 +617,7 @@ describe('GRN remaining shelf life (owner 2026-11-25, answer 3)', () => {
 describe('GRN cancel (owner 2026-11-25, answer 5)', () => {
   it('cancels a DRAFT with a reason (purch.grn.post); refuses without a reason, without the key, and once posted', async () => {
     const po = await approvedPo([{ itemId: ids.spare!, qty: '5', unitPrice: '10' }]);
-    const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '2' }]));
+    const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '2' }]));
     const url = `/purch/grns/${draft.body.id}/cancel`;
     expect((await call('store', 'post', url, {})).status).toBe(400);
     expect((await call('buyer', 'post', url, { reason: 'Wrong PO scanned' })).status).toBe(403);
@@ -650,7 +686,7 @@ describe('GRN reversal (owner 2026-11-25, answer 5)', () => {
     expect((await reverse('wm', g.id, sign('REJECTED'))).status).toBe(400);
     expect((await reverse('wm', g.id, sign('APPROVED'))).status).toBe(400); // owner 2026-11-25: the meaning is REVERSED
     expect((await reverse('wm', g.id, { signature: { password: TEST_PASSWORD, meaning: 'REVERSED' } })).status).toBe(400); // no reason
-    const draft = await call('store', 'post', '/purch/grns', grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '1' }]));
+    const draft = await createGrnThroughGate(app, tokens['store']!, grnBody(po.id, [{ poLineId: po.lineIds[0], qty: '1' }]));
     expect([(await reverse('wm', draft.body.id)).status]).toEqual([409]);
     expect((await reverse('wm', g.id)).status).toBe(200);
     const again = await reverse('wm', g.id);

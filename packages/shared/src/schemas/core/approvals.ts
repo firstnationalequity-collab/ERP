@@ -1,6 +1,6 @@
 // Approvals (docs/architecture.md §3; decisions Q12, Q13). Approve/reject are e-signatures (rule 8).
 import { z } from 'zod';
-import { ApprovalMeasure, type ApprovalStatus, type ApprovalStepStatus } from '../../enums';
+import { ApprovalMeasure, RequestingDepartment, purchaseRequisitionRule, type ApprovalStatus, type ApprovalStepStatus } from '../../enums';
 import type { PermissionKey } from '../../permissions';
 import { ESignRequest, WitnessSignRequest } from './esign';
 import type { AttachmentDto } from './attachments';
@@ -15,6 +15,8 @@ export const GmpLockedApprovals: Readonly<Record<string, PermissionKey>> = {
   AVL: 'master.avl.approve',
   MASTER_FORMULA: 'master.formula.approve',
   BATCH_CLOSE: 'prod.batch.approve_close',
+  PURCHASE_REQUISITION: 'purch.pr.approve',
+  ...Object.fromEntries(RequestingDepartment.map((department) => [purchaseRequisitionRule(department), 'purch.pr.approve' as const])),
 };
 
 /**

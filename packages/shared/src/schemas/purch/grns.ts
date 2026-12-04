@@ -60,7 +60,7 @@ const grnHeader = {
   lines: z.array(grnLine).min(1, 'Add at least one line').max(999),
 };
 
-export const CreateGrnRequest = z.object({ poId: id, ...grnHeader }).strict();
+export const CreateGrnRequest = z.object({ igpId: id, ...grnHeader }).strict();
 export type CreateGrnRequest = z.infer<typeof CreateGrnRequest>;
 
 /** Replaces the whole DRAFT (header and lines); the PO stays the same. */
@@ -125,6 +125,7 @@ export interface GrnLandedCostDto {
 }
 
 export interface GrnDto {
+  igpId: string | null;
   id: string;
   docNo: string;
   grnDate: string;
@@ -159,6 +160,17 @@ export interface GrnDto {
   /** Landed-cost charges on this GRN (M3 task 4): entered with the DRAFT (posted with it) or later bills. */
   landedCosts: GrnLandedCostDto[];
   lines: GrnLineDto[];
+}
+
+export const CreateInwardGatePass = z.object({
+  poId: id, vehicle: z.string().trim().min(1).max(80), driver: z.string().trim().min(1).max(120),
+  challanNo: z.string().trim().min(1).max(60), packages: z.number().int().min(1).max(2_147_483_647),
+  timeIn: z.string().datetime({ offset: true }).optional(),
+}).strict();
+export type CreateInwardGatePass = z.infer<typeof CreateInwardGatePass>;
+export interface InwardGatePassDto {
+  id: string; docNo: string; poId: string; poDocNo: string; vendorId: string; vendorName: string;
+  vehicle: string; driver: string; challanNo: string; packages: number; timeIn: string; grnId: string | null;
 }
 
 /** For the GRN screen: what each open line of a PO may still receive, and the APPROVED sources to pick from. */

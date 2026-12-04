@@ -1,12 +1,18 @@
 // Queries for the purch schema (0023). No business rules here; services hold them.
-import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
-import type { Queryable } from '../../db/client';
-import { poLines, prLines, purchaseOrders, purchaseRequisitions } from '../../db/schema/purch';
+import { and, asc, count, desc, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import type { Queryable, Tx } from '../../db/client';
+import { poLines, prExcessAuthorizations, prLines, purchaseOrders, purchaseRequisitions } from '../../db/schema/purch';
 
 export type PrRow = typeof purchaseRequisitions.$inferSelect;
 export type PrLineRow = typeof prLines.$inferSelect;
 export type PoRow = typeof purchaseOrders.$inferSelect;
 export type PoLineRow = typeof poLines.$inferSelect;
+
+export async function findPoByDocNo(q: Queryable, companyId: string, docNo: string) {
+  const [row] = await q.select().from(purchaseOrders).where(and(eq(purchaseOrders.companyId, companyId),
+    sql`lower(${purchaseOrders.docNo}) = lower(${docNo})`));
+  return row;
+}
 
 export interface Paging {
   limit: number;
@@ -83,10 +89,22 @@ export async function prLinesByIds(q: Queryable, companyId: string, ids: string[
 export async function replacePrLines(
   q: Queryable,
   prId: string,
-  lines: { lineNo: number; itemId: string; qty: string; notes: string | null }[],
+  lines: { lineNo: number; itemId: string; qty: string; notes: string | null; approvedStockQty: string; openPoQty: string }[],
 ): Promise<void> {
   await q.delete(prLines).where(eq(prLines.prId, prId));
   if (lines.length > 0) await q.insert(prLines).values(lines.map((l) => ({ ...l, prId })));
+}
+
+export async function openOrderQuantities(q: Queryable, companyId: string, itemIds: string[]): Promise<Map<string, string>> {
+  if (!itemIds.length) return new Map();
+  const rows = await q.select({ itemId: poLines.itemId,
+    qty: sql<string>`sum(greatest(${poLines.qty} - ${poLines.receivedQty}, 0))::numeric(18,4)::text`,
+  }).from(poLines)
+    .innerJoin(purchaseOrders, eq(purchaseOrders.id, poLines.poId))
+    .where(and(eq(poLines.companyId, companyId), inArray(poLines.itemId, itemIds),
+      inArray(purchaseOrders.status, ['APPROVED', 'PARTIALLY_RECEIVED'])))
+    .groupBy(poLines.itemId);
+  return new Map(rows.map((row) => [row.itemId, row.qty]));
 }
 
 /** For each requisition line already on a PO: the PO id and number. */
@@ -118,14 +136,27 @@ export async function unorderedPrLineCount(q: Queryable, prId: string): Promise<
   const [c] = await q
     .select({ n: count() })
     .from(prLines)
-    .leftJoin(poLines, eq(poLines.prLineId, prLines.id))
-    .where(and(eq(prLines.prId, prId), isNull(poLines.id)));
+    .where(and(eq(prLines.prId, prId), sql`purch.committed_pr_qty(${prLines.id}) < ${prLines.qty}`));
   return Number(c?.n ?? 0);
+}
+
+export async function requisitionLineQuantities(q: Queryable, lineIds: string[], excludingPo?: string) {
+  if (!lineIds.length) return new Map<string, { ordered: string; excess: string }>();
+  const rows = await q.select({ id: prLines.id,
+    ordered: sql<string>`purch.committed_pr_qty(${prLines.id}, ${excludingPo ?? null}::bigint)::text`,
+    excess: sql<string>`(SELECT coalesce(sum(a.qty),0) FROM purch.pr_excess_authorizations a WHERE a.pr_line_id = "pr_lines"."id")::text`,
+  }).from(prLines).where(inArray(prLines.id, lineIds));
+  return new Map(rows.map(({ id, ordered, excess }) => [id, { ordered, excess }]));
+}
+
+export async function addExcessAuthorization(tx: Tx, values: { prLineId: string; qty: string; esignId: string; reason: string }) {
+  await tx.insert(prExcessAuthorizations).values(values);
 }
 
 // ---------------------------------------------------------------- purchase orders
 
 export interface PoHeaderValues {
+  noPrReason: string | null;
   poDate: string;
   vendorId: string;
   poType: PoRow['poType'];

@@ -269,6 +269,7 @@ function JournalDrawer({ id, onOpen, onClose }: { id: string; onOpen(id: string)
             )}
           </Descriptions>
           {j.sourceType === 'MANUAL' && <JournalActions journal={j} />}
+          {j.sourceType === 'MANUAL' && j.status !== 'DRAFT' && <Typography.Title level={5}>Financial impact</Typography.Title>}
           <Table<JournalLineDto>
             style={{ marginTop: 16 }}
             rowKey="id"

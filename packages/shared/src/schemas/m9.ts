@@ -53,6 +53,7 @@ export interface ManagementDashboard {
   fbrFailed?: number;
   taxUnconfirmed?: number;
   placeholdersInUse?: number;
+  overdueGatePasses?: number;
 }
 
 export const TraceTarget = z.object({ kind: z.enum(['LOT', 'BATCH']), id: z.string().regex(/^[1-9]\d{0,17}$/) }).strict();

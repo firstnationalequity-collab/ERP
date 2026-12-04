@@ -4,11 +4,13 @@
 import { z } from 'zod';
 import {
   Incoterm,
+  RequestingDepartment,
   PurchaseOrderType,
   type PurchaseOrderStatus,
   type PurchaseRequisitionStatus,
 } from '../../enums';
 import { decimalString, unitRate } from '../master/masters';
+import { ESignRequest } from '../core/esign';
 
 const id = z.string().regex(/^\d+$/, 'Invalid id');
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date: YYYY-MM-DD');
@@ -20,14 +22,14 @@ const qty = decimalString(14, 4, 'Quantity').refine((v) => /[1-9]/.test(v), 'Qua
 const unitPrice = unitRate('Unit price');
 const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency: 3-letter ISO code');
 
-// ---------------------------------------------------------------- requisitions (owner Q6: no approval)
+// ---------------------------------------------------------------- requisitions
 
 const prLine = z.object({ itemId: id, qty, notes: optText(500) }).strict();
 
 const prFields = {
   prDate: isoDate,
   requiredBy: isoDate.nullable().optional(),
-  department: optText(80),
+  department: z.enum(RequestingDepartment),
   notes: optText(1000),
   lines: z.array(prLine).min(1, 'Add at least one line').max(999),
 };
@@ -67,20 +69,23 @@ export const ConvertPrRequest = z
   .object({
     ...poHeader,
     lines: z
-      .array(z.object({ prLineId: id, unitPrice }).strict())
+      .array(z.object({ prLineId: id, qty: qty.optional(), unitPrice }).strict())
       .min(1, 'Pick at least one line')
       .max(999),
   })
   .strict()
   .superRefine(checkPoHeader);
 export type ConvertPrRequest = z.infer<typeof ConvertPrRequest>;
+export const AuthorizePrExcessRequest = z.object({ qty, signature: ESignRequest }).strict();
+export type AuthorizePrExcessRequest = z.infer<typeof AuthorizePrExcessRequest>;
 
 // ---------------------------------------------------------------- purchase orders
 
 const poLine = z.object({ itemId: id, qty, unitPrice, notes: optText(500) }).strict();
 
 export const CreatePoRequest = z
-  .object({ ...poHeader, lines: z.array(poLine).min(1, 'Add at least one line').max(999) })
+  .object({ ...poHeader, noPrReason: reason.nullable().optional(),
+    lines: z.array(poLine).min(1, 'Add at least one line').max(999) })
   .strict()
   .superRefine(checkPoHeader);
 export type CreatePoRequest = z.infer<typeof CreatePoRequest>;
@@ -92,6 +97,7 @@ export type CreatePoRequest = z.infer<typeof CreatePoRequest>;
 export const UpdatePoRequest = z
   .object({
     ...poHeader,
+    noPrReason: reason.nullable().optional(),
     lines: z
       .array(poLine.extend({ prLineId: id.nullable().optional() }).strict())
       .min(1, 'Add at least one line')
@@ -124,6 +130,11 @@ export interface PrLineDto extends ItemRef {
   id: string;
   lineNo: number;
   qty: string;
+  approvedStockQty: string | null;
+  openPoQty: string | null;
+  orderedQty: string;
+  authorizedExcessQty: string;
+  availableToOrder: string;
   notes: string | null;
   /** The PO this line was ordered on, if any. */
   poId: string | null;
@@ -138,6 +149,7 @@ export interface PrDto {
   department: string | null;
   notes: string | null;
   status: PurchaseRequisitionStatus;
+  approvalId: string | null;
   createdBy: string;
   createdByName: string;
   createdAt: string;
@@ -160,6 +172,7 @@ export interface PoLineDto extends ItemRef {
 }
 
 export interface PoDto {
+  noPrReason: string | null;
   id: string;
   docNo: string;
   poDate: string;

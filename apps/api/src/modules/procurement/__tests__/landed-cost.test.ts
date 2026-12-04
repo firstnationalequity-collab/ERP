@@ -1,7 +1,9 @@
+import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 // M3 task 4: landed cost (owner Q21 2026-11-19, Q2/Q3 2026-11-25; architecture §6 "Landed cost"; 0029).
 // Charge types; known charges entered on a DRAFT GRN roll into the lot cost when the GRN posts; later bills as
 // value-only adjustments on the share still held, the consumed share to price variance; posting on the charge date
 // in an open period. Happy paths and every refusal through the HTTP endpoints, plus the 0029 database guards.
+import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -114,7 +116,7 @@ async function approvedPo(
   opts: { vendorId?: string; currency?: string; poDate?: string } = {},
 ): Promise<{ id: string; docNo: string; lineIds: string[] }> {
   const imp = opts.currency && opts.currency !== 'PKR';
-  const res = await call('buyer', 'post', '/purch/pos', {
+  const res = await orderAgainstRequisition(app, tokens['buyer']!, {
     poDate: opts.poDate ?? PO_DATE,
     vendorId: opts.vendorId ?? ids.vendor,
     poType: imp ? 'IMPORT' : 'LOCAL',
@@ -134,7 +136,7 @@ async function approvedPo(
 
 /** A DRAFT GRN (Storekeeper). */
 async function draftGrn(poId: string, lines: object[], grnDate = GRN_DATE) {
-  const res = await call('store', 'post', '/purch/grns', { poId, grnDate, locationId: ids.loc, lines });
+  const res = await createGrnThroughGate(app, tokens['store']!, { poId, grnDate, locationId: ids.loc, lines });
   expect(res.status).toBe(201);
   return res.body as { id: string; docNo: string; lines: { id: string; poLineId: string }[] };
 }

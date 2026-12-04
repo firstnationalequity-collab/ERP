@@ -9,6 +9,28 @@ export type LotRow = typeof lots.$inferSelect;
 export type MovementRow = typeof stockMovements.$inferSelect;
 export type ReservationRow = typeof stockReservations.$inferSelect;
 
+/** Both the movement and its GL entries are inserted in the same transaction. Keep the full database precision. */
+export async function stockPostingTime(q: Queryable, companyId: string, id: string, sourceType: string, sourceId: string) {
+  const [row] = await q.select({ at: sql<string>`${stockMovements.createdAt}::text` }).from(stockMovements)
+    .where(and(eq(stockMovements.companyId, companyId), eq(stockMovements.id, id),
+      eq(stockMovements.refDocType, sourceType), eq(stockMovements.refDocId, sourceId)));
+  return row?.at;
+}
+
+export async function approvedStockQuantities(q: Queryable, companyId: string, itemIds: string[], asOf: string): Promise<Map<string, string>> {
+  if (!itemIds.length) return new Map();
+  const rows = await q.select({ itemId: lots.itemId, qty: sql<string>`
+    sum(greatest(
+      coalesce((select sum(b.qty) from inv.stock_balances b where b.lot_id = ${lots.id}), 0) -
+      coalesce((select sum(r.qty) from inv.stock_reservations r where r.lot_id = ${lots.id} and r.qty > 0), 0),
+      0))::numeric(18,4)::text`,
+  }).from(lots).where(and(eq(lots.companyId, companyId), inArray(lots.itemId, itemIds),
+    eq(lots.ownerType, 'OWN'), eq(lots.status, 'APPROVED'),
+    sql`(${lots.expiryDate} IS NULL OR ${lots.expiryDate} > ${asOf}::date)`,
+    sql`(${lots.retestDate} IS NULL OR ${lots.retestDate} > ${asOf}::date)`)).groupBy(lots.itemId);
+  return new Map(rows.map((row) => [row.itemId, row.qty]));
+}
+
 export async function insertLot(tx: Tx, v: typeof lots.$inferInsert): Promise<LotRow> {
   const [row] = await tx.insert(lots).values(v).returning();
   if (!row) throw new Error('lot insert returned no row');

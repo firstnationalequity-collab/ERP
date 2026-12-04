@@ -68,6 +68,7 @@ const FinanceReportsPage = page(fin, 'FinanceReportsPage');
 const PurchaseOrdersPage = page(purch, 'PurchaseOrdersPage');
 const RequisitionsPage = page(purch, 'RequisitionsPage');
 const GrnPage = page(purch, 'GrnPage');
+const GatePassesPage = page(purch, 'GatePassesPage');
 const LandedCostPage = page(purch, 'LandedCostPage');
 const VendorInvoicesPage = page(purch, 'VendorInvoicesPage');
 const VendorPaymentsPage = page(purch, 'VendorPaymentsPage');
@@ -88,6 +89,7 @@ const ExpiredLotsPage = page(qa, 'ExpiredLotsPage');
 const DeviationsPage = page(qa, 'DeviationsPage');
 const BatchReleasePage = page(qa, 'BatchReleasePage');
 const TraceabilityPage = page(qa, 'TraceabilityPage');
+const DocumentTrackingPage = page(() => import('./pages/DocumentTrackingPage'), 'DocumentTrackingPage');
 const LotSummaryPage = page(qa, 'LotSummaryPage');
 
 const pageLoading = (
@@ -144,6 +146,7 @@ export function App() {
         <Route path="/purch/requisitions" element={<RequirePermission anyOf={['purch.view']}><RequisitionsPage /></RequirePermission>} />
         <Route path="/purch/orders" element={<RequirePermission anyOf={['purch.view']}><PurchaseOrdersPage /></RequirePermission>} />
         <Route path="/purch/grns" element={<RequirePermission anyOf={['purch.view']}><GrnPage /></RequirePermission>} />
+        <Route path="/purch/igps" element={<RequirePermission anyOf={['purch.view','purch.igp.create']}><GatePassesPage /></RequirePermission>} />
         <Route path="/purch/landed-costs" element={<RequirePermission anyOf={['purch.view']}><LandedCostPage /></RequirePermission>} />
         <Route path="/purch/vendor-invoices" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorInvoicesPage /></RequirePermission>} />
         <Route path="/purch/vendor-payments" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorPaymentsPage /></RequirePermission>} />
@@ -152,6 +155,7 @@ export function App() {
         <Route path="/purch/vendor-ledger" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorLedgerPage /></RequirePermission>} />
         <Route path="/purch/ap-ageing" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><ApAgeingPage /></RequirePermission>} />
         <Route path="/quality/traceability" element={<RequirePermission anyOf={['qa.trace.view']}><TraceabilityPage /></RequirePermission>} />
+        <Route path="/reports/document-tracking" element={<RequirePermission anyOf={['purch.view','fg.view']}><DocumentTrackingPage /></RequirePermission>} />
         <Route path="/quality/lots" element={<RequirePermission anyOf={['inv.stock.view','qa.trace.view']}><LotSummaryPage /></RequirePermission>} />
         <Route path="/qc/specs" element={<RequirePermission anyOf={['qc.view']}><SpecsPage /></RequirePermission>} />
         <Route path="/qc/samples" element={<RequirePermission anyOf={['qc.view']}><SamplesPage /></RequirePermission>} />

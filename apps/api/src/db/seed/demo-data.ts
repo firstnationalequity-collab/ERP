@@ -21,7 +21,8 @@ import {
   CreateFormulaRequest,
   CreateItemRequest,
   CreateLocationRequest,
-  CreatePoRequest,
+  ConvertPrRequest,
+  CreatePrRequest,
   CreateProductRequest,
   CreateUomRequest,
   CreateVendorRequest,
@@ -45,7 +46,7 @@ import {
   warehouses,
 } from '../schema/masters';
 import { accounts, exchangeRates } from '../schema/fin';
-import { purchaseOrders } from '../schema/purch';
+import { purchaseOrders, purchaseRequisitions } from '../schema/purch';
 import { authenticateToken, login, logout, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
 import { companyToday } from '../../core/dates';
 import { approve, latestApprovalIds } from '../../core/approvals/approvals.service';
@@ -59,6 +60,7 @@ import * as formulas from '../../modules/masters/formulas.service';
 import * as rates from '../../modules/finance/rates.service';
 import * as inventoryAccounts from '../../modules/finance/inventory-accounts.service';
 import * as orders from '../../modules/procurement/orders.service';
+import * as requisitions from '../../modules/procurement/requisitions.service';
 import { assertDevTarget, demoUsername, runDevSeed, type DevSeedOptions } from './dev';
 
 const COMMAND = 'db:seed:demo-data';
@@ -572,7 +574,22 @@ async function ensurePos(ctx: Ctx, vendorIds: Map<string, string>, itemIds: Map<
       .orderBy(asc(purchaseOrders.id));
     let po = found;
     if (!po) {
-      const created = await orders.createPo(officer, CreatePoRequest.parse({ ...p.body, notes: p.note }));
+      const notes = `${p.note} requisition`;
+      const [saved] = await db.select({ id: purchaseRequisitions.id }).from(purchaseRequisitions)
+        .where(and(eq(purchaseRequisitions.companyId, officer.companyId), eq(purchaseRequisitions.notes, notes)))
+        .orderBy(asc(purchaseRequisitions.id)).limit(1);
+      const { lines, ...header } = p.body;
+      let pr = saved ? await requisitions.getPr(officer, saved.id) : await requisitions.createPr(officer, CreatePrRequest.parse({
+        prDate: today, department: 'Procurement', notes, lines: lines.map(({ itemId, qty }) => ({ itemId, qty })),
+      }));
+      if (pr.status === 'DRAFT') pr = await requisitions.submitPr(officer, pr.id);
+      if (pr.status === 'PENDING_APPROVAL') {
+        await approveDocument(ctx, 'PURCHASE_MANAGER', requisitions.PR_TABLE, pr.id, 'Demo data: requisition reviewed');
+        pr = await requisitions.getPr(officer, pr.id);
+      }
+      const created = await requisitions.convertPr(officer, pr.id, ConvertPrRequest.parse({
+        ...header, notes: p.note, lines: lines.map((line, i) => ({ prLineId: pr.lines[i]!.id, qty: line.qty, unitPrice: line.unitPrice })),
+      }));
       po = { id: created.id, docNo: created.docNo, status: created.status };
       ctx.report.done.push(`purchase order ${po.docNo}`);
     }

@@ -3,6 +3,7 @@
 // what may be issued (FEFO within a line, never more than planned). An extra issue (core enhancement 2; 0075) goes
 // beyond the plan once a line's planned lots are fully issued: reason + the Production Manager's witness signature.
 import { useState } from 'react';
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { Alert, App, Button, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BatchOpenDeviationDto, MaterialIssueDto, ProductionOrderDto } from '@albert/shared';
@@ -58,6 +59,9 @@ export function IssuesPanel({ order, onChanged }: { order: ProductionOrderDto; o
         pagination={false}
         loading={issues.isLoading}
         dataSource={issues.data ?? []}
+        expandable={can('fin.view') ? { expandedRowRender: (issue) =>
+          <FinancialImpact sourceType="PROD_ORDER" sourceId={order.id} movementId={issue.movementId}
+            events={[issue.kind === 'ISSUE' ? 'MATERIAL_ISSUE' : 'MATERIAL_RETURN', 'ROUNDING_DIFFERENCE']} /> } : undefined}
         locale={{ emptyText: 'Nothing issued yet' }}
         columns={[
           { title: 'Line', dataIndex: 'materialLineNo', width: 50 },

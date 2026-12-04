@@ -1,9 +1,10 @@
-// Goods received notes (M3 task 3). The Storekeeper scans (or types) the PO number, enters what arrived per line
+// Goods received notes. The Storekeeper scans the gate pass, then enters what arrived per PO line
 // (manufacturer source for GMP materials, batch and dates), saves a DRAFT, then posts it: the lots are created in
 // QUARANTINE, valued at PO price × the GRN-date rate, a QC sample request is opened per lot, and labels print.
 // Owner 2026-11-25 (0028): an item that needs no QC is received APPROVED without a sample request; a DRAFT is
 // cancelled with a reason; a POSTED GRN whose lots are untouched is reversed by the Warehouse Manager (e-signature).
 // M3 task 4: the drawer lists the GRN's landed costs; the Purchase Officer adds charges (posted with a DRAFT GRN).
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { useEffect, useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
@@ -17,6 +18,8 @@ import {
   UpdateGrnRequest,
   type GrnDto,
   type GrnLineDto,
+  type InwardGatePassDto,
+  type Page,
   type PoReceiptDto,
   type PoReceiptLineDto,
 } from '@albert/shared';
@@ -129,6 +132,7 @@ type EditLine = {
 
 function GrnEditor({ grn, onClose, onSaved }: { grn: GrnDto | null; onClose(): void; onSaved(id: string): Promise<void> }) {
   const [scan, setScan] = useState('');
+  const [gate, setGate] = useState<InwardGatePassDto>();
   const [receipt, setReceipt] = useState<PoReceiptDto | null>(null);
   const [header, setHeader] = useState({ grnDate: grn?.grnDate ?? companyToday(), locationId: grn?.locationId, deliveryNoteNo: grn?.deliveryNoteNo ?? '', notes: grn?.notes ?? '' });
   const [lines, setLines] = useState<EditLine[]>(() =>
@@ -163,8 +167,15 @@ function GrnEditor({ grn, onClose, onSaved }: { grn: GrnDto | null; onClose(): v
 
   const loadPo = async () => {
     setErrors([]);
+    setGate(undefined);
+    setReceipt(null);
     try {
-      const r = await api<PoReceiptDto>(`/purch/grns/po-receipt?docNo=${encodeURIComponent(scan.trim())}`);
+      const gates = await api<Page<InwardGatePassDto>>(`/purch/igps?openOnly=true&search=${encodeURIComponent(scan.trim())}`);
+      const matched = gates.items.find((row) => row.docNo.toLowerCase() === scan.trim().toLowerCase());
+      if (!matched) throw new Error('Open inward gate pass not found');
+      const r = await api<PoReceiptDto>(`/purch/grns/po-receipt?poId=${matched.poId}`);
+      setGate(matched);
+      setHeader((current) => ({ ...current, deliveryNoteNo: matched.challanNo }));
       setReceipt(r);
       // One line per PO line still open, with its open quantity proposed.
       setLines(
@@ -188,7 +199,7 @@ function GrnEditor({ grn, onClose, onSaved }: { grn: GrnDto | null; onClose(): v
       notes: header.notes || null,
       lines: lines.map(({ key: _k, ...l }) => ({ ...l, notes: l.notes || null, mfrBatchNo: l.mfrBatchNo || null, manufacturer: l.manufacturer || null, manufacturingSite: l.manufacturingSite || null })),
     };
-    const parsed = grn ? UpdateGrnRequest.safeParse(body) : CreateGrnRequest.safeParse({ ...body, poId: receipt.poId });
+    const parsed = grn ? UpdateGrnRequest.safeParse(body) : CreateGrnRequest.safeParse({ ...body, igpId: gate?.id });
     if (!parsed.success) {
       return setErrors(parsed.error.issues.map((i) => (i.path[0] === 'lines' && typeof i.path[1] === 'number' ? `Line ${i.path[1] + 1}: ${i.message}` : i.message)));
     }
@@ -206,25 +217,26 @@ function GrnEditor({ grn, onClose, onSaved }: { grn: GrnDto | null; onClose(): v
   };
 
   return (
-    <Modal open title={grn ? `Edit ${grn.docNo}` : 'Receive goods against a PO'} width={1300} okText="Save draft" onOk={() => void save()} confirmLoading={busy} onCancel={onClose} maskClosable={false}>
+    <Modal open title={grn ? `Edit ${grn.docNo}` : 'Receive goods against an inward gate pass'} width={1300} okText="Save draft" onOk={() => void save()} confirmLoading={busy} onCancel={onClose} maskClosable={false}>
       {errors.length > 0 && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={errors.map((e, i) => <div key={i}>{e}</div>)} />}
       {!grn && (
         <Space.Compact style={{ width: 420, marginBottom: 12 }}>
           <Input
             autoFocus
-            aria-label="PO number"
+            aria-label="Gate pass number"
             prefix={<BarcodeOutlined />}
-            placeholder="Scan or type the PO number, then Enter"
+            placeholder="Scan or enter the gate pass number"
             value={scan}
             onChange={(e) => setScan(e.target.value)}
             onPressEnter={() => void loadPo()}
           />
-          <Button onClick={() => void loadPo()}>Load PO</Button>
+          <Button onClick={() => void loadPo()}>Load gate pass</Button>
         </Space.Compact>
       )}
       {receipt && (
         <>
           <Descriptions size="small" column={4} bordered style={{ marginBottom: 12 }}>
+            {gate && <Descriptions.Item label="Gate pass">{gate.docNo}</Descriptions.Item>}
             <Descriptions.Item label="PO">{receipt.poDocNo}</Descriptions.Item>
             <Descriptions.Item label="Status"><StatusTag status={receipt.poStatus} /></Descriptions.Item>
             <Descriptions.Item label="Vendor">{receipt.vendorCode} — {receipt.vendorName}</Descriptions.Item>
@@ -384,6 +396,7 @@ function GrnDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): 
             {g.reversalJournalDocNo && <Descriptions.Item label="Reversed" span={2}>Reversal journal {g.reversalJournalDocNo}; the lots are kept at zero stock</Descriptions.Item>}
             {g.notes && <Descriptions.Item label="Notes" span={2}>{g.notes}</Descriptions.Item>}
           </Descriptions>
+          {['POSTED', 'REVERSED'].includes(g.status) && <FinancialImpact sourceType="GRN" sourceId={g.id} />}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Lines</Typography.Title>
           <Table<GrnLineDto>
             rowKey="id"

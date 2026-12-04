@@ -18,7 +18,7 @@ export type GrnLineValues = Omit<typeof grnLines.$inferInsert, 'id' | 'companyId
 
 export async function insertGrn(
   tx: Tx,
-  v: GrnHeaderValues & { docNo: string; poId: string; vendorId: string; currency: string },
+  v: GrnHeaderValues & { docNo: string; igpId: string; poId: string; vendorId: string; currency: string },
 ): Promise<string> {
   const [row] = await tx.insert(grns).values({ ...v, status: 'DRAFT' }).returning({ id: grns.id });
   if (!row) throw new Error('GRN insert returned nothing');

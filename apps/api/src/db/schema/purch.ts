@@ -5,6 +5,13 @@ import { auditColumns, bigintString, companyId, identityId, tstz } from './colum
 
 export const purch = pgSchema('purch');
 
+export const inwardGatePasses = purch.table('inward_gate_passes', {
+  id: identityId(), companyId: companyId(), docNo: text('doc_no').notNull(), poId: bigintString('po_id').notNull(),
+  vendorId: bigintString('vendor_id').notNull(), vehicle: text('vehicle').notNull(), driver: text('driver').notNull(),
+  challanNo: text('challan_no').notNull(), packages: integer('packages').notNull(), timeIn: tstz('time_in').notNull(),
+  ...auditColumns(),
+});
+
 export const purchaseRequisitions = purch.table('purchase_requisitions', {
   id: identityId(),
   companyId: companyId(),
@@ -24,11 +31,20 @@ export const prLines = purch.table('pr_lines', {
   lineNo: integer('line_no').notNull(),
   itemId: bigintString('item_id').notNull(),
   qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
+  approvedStockQty: numeric('approved_stock_qty', { precision: 18, scale: 4 }),
+  openPoQty: numeric('open_po_qty', { precision: 18, scale: 4 }),
   notes: text('notes'),
   ...auditColumns(),
 });
 
+export const prExcessAuthorizations = purch.table('pr_excess_authorizations', {
+  id: identityId(), companyId: companyId(), prLineId: bigintString('pr_line_id').notNull(),
+  qty: numeric('qty', { precision: 18, scale: 4 }).notNull(), esignId: bigintString('esign_id').notNull(),
+  reason: text('reason').notNull(), ...auditColumns(),
+});
+
 export const purchaseOrders = purch.table('purchase_orders', {
+  noPrReason: text('no_pr_reason'),
   id: identityId(),
   companyId: companyId(),
   docNo: text('doc_no').notNull(),
@@ -65,6 +81,7 @@ export const poLines = purch.table('po_lines', {
 });
 
 export const grns = purch.table('grns', {
+  igpId: bigintString('igp_id'),
   id: identityId(),
   companyId: companyId(),
   docNo: text('doc_no').notNull(),

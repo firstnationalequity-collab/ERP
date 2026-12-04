@@ -132,9 +132,12 @@ export const PurchaseOrderStatus = [
 ] as const;
 export type PurchaseOrderStatus = (typeof PurchaseOrderStatus)[number];
 
-/** Purchase requisition (owner 2026-11-25, Q6): no approval; value approval happens on the PO. */
-export const PurchaseRequisitionStatus = ['DRAFT', 'SUBMITTED', 'CONVERTED', 'CANCELLED'] as const;
+/** SUBMITTED requisitions have completed departmental approval and are ready to order. */
+export const PurchaseRequisitionStatus = ['DRAFT', 'PENDING_APPROVAL', 'SUBMITTED', 'CONVERTED', 'CANCELLED'] as const;
 export type PurchaseRequisitionStatus = (typeof PurchaseRequisitionStatus)[number];
+export const RequestingDepartment = ['Procurement', 'Production', 'Warehouse', 'Finance', 'Sales', 'QC', 'QA'] as const;
+export type RequestingDepartment = (typeof RequestingDepartment)[number];
+export const purchaseRequisitionRule = (department: RequestingDepartment) => `PURCHASE_REQUISITION_${department.toUpperCase()}`;
 
 /** A LOCAL PO is in PKR; an IMPORT PO names its currency and incoterm (0023). */
 export const PurchaseOrderType = ['LOCAL', 'IMPORT'] as const;

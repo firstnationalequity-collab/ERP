@@ -2,6 +2,8 @@
 // Reads need master.view; each write declares its key. Status-like changes are action endpoints
 // (POST /:id/activate | /deactivate | /submit | /block), never PATCH (CLAUDE.md conventions).
 import { Router, type Request } from 'express';
+import { PartyContactInput } from '@albert/shared';
+import { listContacts, writeContact } from './contacts.service';
 import { z } from 'zod';
 import {
   BlockSourceRequest,
@@ -59,6 +61,19 @@ const listQuery = (req: Request) => MasterListQuery.parse(req.query);
 const VIEW: PermissionKey = 'master.view';
 
 export const mastersRouter = Router();
+for (const kind of ['customers', 'vendors'] as const) {
+  const manage = requirePermission(kind === 'customers' ? 'master.customer.manage' : 'master.vendor.manage');
+  mastersRouter.get(`/${kind}/:id/contacts`, requirePermission(VIEW), asyncHandler(async (req, res) => {
+    res.json(await listContacts(authOf(req), kind, idOf(req)));
+  }));
+  mastersRouter.post(`/${kind}/:id/contacts`, manage, asyncHandler(async (req, res) => {
+    res.status(201).json(await writeContact(authOf(req), kind, idOf(req), PartyContactInput.parse(req.body)));
+  }));
+  mastersRouter.patch(`/${kind}/:id/contacts/:contactId`, manage, asyncHandler(async (req, res) => {
+    const contactId = IdParam.parse({ id: req.params.contactId }).id;
+    res.json(await writeContact(authOf(req), kind, idOf(req), PartyContactInput.parse(req.body), contactId));
+  }));
+}
 const r = mastersRouter;
 
 /** POST /<resource>/:id/activate | /deactivate for masters with an is_active flag. */

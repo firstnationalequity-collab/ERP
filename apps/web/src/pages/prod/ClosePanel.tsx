@@ -4,6 +4,7 @@
 // batch to AWAITING_QA. Own batch: the cost goes onto the FG lot (or to production variance if the lot is empty); toll
 // batch: ALBERT material + conversion go to cost of toll manufacturing, the customer's lot stays at zero.
 import { Alert, App, Button, Descriptions, Space, Table, Typography } from 'antd';
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BatchCloseCostDto, BatchCloseDto, BatchCloseResourceDto, ProductionOrderDto } from '@albert/shared';
@@ -90,6 +91,8 @@ export function ClosePanel({ order, onChanged }: { order: ProductionOrderDto; on
             Closed {formatDate(d.closed.closeDate)} by {d.closed.closedByName ?? d.closed.closedBy} ({formatDateTime(d.closed.closedAt)})
           </Typography.Text>
           <CostView cost={d.closed} />
+          <FinancialImpact sourceType="PROD_ORDER" sourceId={order.id}
+            events={['CONVERSION_ABSORB', 'FG_COST_ADJUSTMENT', 'PRODUCTION_VARIANCE', 'TOLL_BATCH_COST']} />
         </>
       )}
       {d?.preview && (

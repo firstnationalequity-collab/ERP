@@ -2,6 +2,7 @@
 // GD, freight, insurance, clearing, import taxes). On a DRAFT GRN the charge is posted with the GRN, so the lots are
 // received at full cost; on a POSTED GRN it is a later bill, posted on its own date: the share for the stock the lot
 // still holds goes into the lot, the consumed share to price variance. Finance keeps the charge types.
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
@@ -449,6 +450,7 @@ export function LandedCostDrawer({ id, onClose, onChanged }: { id: string; onClo
             <Descriptions.Item label="Posted">{c.postedByName ? `${formatDate(c.postingDate)} by ${c.postedByName} · journal ${c.journalDocNo ?? '—'}` : '—'}</Descriptions.Item>
             {c.notes && <Descriptions.Item label="Notes" span={2}>{c.notes}</Descriptions.Item>}
           </Descriptions>
+          {['POSTED', 'REVERSED'].includes(c.status) && <FinancialImpact sourceType="LANDED_COST" sourceId={c.id} />}
           {c.inputs.length > 0 && (
             <>
               <Typography.Title level={5} style={{ marginTop: 16 }}>{c.basis === 'GD_AMOUNTS' ? 'GD amounts' : 'Weights'} per PO line</Typography.Title>

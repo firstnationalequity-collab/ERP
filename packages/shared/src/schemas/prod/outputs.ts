@@ -27,6 +27,7 @@ export type CheckOutputRequest = z.infer<typeof CheckOutputRequest>;
 
 export interface ProductionOutputDto {
   id: string;
+  movementId: string | null;
   status: ProductionOutputStatus;
   itemId: string;
   itemCode: string;

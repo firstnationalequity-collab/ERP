@@ -3,6 +3,11 @@ import { z } from 'zod';
 import type { Queryable } from '../../db/client';
 import { getSetting, registerSetting } from '../../core/settings/app-settings.service';
 
+const ALLOW_WITHOUT_PR = 'purch.po.allow_without_pr';
+registerSetting({ key: ALLOW_WITHOUT_PR, description: 'Allow standalone POs for non-GMP items with a recorded reason',
+  schema: z.boolean(), defaultValue: false });
+export const allowPoWithoutPr = (q: Queryable, companyId: string) => getSetting<boolean>(q, companyId, ALLOW_WITHOUT_PR);
+
 /**
  * Owner 2026-11-25 (answer 6): BULK and FG items are made here and not bought, unless this is switched on.
  * Mirrored in the database by purch.assert_item_purchasable (0025).
@@ -24,6 +29,11 @@ registerSetting({
   defaultValue: 2,
 });
 export const overReceiptPct = (q: Queryable, companyId: string) => getSetting<number>(q, companyId, OVER_RECEIPT_PCT);
+
+const IGP_OVERDUE_HOURS = 'purch.igp.overdue_hours';
+registerSetting({ key: IGP_OVERDUE_HOURS, description: 'Hours before a gate pass without a GRN is overdue',
+  schema: z.number().int().min(1).max(720), defaultValue: 24 });
+export const gatePassOverdueHours = (q: Queryable, companyId: string) => getSetting<number>(q, companyId, IGP_OVERDUE_HOURS);
 
 /**
  * Owner 2026-11-25 (answer 3): minimum remaining shelf life at receipt, percent of the total (0 = off). Remaining =

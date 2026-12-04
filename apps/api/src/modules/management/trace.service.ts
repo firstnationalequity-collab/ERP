@@ -9,6 +9,7 @@ import { companyToday } from '../../core/dates';
 import { AppError } from '../../core/errors';
 import { companyHeader } from '../../core/settings/company.settings';
 import * as repo from './trace.repo';
+import { primaryCustomerContacts } from '../masters/contacts.service';
 
 pdfmake.setFonts({ Helvetica: { normal: 'Helvetica', bold: 'Helvetica-Bold', italics: 'Helvetica-Oblique', bolditalics: 'Helvetica-BoldOblique' } });
 
@@ -31,6 +32,8 @@ export async function lotSummary(auth: AuthContext, id: string) {
 export async function traceGraph(auth: AuthContext, target: TraceTarget) {
   const graph = await repo.graph(auth.companyId, target, companyToday());
   if (!graph) throw new AppError('NOT_FOUND', 'Lot or batch not found');
+  const contacts = await primaryCustomerContacts(db, auth.companyId, graph.deliveries.map((row) => row.customerId));
+  for (const delivery of graph.deliveries) delivery.contact = contacts.get(delivery.customerId) ?? null;
   return graph;
 }
 

@@ -20,6 +20,7 @@ import { qcRouter } from './modules/qc/qc.routes';
 import { qaRouter } from './modules/qa/qa.routes';
 import { salesRouter } from './modules/sales/sales.routes';
 import { traceRouter } from './modules/management/trace.routes';
+import { trackingRouter } from './modules/management/tracking.routes';
 import { dashboardRouter } from './modules/management/dashboard.routes';
 import { productionRouter } from './modules/production/production.routes';
 import { inventoryRouter } from './modules/inventory/inventory.routes';
@@ -58,6 +59,7 @@ export function createApp(opts: AppOptions = {}): express.Express {
   api.use('/qa', authenticate, requireCurrentPassword, qaRouter);
   api.use('/sales', authenticate, requireCurrentPassword, salesRouter);
   api.use('/traceability', authenticate, requireCurrentPassword, traceRouter);
+  api.use('/document-tracking', authenticate, requireCurrentPassword, trackingRouter);
   api.use('/dashboard', authenticate, requireCurrentPassword, dashboardRouter);
   api.use('/prod', authenticate, requireCurrentPassword, productionRouter);
   api.use('/inv', authenticate, requireCurrentPassword, inventoryRouter);

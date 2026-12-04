@@ -1,5 +1,4 @@
-// Procurement (M3 task 2): purchase requisitions (no approval, owner Q6) and purchase orders (approval matrix in
-// "My approvals"; AVL block for GMP materials). A PO converts at Finance's rate on its date when submitted.
+// Requisitions and purchase orders route to the approval matrix in My approvals.
 import { useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
@@ -13,6 +12,7 @@ import {
   Incoterm,
   PurchaseOrderStatus,
   PurchaseRequisitionStatus,
+  RequestingDepartment,
   UpdatePoRequest,
   type PoDto,
   type PoLineDto,
@@ -25,9 +25,10 @@ import { useAuth } from '../../auth/AuthContext';
 import { DataTable, statusFilter } from '../../components/DataTable';
 import { PageHeader } from '../../components/PageHeader';
 import { ReasonModal } from '../../components/ReasonModal';
+import { ESignModal } from '../../components/ESignModal';
 import { RefSelect } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
-import { companyToday, formatDate, formatDecimal, formatRate, toBusinessDate } from '../../lib/format';
+import { companyToday, decimalSign, formatDate, formatDecimal, formatRate, toBusinessDate } from '../../lib/format';
 
 const prKey = ['purch', 'prs'];
 const poKey = ['purch', 'pos'];
@@ -89,18 +90,25 @@ type EditPrLine = { key: number; itemId?: string; qty: string; notes?: string | 
 function PrEditor({ pr, onClose, onSaved }: { pr: PrDto | null; onClose(): void; onSaved(id: string): Promise<void> }) {
   const [prDate, setPrDate] = useState<string | null>(pr?.prDate ?? companyToday());
   const [requiredBy, setRequiredBy] = useState<string | null>(pr?.requiredBy ?? null);
-  const [department, setDepartment] = useState(pr?.department ?? '');
+  const [department, setDepartment] = useState(RequestingDepartment.find((value) => value === pr?.department));
   const [notes, setNotes] = useState(pr?.notes ?? '');
   const [lines, setLines] = useState<EditPrLine[]>(() => (pr?.lines ?? []).map((l, i) => ({ key: i, itemId: l.itemId, qty: l.qty, notes: l.notes })));
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const itemIds = [...new Set(lines.flatMap((line) => line.itemId ? [line.itemId] : []))].sort().join(',');
+  const quantities = useQuery({
+    queryKey: [...prKey, 'quantities', itemIds],
+    queryFn: () => api<{ itemId: string; approvedStockQty: string; openPoQty: string }[]>(`/purch/prs/quantities?items=${encodeURIComponent(itemIds)}`),
+    enabled: !!itemIds,
+  });
+  const quantityByItem = new Map(quantities.data?.map((row) => [row.itemId, row]));
   const update = (key: number, patch: Partial<EditPrLine>) => setLines((cur) => cur.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
   const save = async () => {
     const parsed = CreatePrRequest.safeParse({
       prDate,
       requiredBy,
-      department: department || null,
+      department,
       notes: notes || null,
       lines: lines.map(({ key: _k, ...l }) => ({ ...l, notes: l.notes || null })),
     });
@@ -119,12 +127,14 @@ function PrEditor({ pr, onClose, onSaved }: { pr: PrDto | null; onClose(): void;
   };
 
   return (
-    <Modal open title={pr ? `Edit ${pr.docNo}` : 'New purchase requisition'} width={900} okText="Save" onOk={() => void save()} confirmLoading={busy} onCancel={onClose} maskClosable={false}>
+    <Modal open title={pr ? `Edit ${pr.docNo}` : 'New purchase requisition'} width={1050} okText="Save" onOk={() => void save()} confirmLoading={busy} onCancel={onClose} maskClosable={false}>
       {errors.length > 0 && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={errors.map((e, i) => <div key={i}>{e}</div>)} />}
+      {quantities.isError && <Alert type="error" showIcon message={errorText(quantities.error)} />}
       <Space wrap style={{ marginBottom: 12 }}>
         <span>Date <DateInput label="Requisition date" value={prDate} onChange={setPrDate} /></span>
         <span>Required by <DateInput label="Required by" value={requiredBy} onChange={setRequiredBy} /></span>
-        <Input aria-label="Department" placeholder="Department" value={department} onChange={(e) => setDepartment(e.target.value)} style={{ width: 200 }} />
+        <Select aria-label="Requesting department" placeholder="Requesting department" value={department} onChange={setDepartment}
+          options={RequestingDepartment.map((value) => ({ value, label: value }))} style={{ width: 200 }} />
       </Space>
       <Input.TextArea aria-label="Notes" placeholder="Notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} style={{ marginBottom: 12 }} />
       <Table<EditPrLine>
@@ -135,6 +145,8 @@ function PrEditor({ pr, onClose, onSaved }: { pr: PrDto | null; onClose(): void;
         columns={[
           { title: '#', width: 40, render: (_, __, i) => i + 1 },
           { title: 'Item', width: 360, render: (_, l) => <RefSelect path="/master/items" params={{ status: 'ACTIVE' }} value={l.itemId} onChange={(v) => update(l.key, { itemId: v })} aria-label="Item" /> },
+          { title: 'Available approved stock', render: (_, l) => formatDecimal(quantityByItem.get(l.itemId ?? '')?.approvedStockQty, 4) },
+          { title: 'Open PO quantity', render: (_, l) => formatDecimal(quantityByItem.get(l.itemId ?? '')?.openPoQty, 4) },
           { title: 'Quantity (base unit)', width: 150, render: (_, l) => <Input aria-label="Quantity" inputMode="decimal" value={l.qty} onChange={(e) => update(l.key, { qty: e.target.value.trim() })} /> },
           { title: 'Notes', render: (_, l) => <Input aria-label="Line notes" value={l.notes ?? ''} onChange={(e) => update(l.key, { notes: e.target.value })} /> },
           { title: '', width: 40, render: (_, l) => <Button type="text" danger aria-label="Remove line" icon={<DeleteOutlined />} onClick={() => setLines((cur) => cur.filter((x) => x.key !== l.key))} /> },
@@ -152,6 +164,8 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
   const detail = useQuery({ queryKey: [...prKey, 'detail', id], queryFn: () => api<PrDto>(`/purch/prs/${id}`) });
   const [cancelling, setCancelling] = useState(false);
   const [converting, setConverting] = useState(false);
+  const [excessLine, setExcessLine] = useState<PrLineDto>();
+  const [excessQty, setExcessQty] = useState('');
   const pr = detail.data;
   const reload = async () => {
     await qc.invalidateQueries({ queryKey: [...prKey, 'detail', id] });
@@ -161,12 +175,12 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
   const submit = () =>
     modal.confirm({
       title: 'Submit this requisition?',
-      content: 'It is locked once submitted and can then be ordered on purchase orders.',
+      content: 'The requesting department reviews the requisition before its lines can be ordered.',
       okText: 'Submit',
       onOk: async () => {
         try {
           await api(`/purch/prs/${id}/submit`, { method: 'POST', idempotencyKey: newIdempotencyKey() });
-          void message.success('Requisition submitted');
+          void message.success('Requisition sent for department approval');
           await reload();
         } catch (err) {
           void message.error(errorText(err));
@@ -174,7 +188,7 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
       },
     });
   const manage = can('purch.pr.manage');
-  const unordered = (pr?.lines ?? []).filter((l) => !l.poId);
+  const unordered = (pr?.lines ?? []).filter((l) => decimalSign(l.availableToOrder) > 0);
   return (
     <Drawer
       open
@@ -186,8 +200,8 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
           <Space>
             {manage && pr.status === 'DRAFT' && <Button onClick={() => onEdit(pr)}>Edit</Button>}
             {manage && pr.status === 'DRAFT' && <Button type="primary" onClick={submit}>Submit</Button>}
-            {can('purch.po.manage') && pr.status === 'SUBMITTED' && unordered.length > 0 && <Button type="primary" onClick={() => setConverting(true)}>Order lines</Button>}
-            {manage && (pr.status === 'DRAFT' || pr.status === 'SUBMITTED') && <Button danger onClick={() => setCancelling(true)}>Cancel</Button>}
+            {can('purch.po.manage') && ['SUBMITTED','CONVERTED'].includes(pr.status) && unordered.length > 0 && <Button type="primary" onClick={() => setConverting(true)}>Order lines</Button>}
+            {manage && ['DRAFT', 'PENDING_APPROVAL', 'SUBMITTED'].includes(pr.status) && <Button danger onClick={() => setCancelling(true)}>Cancel</Button>}
           </Space>
         )
       }
@@ -212,8 +226,15 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
               { title: '#', dataIndex: 'lineNo', width: 50 },
               { title: 'Item', render: (_, l) => `${l.itemCode} — ${l.itemName}` },
               { title: 'Quantity', render: (_, l) => `${formatDecimal(l.qty, 4)} ${l.uomCode}` },
+              { title: 'Approved stock at save', render: (_, l) => formatDecimal(l.approvedStockQty, 4) },
+              { title: 'Open PO qty at save', render: (_, l) => formatDecimal(l.openPoQty, 4) },
+              { title: 'Available to order', render: (_, l) => formatDecimal(l.availableToOrder, 4) },
+              { title: 'Authorized excess', render: (_, l) => formatDecimal(l.authorizedExcessQty, 4) },
               { title: 'Ordered on', render: (_, l) => l.poDocNo ?? '—' },
               { title: 'Notes', dataIndex: 'notes' },
+              ...(can('purch.po.authorize_excess') && ['SUBMITTED','CONVERTED'].includes(pr.status) ? [{
+                title: 'Excess', render: (_: unknown, line: PrLineDto) => <Button onClick={() => { setExcessQty(''); setExcessLine(line); }}>Authorize</Button>,
+              }] : []),
             ]}
           />
           <ReasonModal
@@ -231,6 +252,17 @@ function PrDrawer({ id, onClose, onEdit, onChanged }: { id: string; onClose(): v
             }}
           />
           {converting && <ConvertModal pr={pr} lines={unordered} onClose={() => setConverting(false)} onDone={reload} />}
+          {excessLine && <ESignModal open title={`Authorize excess for ${excessLine.itemCode}`} meaning="APPROVED"
+            onCancel={() => setExcessLine(undefined)} onSubmit={async ({ signature }) => {
+              await api(`/purch/prs/${pr.id}/lines/${excessLine.id}/authorize-excess`, {
+                method: 'POST', body: { qty: excessQty, signature }, idempotencyKey: newIdempotencyKey(),
+              });
+              setExcessLine(undefined);
+              await reload();
+            }}>
+            <Input aria-label="Additional quantity" placeholder="Additional quantity in base unit" inputMode="decimal"
+              value={excessQty} onChange={(e) => setExcessQty(e.target.value)} />
+          </ESignModal>}
         </>
       )}
     </Drawer>
@@ -284,10 +316,11 @@ function ConvertModal({ pr, lines, onClose, onDone }: { pr: PrDto; lines: PrLine
   const { message } = App.useApp();
   const [h, setH] = useState<PoHeaderState>({ poDate: companyToday(), poType: 'LOCAL', currency: 'PKR' });
   const [picked, setPicked] = useState<Record<string, string>>({}); // prLineId → unit price
+  const [orderedQty, setOrderedQty] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const save = async () => {
-    const parsed = ConvertPrRequest.safeParse({ ...h, lines: Object.entries(picked).map(([prLineId, unitPrice]) => ({ prLineId, unitPrice })) });
+    const parsed = ConvertPrRequest.safeParse({ ...h, lines: Object.entries(picked).map(([prLineId, unitPrice]) => ({ prLineId, unitPrice, qty: orderedQty[prLineId] })) });
     if (!parsed.success) return setErrors(issues(parsed.error));
     setBusy(true);
     try {
@@ -317,7 +350,10 @@ function ConvertModal({ pr, lines, onClose, onDone }: { pr: PrDto; lines: PrLine
         }}
         columns={[
           { title: 'Item', render: (_, l) => `${l.itemCode} — ${l.itemName}` },
-          { title: 'Quantity', render: (_, l) => `${formatDecimal(l.qty, 4)} ${l.uomCode}` },
+          { title: 'Available', render: (_, l) => `${formatDecimal(l.availableToOrder, 4)} ${l.uomCode}` },
+          { title: 'Quantity to order', render: (_, l) => <Input aria-label="Quantity to order" inputMode="decimal"
+            disabled={!(l.id in picked)} value={orderedQty[l.id] ?? l.availableToOrder}
+            onChange={(e) => setOrderedQty((current) => ({ ...current, [l.id]: e.target.value }))} /> },
           {
             title: `Unit price (${h.currency})`,
             width: 160,
@@ -368,6 +404,7 @@ export function PurchaseOrdersPage() {
 type EditPoLine = { key: number; itemId?: string; qty: string; unitPrice: string; notes?: string | null; prLineId?: string | null; prDocNo?: string | null };
 
 function PoEditor({ po, onClose, onSaved }: { po: PoDto | null; onClose(): void; onSaved(id: string): Promise<void> }) {
+  const [noPrReason, setNoPrReason] = useState(po?.noPrReason ?? '');
   const [h, setH] = useState<PoHeaderState>(
     po
       ? { poDate: po.poDate, vendorId: po.vendorId, poType: po.poType, currency: po.currency, incoterm: po.incoterm, deliveryDate: po.deliveryDate, notes: po.notes }
@@ -382,7 +419,7 @@ function PoEditor({ po, onClose, onSaved }: { po: PoDto | null; onClose(): void;
 
   const save = async () => {
     const lineBodies = lines.map(({ key: _k, prDocNo: _d, prLineId, ...l }) => ({ ...l, notes: l.notes || null, ...(po ? { prLineId: prLineId ?? null } : {}) }));
-    const body = { ...h, notes: h.notes || null, lines: lineBodies };
+    const body = { ...h, notes: h.notes || null, noPrReason: noPrReason || null, lines: lineBodies };
     const parsed = po ? UpdatePoRequest.safeParse(body) : CreatePoRequest.safeParse(body);
     if (!parsed.success) return setErrors(issues(parsed.error));
     setBusy(true);
@@ -402,6 +439,8 @@ function PoEditor({ po, onClose, onSaved }: { po: PoDto | null; onClose(): void;
     <Modal open title={po ? `Edit ${po.docNo}` : 'New purchase order'} width={1100} okText="Save" onOk={() => void save()} confirmLoading={busy} onCancel={onClose} maskClosable={false}>
       {errors.length > 0 && <Alert type="error" showIcon style={{ marginBottom: 12 }} message={errors.map((e, i) => <div key={i}>{e}</div>)} />}
       <PoHeaderFields h={h} set={(p) => setH((cur) => ({ ...cur, ...p }))} />
+      {(!po || lines.some((line) => !line.prLineId)) && <Input aria-label="Reason for standalone PO"
+        placeholder="Reason for ordering without a requisition" value={noPrReason} maxLength={500} onChange={(e) => setNoPrReason(e.target.value)} />}
       <Input.TextArea aria-label="Notes" placeholder="Notes" rows={2} value={h.notes ?? ''} onChange={(e) => setH((cur) => ({ ...cur, notes: e.target.value }))} style={{ marginBottom: 12 }} />
       <Table<EditPoLine>
         rowKey="key"

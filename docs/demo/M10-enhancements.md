@@ -1,0 +1,22 @@
+# M10 department enhancements
+
+Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and running `pnpm db:seed`.
+
+## Procurement
+
+1. As **demo.purchase_officer**, create a requisition for Production. Select an item with approved stock and an open PO. Compare the available stock and the unreceived PO quantity with the quantities in the editor. Save the requisition and check the saved quantities.
+2. Submit the requisition. As **demo.production_manager**, open My approvals, review the department and line quantities, and approve with your e-signature. Return as **demo.purchase_officer** and verify that Order lines is now available.
+3. As **demo.finance_manager**, open a posted GRN, expand its Financial impact, and follow the journal link. Check the account, debit, credit and cost centre. On a production order, expand one issue or output to check the voucher for that posting.
+4. As **demo.gate_officer**, open Procurement → Inward gate passes. Find an approved PO, enter the vehicle, driver, delivery challan and package count, and save. Check the IGP number and time in.
+5. As **demo.storekeeper**, scan the IGP number in a new GRN. Confirm the PO and vendor, then enter quantities and post as usual. As **demo.purchase_manager**, follow the dashboard gate-pass tile to arrivals older than the configured limit with no GRN.
+6. Order part of an approved requisition line on one PO, then order the balance on another. For an excess, sign the additional quantity and reason as **demo.purchase_manager** before creating or editing the PO. Cancel an unreceived PO and confirm its quantity becomes available again.
+7. As **demo.finance_manager**, open Document tracking. Trace a procurement line through payment and a sales order through receipt. Filter by dates, document or status. Dispatch a delivery without posting its invoice and confirm the open quantity under Dispatched but not invoiced. Export the filtered rows to Excel.
+8. As **demo.sales_executive**, maintain Contacts on a customer and choose its primary contact. Dispatch a new delivery and check the contact on the delivery note. As **demo.qa_manager**, view a recall and check the current primary contact. As **demo.purchase_officer**, add or edit a vendor’s contacts.
+
+## Refusals to verify
+
+- A requisition needs a valid department, and its lines cannot be ordered while approval is pending.
+- The creator and a user outside the department’s approval rule cannot approve the requisition.
+- A user without Finance view access cannot load a voucher from a source document.
+- A GRN needs an inward gate pass and can only receive lines from that pass’s PO within the existing quantity tolerance.
+- Procurement cannot order beyond the remaining requisition quantity without signed excess or create a standalone PO unless it is non-GMP, the exception is enabled, and a reason is supplied.

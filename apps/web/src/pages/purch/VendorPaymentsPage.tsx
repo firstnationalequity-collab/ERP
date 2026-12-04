@@ -4,6 +4,7 @@
 // gross or the amount excluding sales tax (the code's base), refused while Finance has not confirmed them. A stale
 // filer check is acknowledged by the approver. A foreign payment records the PKR paid; the difference from the
 // invoices' PKR is an exchange gain or loss (owner Q4). A Finance Manager reverses a posted payment (bounced cheque).
+import { FinancialImpact } from '../../components/FinancialImpact';
 import { useState } from 'react';
 import { useDocumentId } from '../../lib/useDocumentId';
 import dayjs from 'dayjs';
@@ -253,6 +254,7 @@ function PaymentDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
             <Descriptions.Item label="Posted">{p.postedByName ? `${formatDate(p.postingDate)} by ${p.postedByName} · journal ${p.journalDocNo ?? '—'}` : '—'}</Descriptions.Item>
             {p.notes && <Descriptions.Item label="Notes" span={2}>{p.notes}</Descriptions.Item>}
           </Descriptions>
+          {['POSTED', 'REVERSED'].includes(p.status) && <FinancialImpact sourceType="VENDOR_PAYMENT" sourceId={p.id} />}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Invoices settled</Typography.Title>
           <Table
             rowKey="invoiceId"
