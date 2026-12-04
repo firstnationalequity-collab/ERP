@@ -427,6 +427,10 @@ export const PostingEvent = [
   'LC_BANK_CHARGES',
   'LC_RETIREMENT',
   'LC_MARGIN_REFUND',
+  // Fixed assets (owner 2026-12-04, FIN-06; 0091).
+  'ASSET_ACQUISITION',
+  'DEPRECIATION',
+  'ASSET_DISPOSAL',
 ] as const;
 export type PostingEvent = (typeof PostingEvent)[number];
 
@@ -461,6 +465,13 @@ export const AccountRole = [
   'LC_MARGIN', // margin deposited with the bank against open LCs (0090). Placeholder 1250
   'LC_BANK_CHARGES', // LC opening / amendment / retirement charges (0090). Placeholder 6500
   'LC_RETIREMENT_CLEARING', // what the bank paid the vendor at retirement, until the vendor payment through the LC settles it (0090). Placeholder 1260
+  // Fixed assets (0091): the first three take the asset category's own account (fin.asset_categories), never a rule.
+  'FIXED_ASSET_COST',
+  'ACCUMULATED_DEPRECIATION',
+  'DEPRECIATION_EXPENSE',
+  'FIXED_ASSET_CLEARING', // cost of an asset capitalised, until Finance clears it against the supplier's bill. Placeholder 2140
+  'ASSET_DISPOSAL_GAIN', // placeholder 4400
+  'ASSET_DISPOSAL_LOSS', // placeholder 6610
 ] as const;
 export type AccountRole = (typeof AccountRole)[number];
 
@@ -502,7 +513,22 @@ export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRo
   LC_BANK_CHARGES: ['LC_BANK_CHARGES', 'BANK'],
   LC_RETIREMENT: ['LC_RETIREMENT_CLEARING', 'LC_MARGIN', 'BANK'],
   LC_MARGIN_REFUND: ['BANK', 'LC_MARGIN'],
+  ASSET_ACQUISITION: ['FIXED_ASSET_COST', 'ACCUMULATED_DEPRECIATION', 'FIXED_ASSET_CLEARING'],
+  DEPRECIATION: ['DEPRECIATION_EXPENSE', 'ACCUMULATED_DEPRECIATION'],
+  ASSET_DISPOSAL: ['ACCUMULATED_DEPRECIATION', 'BANK', 'ASSET_DISPOSAL_LOSS', 'ASSET_DISPOSAL_GAIN', 'FIXED_ASSET_COST'],
 };
+
+/** Roles resolved from the line's asset category (0091), like INVENTORY from the item category. */
+export const AssetCategoryRoles = ['FIXED_ASSET_COST', 'ACCUMULATED_DEPRECIATION', 'DEPRECIATION_EXPENSE'] as const satisfies readonly AccountRole[];
+
+/** Fixed assets (0091). */
+export const DepreciationMethod = ['STRAIGHT_LINE', 'REDUCING_BALANCE'] as const;
+export type DepreciationMethod = (typeof DepreciationMethod)[number];
+/** DRAFT → ACTIVE (capitalised) → DISPOSED; CANCELLED from DRAFT. */
+export const FixedAssetStatus = ['DRAFT', 'ACTIVE', 'DISPOSED', 'CANCELLED'] as const;
+export type FixedAssetStatus = (typeof FixedAssetStatus)[number];
+export const DepreciationRunStatus = ['POSTED', 'REVERSED'] as const;
+export type DepreciationRunStatus = (typeof DepreciationRunStatus)[number];
 
 /** Letter of credit (0090): DRAFT → OPEN (issued by the bank) → CLOSED; CANCELLED from DRAFT. */
 export const LcStatus = ['DRAFT', 'OPEN', 'CLOSED', 'CANCELLED'] as const;

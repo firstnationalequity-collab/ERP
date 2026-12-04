@@ -5,6 +5,14 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
+  AssetCategoryRequest,
+  CapitaliseAssetRequest,
+  DepreciationRunListQuery,
+  DepreciationRunRequest,
+  DisposeAssetRequest,
+  FixedAssetListQuery,
+  FixedAssetRequest,
+  ReverseDepreciationRunRequest,
   ArCancel,
   FbrListQuery,
   ArReportQuery,
@@ -38,11 +46,13 @@ import {
   type PermissionKey,
 } from '@albert/shared';
 import { requireAnyPermission, requirePermission } from '../../core/rbac/require-permission';
-import { asyncHandler, authOf } from '../../core/auth/middleware';
+import { asyncHandler, authOf, requestMeta } from '../../core/auth/middleware';
+import * as assets from './assets.service';
 import type { ActiveFlagTable } from './finance.repo';
 import * as journals from './journals.service';
 import { financialReport } from './reports.service';
 import { stockReport } from './stock-reports.service';
+import { assetReport } from './assets-reports.service';
 import { inventoryReportLots } from '../../engines/inventory';
 import { findReportBatches } from '../production/batch-costs.service';
 import { db } from '../../db/client';
@@ -133,6 +143,10 @@ r.get('/reports/:report', requirePermission('fin.report.view'), asyncHandler(asy
   const query = FinanceReportQuery.parse(req.query);
   if (report === 'inventory-valuation' || report === 'stock-ledger' || report === 'batch-cost') {
     res.json(await stockReport(authOf(req), report, query));
+    return;
+  }
+  if (report === 'fixed-asset-register' || report === 'depreciation-schedule') {
+    res.json(await assetReport(authOf(req), report, query));
     return;
   }
   res.json(await financialReport(authOf(req), report, query));
@@ -290,4 +304,51 @@ r.post('/customer-receipts', RECEIPT, asyncHandler(async (req, res) => {
 }));
 r.post('/customer-receipts/:id/post', RECEIPT, once, asyncHandler(async (req, res) => {
   res.json(await ar.postReceipt(authOf(req), idOf(req)));
+}));
+
+// ---------------------------------------------------------------- fixed assets (owner 2026-12-04, FIN-06; 0091)
+const ASSET_VIEW = requirePermission('fin.view');
+const CATEGORY_MANAGE = requirePermission(assets.CATEGORY_MANAGE);
+const ASSET_MANAGE = requirePermission(assets.ASSET_MANAGE);
+r.get('/asset-categories', ASSET_VIEW, asyncHandler(async (req, res) => { res.json(await assets.listCategories(authOf(req))); }));
+r.post('/asset-categories', CATEGORY_MANAGE, asyncHandler(async (req, res) => {
+  res.status(201).json(await assets.createCategory(authOf(req), AssetCategoryRequest.parse(req.body)));
+}));
+r.patch('/asset-categories/:id', CATEGORY_MANAGE, asyncHandler(async (req, res) => {
+  res.json(await assets.updateCategory(authOf(req), idOf(req), AssetCategoryRequest.parse(req.body)));
+}));
+r.post('/asset-categories/:id/activate', CATEGORY_MANAGE, asyncHandler(async (req, res) => {
+  res.json(await assets.setCategoryActive(authOf(req), idOf(req), true, MasterActionRequest.parse(req.body ?? {}).reason));
+}));
+r.post('/asset-categories/:id/deactivate', CATEGORY_MANAGE, asyncHandler(async (req, res) => {
+  res.json(await assets.setCategoryActive(authOf(req), idOf(req), false, DeactivateRequest.parse(req.body ?? {}).reason));
+}));
+r.get('/assets', ASSET_VIEW, asyncHandler(async (req, res) => { res.json(await assets.listAssets(authOf(req), FixedAssetListQuery.parse(req.query))); }));
+r.get('/assets/:id', ASSET_VIEW, asyncHandler(async (req, res) => { res.json(await assets.getAsset(authOf(req), idOf(req))); }));
+r.post('/assets', ASSET_MANAGE, asyncHandler(async (req, res) => {
+  res.status(201).json(await assets.createAsset(authOf(req), FixedAssetRequest.parse(req.body)));
+}));
+r.patch('/assets/:id', ASSET_MANAGE, asyncHandler(async (req, res) => {
+  res.json(await assets.updateAsset(authOf(req), idOf(req), FixedAssetRequest.parse(req.body)));
+}));
+r.post('/assets/:id/cancel', ASSET_MANAGE, asyncHandler(async (req, res) => {
+  res.json(await assets.cancelAsset(authOf(req), idOf(req), DeactivateRequest.parse(req.body ?? {}).reason));
+}));
+r.post('/assets/:id/capitalise', ASSET_MANAGE, once, asyncHandler(async (req, res) => {
+  res.json(await assets.capitaliseAsset(authOf(req), idOf(req), CapitaliseAssetRequest.parse(req.body)));
+}));
+r.post('/assets/:id/dispose', requirePermission(assets.ASSET_DISPOSE), once, asyncHandler(async (req, res) => {
+  res.json(await assets.disposeAsset(authOf(req), idOf(req), DisposeAssetRequest.parse(req.body), requestMeta(req)));
+}));
+r.get('/depreciation-runs', ASSET_VIEW, asyncHandler(async (req, res) => {
+  res.json(await assets.listRuns(authOf(req), DepreciationRunListQuery.parse(req.query)));
+}));
+r.get('/depreciation-runs/:id', ASSET_VIEW, asyncHandler(async (req, res) => { res.json(await assets.getRun(authOf(req), idOf(req))); }));
+// Idempotent per month: a second run of a month returns the first (200 instead of 201).
+r.post('/depreciation-runs', ASSET_MANAGE, once, asyncHandler(async (req, res) => {
+  const { run, created } = await assets.runDepreciation(authOf(req), DepreciationRunRequest.parse(req.body).periodId);
+  res.status(created ? 201 : 200).json(run);
+}));
+r.post('/depreciation-runs/:id/reverse', requirePermission(assets.ASSET_REVERSE), once, asyncHandler(async (req, res) => {
+  res.json(await assets.reverseRun(authOf(req), idOf(req), ReverseDepreciationRunRequest.parse(req.body), requestMeta(req)));
 }));

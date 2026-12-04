@@ -46,6 +46,12 @@ export async function assertPeriodOpen(tx: Tx, postingDate: string): Promise<voi
   await repo.assertPeriodOpen(tx, postingDate);
 }
 
+/** For posting services (e.g. the depreciation run, 0091): one period of the company. */
+export async function periodById(q: Queryable, companyId: string, id: string): Promise<FiscalPeriodDto | undefined> {
+  const row = await repo.findPeriod(q, companyId, id);
+  return row ? toDto(row) : undefined;
+}
+
 export async function listPeriods(auth: AuthContext, fiscalYear?: string): Promise<FiscalPeriodDto[]> {
   return (await repo.listPeriods(db, auth.companyId, fiscalYear)).map(toDto);
 }

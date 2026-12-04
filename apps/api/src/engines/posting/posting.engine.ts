@@ -30,6 +30,7 @@ import { assertPeriodOpen } from '../../core/settings/periods.service';
 import type { SignatureRecord } from '../../core/esign/esign.service';
 import { Decimal } from 'decimal.js';
 import {
+  AssetCategoryRoles,
   PostingEventRoles,
   PostingStatus,
   type AccountRole,
@@ -96,6 +97,10 @@ export const JournalPostingKeys: Readonly<Partial<Record<PostingEvent, Permissio
   LC_BANK_CHARGES: 'fin.lc.manage',
   LC_RETIREMENT: 'fin.lc.manage',
   LC_MARGIN_REFUND: 'fin.lc.manage',
+  // Owner 2026-12-04 (FIN-06, 0091): the Accountant capitalises assets and runs depreciation; a Finance Manager disposes.
+  ASSET_ACQUISITION: 'fin.asset.manage',
+  DEPRECIATION: 'fin.asset.manage',
+  ASSET_DISPOSAL: 'fin.asset.dispose',
 };
 
 /**
@@ -129,6 +134,7 @@ export const JournalReversalKeys: Readonly<Partial<Record<PostingEvent, Permissi
   LC_BANK_CHARGES: 'fin.lc.reverse',
   LC_RETIREMENT: 'fin.lc.reverse',
   LC_MARGIN_REFUND: 'fin.lc.reverse',
+  DEPRECIATION: 'fin.asset.reverse',
 };
 
 /**
@@ -231,6 +237,8 @@ export interface JournalLineInput extends LineDimensions {
   role: AccountRole;
   /** INVENTORY: the category's mapped account (required). Other roles: the category's rule, else the default rule. */
   itemCategoryId?: string | null;
+  /** FIXED_ASSET_COST / ACCUMULATED_DEPRECIATION / DEPRECIATION_EXPENSE (0091): the asset category's account (required). */
+  assetCategoryId?: string | null;
   /** Exactly one of debit / credit is > 0; 2 decimals. */
   debit?: string;
   credit?: string;
@@ -658,6 +666,8 @@ export async function lockInventoryCategory(tx: Tx, itemCategoryId: string): Pro
   await repo.lockInventoryCategory(tx, itemCategoryId);
 }
 
+const isAssetCategoryRole = (role: AccountRole): role is (typeof AssetCategoryRoles)[number] => (AssetCategoryRoles as readonly AccountRole[]).includes(role);
+
 /** INVENTORY: the category's mapped account (0074); refuses an unmapped category or a date before its remap. */
 async function inventoryAccount(tx: Tx, companyId: string, itemCategoryId: string | null, date: string): Promise<string> {
   if (!itemCategoryId) throw new AppError('VALIDATION_FAILED', 'An inventory line names its item category');
@@ -790,6 +800,13 @@ async function post(tx: Tx, actor: Actor, key: PermissionKey, input: JournalInpu
     }
     if (l.role === 'INVENTORY') {
       accountIds.push(await inventoryAccount(tx, actor.companyId, l.itemCategoryId ?? null, input.date));
+      continue;
+    }
+    if (isAssetCategoryRole(l.role)) {
+      if (!l.assetCategoryId) throw new AppError('VALIDATION_FAILED', `A ${l.role} line names its asset category`);
+      const accountId = await repo.assetCategoryAccount(tx, actor.companyId, l.assetCategoryId, l.role);
+      if (!accountId) throw new AppError('VALIDATION_FAILED', 'Asset category not found', { assetCategoryId: l.assetCategoryId });
+      accountIds.push(accountId);
       continue;
     }
     const accountId = await repo.ruleAccount(tx, actor.companyId, input.event, l.role, l.itemCategoryId ?? null);

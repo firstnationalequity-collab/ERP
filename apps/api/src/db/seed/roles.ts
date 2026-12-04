@@ -35,7 +35,7 @@ const roles: RoleSeed[] = [
   {
     code: 'ACCOUNTANT',
     name: 'Accountant',
-    keys: ['fin.view', 'fin.report.view', 'purch.view', 'master.view', 'fin.journal.manage', 'fin.invoice.manage', 'fin.bank.reconcile', 'fin.debit_note.manage', 'fin.lc.manage'],
+    keys: ['fin.view', 'fin.report.view', 'purch.view', 'master.view', 'fin.journal.manage', 'fin.invoice.manage', 'fin.bank.reconcile', 'fin.debit_note.manage', 'fin.lc.manage', 'fin.asset.manage'],
   },
   {
     code: 'AR_OFFICER',
@@ -55,7 +55,7 @@ const roles: RoleSeed[] = [
       'fin.journal.approve', 'fin.journal.reverse', 'sales.order.credit_override', 'sales.quotation.approve', 'purch.po.approve',
       'inv.adjustment.approve', 'core.period.manage', 'core.period.close', 'fin.approval_rules.countersign',
       'fin.master.manage', 'fin.rate.manage', 'fin.cost_rate.manage', 'fin.inventory_account.map', 'purch.landed_cost.correct', 'fin.invoice.match_release',
-      'fin.fbr.retry', 'fin.invoice.reverse', 'fin.receipt.reverse', 'fin.credit_note.approve', 'fin.credit_note.reverse', 'fin.payment.reverse', 'fin.debit_note.approve', 'fin.debit_note.reverse', 'fin.lc.reverse',
+      'fin.fbr.retry', 'fin.invoice.reverse', 'fin.receipt.reverse', 'fin.credit_note.approve', 'fin.credit_note.reverse', 'fin.payment.reverse', 'fin.debit_note.approve', 'fin.debit_note.reverse', 'fin.lc.reverse', 'fin.asset.dispose', 'fin.asset.reverse',
     ],
   },
   {

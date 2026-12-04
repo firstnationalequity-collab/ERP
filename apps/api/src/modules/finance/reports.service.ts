@@ -5,6 +5,7 @@ import type { AuthContext } from '../../core/auth/auth.service';
 import { companyToday } from '../../core/dates';
 import { AppError } from '../../core/errors';
 import * as repo from './reports.repo';
+import { categoryAccounts } from './assets.service';
 
 type LedgerReport = Extract<FinanceReport, 'trial-balance' | 'profit-loss' | 'balance-sheet' | 'general-ledger'>;
 export const col = (key: string, title: string, format?: ReportColumn['format']): ReportColumn => ({ key, title, format });
@@ -58,7 +59,7 @@ export async function financialReport(auth: AuthContext, report: LedgerReport, q
       });
       const current = await balances(to);
       const comparison = compareTo ? await balances(compareTo) : null;
-      return balanceSheet(current, comparison, to, compareTo);
+      return balanceSheet(current, comparison, to, compareTo, await categoryAccounts(tx, auth.companyId));
     }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
   }
   const accounts = await repo.accountBalances(db, auth.companyId, { from, to, ytdFrom, compareFrom, compareTo },
@@ -107,7 +108,15 @@ function profitLoss(accounts: repo.AccountBalance[], compared: boolean): Finance
   };
 }
 
-function balanceSheet(current: repo.AccountBalance[], prior: repo.AccountBalance[] | null, to: string, priorDate: string | null): FinanceReportResult {
+type AssetCategoryAccounts = Awaited<ReturnType<typeof categoryAccounts>>;
+
+function balanceSheet(
+  current: repo.AccountBalance[],
+  prior: repo.AccountBalance[] | null,
+  to: string,
+  priorDate: string | null,
+  assetCategories: AssetCategoryAccounts = [],
+): FinanceReportResult {
   function sheet(rows: repo.AccountBalance[]) {
     const profit = profitAccounts(rows);
     const ytd = sum(profit.map((a) => a.ytd)).neg();
@@ -144,6 +153,22 @@ function balanceSheet(current: repo.AccountBalance[], prior: repo.AccountBalance
   }
   addSubtotal('rightSide', 'Total liabilities and equity');
   addSubtotal('difference', 'Balance sheet difference');
+  // FIN-06 (0091): fixed assets by category: each category's own cost and accumulated depreciation accounts, already
+  // in the assets above; shown again as net book value per category (not added to any total).
+  const balanceOf = (rows: repo.AccountBalance[] | null, id: string) => {
+    const a = rows?.find((x) => x.id === id);
+    return a ? closing(a) : new ReportDecimal(0);
+  };
+  for (const c of assetCategories) {
+    const net = (rows: repo.AccountBalance[] | null) => balanceOf(rows, c.costAccountId).plus(balanceOf(rows, c.accumAccountId));
+    const cost = balanceOf(current, c.costAccountId);
+    if (cost.isZero() && net(current).isZero() && (!prior || net(prior).isZero())) continue;
+    rows.push(detail(`fixed-assets-${c.code}`, {
+      type: 'Fixed assets by category (included in assets)', code: c.code,
+      name: `${c.name}: cost ${amount(cost)} less accumulated depreciation ${amount(balanceOf(current, c.accumAccountId).neg())}`,
+      ...balances(net(current), prior ? net(prior) : undefined),
+    }));
+  }
   return {
     columns: [col('type', 'Section'), ...accountColumns, col('balance', `As of ${to}`, 'money'),
       ...(priorDate ? [col('comparison', `As of ${priorDate}`, 'money')] : [])],

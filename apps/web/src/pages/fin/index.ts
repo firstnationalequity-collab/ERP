@@ -3,6 +3,7 @@ export { AccountsPage, CostCentersPage, JournalsPage, PostingRulesPage } from '.
 export { ExchangeRatesPage } from './ExchangeRatesPage';
 export { CostRatesPage } from './CostRatesPage';
 export { InventoryAccountsPage } from './InventoryAccountsPage';
+export { FixedAssetsPage } from './FixedAssetsPage';
 export { ArDocumentsPage } from './ArDocumentsPage';
 export { ArReportsPage } from './ArReportsPage';
 export { FbrSubmissionsPage } from './FbrSubmissionsPage';
