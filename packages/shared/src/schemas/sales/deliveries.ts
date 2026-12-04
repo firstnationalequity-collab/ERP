@@ -12,7 +12,12 @@ export const PickDeliveryRequest = z.object({
   picks: z.array(z.object({ lineId: id, lotId: id, locationId: id, qty })).min(1).max(2000),
   reason: reason.optional(),
 });
-export const DispatchDeliveryRequest = z.object({ signature: ESignRequest });
+export const DispatchTransport = z.object({
+  vehicle: z.string().trim().min(1).max(80), driver: z.string().trim().min(1).max(120),
+  transporter: z.string().trim().min(1).max(120),
+}).strict();
+export type DispatchTransport = z.infer<typeof DispatchTransport>;
+export const DispatchDeliveryRequest = DispatchTransport.extend({ signature: ESignRequest }).strict();
 export const CancelDeliveryRequest = z.object({ reason });
 export const ReceiveReturnRequest = z.object({ pickId: id, locationId: id, qty, reason });
 export type CreateDeliveryRequest = z.infer<typeof CreateDeliveryRequest>;

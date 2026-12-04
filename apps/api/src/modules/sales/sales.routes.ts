@@ -114,6 +114,9 @@ r.get('/deliveries/:id/note/pdf', FG_VIEW, asyncHandler(async (req, res) => {
   const { bytes, fileName } = await deliveries.deliveryNote(authOf(req), idOf(req));
   res.attachment(fileName).type('application/pdf').send(bytes);
 }));
+r.post('/deliveries/:id/proof', DISPATCH, asyncHandler(async (req, res) => {
+  res.json(await deliveries.openDeliveryProof(authOf(req), idOf(req)));
+}));
 r.get('/return-locations', FG_VIEW, asyncHandler(async (req, res) => {
   res.json(await deliveries.returnLocations(authOf(req)));
 }));

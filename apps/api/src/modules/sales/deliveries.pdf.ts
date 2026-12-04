@@ -1,5 +1,6 @@
 import pdfmake from 'pdfmake';
 import type { Content, TDocumentDefinitions } from 'pdfmake/interfaces';
+import type { DispatchTransport } from '@albert/shared';
 import type { Tx } from '../../db/client';
 import { userNames } from '../../core/access/access.service';
 import { signatureManifestations } from '../../core/esign/esign.service';
@@ -18,7 +19,7 @@ const day = (value: string | null) => value?.split('-').reverse().join('-') ?? '
 
 export async function renderDeliveryNote(
   tx: Tx, companyId: string, delivery: DeliveryRow, order: SalesOrderRow, customer: SalesCustomerRef,
-  lines: { line: DeliveryLineRow; salesLine: SalesOrderLineRow }[], picks: PickRow[], signatureId: string,
+  lines: { line: DeliveryLineRow; salesLine: SalesOrderLineRow }[], picks: PickRow[], signatureId: string, transport: DispatchTransport,
 ): Promise<Buffer> {
   const company = await companyHeader(tx, companyId);
   const products = await salesProducts(tx, companyId, lines.map(({ salesLine }) => salesLine.itemId));
@@ -47,6 +48,7 @@ export async function renderDeliveryNote(
     { text: `${customer.name} (${customer.code})`, bold: true, margin: [0, 8, 0, 2] },
     address ?? 'Customer address not recorded',
     ...(primary ? [`Primary contact: ${primary}`] : []),
+    `Vehicle ${transport.vehicle} | Driver ${transport.driver} | Transporter ${transport.transporter}`,
     { table: { headerRows: 1, widths: ['*', 'auto', 'auto', 'auto', 'auto', 'auto'],
       body: [['Product', 'Batch', 'Lot', 'Manufactured', 'Expires', 'Quantity'].map((text) => ({ text, bold: true })), ...rows] },
       layout: 'lightHorizontalLines', margin: [0, 14, 0, 0] },

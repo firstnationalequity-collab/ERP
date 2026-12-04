@@ -12,6 +12,7 @@ import { runSeed } from '../../../db/seed/run';
 import { batchReleaseFixture, type ReleaseFixture } from '../../../test/batch-release-fixtures';
 import { resetTestToday } from '../../../test/clock';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
+import { dispatchTransport } from '../../../test/ar-delivery-fixtures';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -31,7 +32,7 @@ const post = (who: string, path: string, body: object = {}) => api(who, 'post', 
 const get = (who: string, path: string) => api(who, 'get', path);
 const sign = (meaning = 'APPROVED', reason = 'Authorized test action') => ({ signature: { password: TEST_PASSWORD, reason, meaning } });
 const delivery = (id: string) => `/sales/deliveries/${id}`;
-const dispatch = (who: string, id: string, key: string) => post(who, `${delivery(id)}/dispatch`, sign()).set('Idempotency-Key', key);
+const dispatch = (who: string, id: string, key: string) => post(who, `${delivery(id)}/dispatch`, { ...sign(), ...dispatchTransport }).set('Idempotency-Key', key);
 const creditOrder = (customer = ids.city!, item = ids.ownItem!, qty = '20') => post('se', '/sales/orders', {
   customerId: customer, lines: [{ itemId: item, uomId: item === ids.tollItem ? ids.tollUom : item === ids.openItem ? ids.openUom : item === ids.qaItem ? ids.qaUom : ids.ownUom, qty }],
 });
@@ -156,13 +157,16 @@ it('partially delivers, reserves and ships the remainder, balances stock against
     "INSERT INTO inv.stock_reservations (lot_id,ref_doc_type,ref_doc_id,qty) VALUES ($1,'PROD_ORDER',$2,1)", [own.lotId, first.id],
   ))).rejects.toThrow('LOT_NOT_APPROVED');
   expect((await client.query("SELECT qty FROM inv.stock_reservations WHERE ref_doc_type='DELIVERY_ORDER' AND ref_doc_id=$1", [first.id])).rows).toEqual([{ qty: '12.0000' }]);
-  error(await post('wm', `${delivery(first.id)}/dispatch`, sign()), 400, 'VALIDATION_FAILED');
+  error(await post('wm', `${delivery(first.id)}/dispatch`, { ...sign(), ...dispatchTransport }), 400, 'VALIDATION_FAILED');
+  error(await post('wm', `${delivery(first.id)}/dispatch`, sign()).set('Idempotency-Key', 'missing-transport'), 400, 'VALIDATION_FAILED');
+  error(await post('wm', `${delivery(first.id)}/proof`), 409, 'INVALID_TRANSITION');
   error(await dispatch('sk', first.id, 'dispatch-forbidden-01'), 403, 'FORBIDDEN');
   const render = vi.spyOn(pdfmake, 'createPdf');
   try {
     const dispatched = await dispatch('wm', first.id, 'dispatch-m7b-first');
     ok(dispatched);
     expect(dispatched.body.status).toBe('DISPATCHED');
+    expect(dispatched.body.dispatchEvidence).toMatchObject(dispatchTransport);
     const recorded = JSON.stringify(render.mock.calls.at(-1)?.[0]);
     for (const field of [first.docNo, order.docNo, 'City Medical', '17 Demo Street', own.lotNo, '30-11-2026', '31-12-2026', '12.0000', 'Dispatch approved by', 'Received by']) {
       expect(recorded).toContain(field);
@@ -170,6 +174,13 @@ it('partially delivers, reserves and ships the remainder, balances stock against
     const file = await get('se', `${delivery(first.id)}/note/pdf`);
     ok(file);
     expect(createHash('sha256').update(file.body).digest('hex')).toBe(dispatched.body.sha256);
+    const proof = '/core/attachments/sales.dispatch_evidence/' + dispatched.body.dispatchEvidence.id;
+    const attach = (who: string) => api(who, 'post', proof).set('x-file-name', 'signed-proof-test.pdf')
+      .set('Content-Type', 'application/pdf').send(file.body as Buffer);
+    error(await attach('se'), 403, 'FORBIDDEN');
+    ok(await attach('wm'), 201);
+    expect((await get('se', proof)).body).toEqual([expect.objectContaining({ fileName: 'signed-proof-test.pdf' })]);
+    expect(createHash('sha256').update((await get('se', `${delivery(first.id)}/note/pdf`)).body).digest('hex')).toBe(dispatched.body.sha256);
     const stored = (await client.query<{ storage_key: string }>("SELECT storage_key FROM core.attachments WHERE record_table='sales.delivery_orders' AND record_id=$1", [first.id])).rows[0]!;
     const storedPath = resolve(env.STORAGE_DIR, stored.storage_key);
     const original = await readFile(storedPath);

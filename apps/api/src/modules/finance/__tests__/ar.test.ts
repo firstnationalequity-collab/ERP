@@ -8,7 +8,7 @@ import { TEST_PASSWORD } from '../../../test/factories';
 import { glEqualsLedger } from '../../../test/gl-ledger';
 import { addDays, companyToday } from '../../../core/dates';
 import { runSeed } from '../../../db/seed/run';
-import { arCustomer, arDelivery, arGet, arOrder, arPatch, arPost, arPut, arProductFixture, arSign, assertArOk, postArFixtureInvoice, type ArProductFixture } from '../../../test/ar-delivery-fixtures';
+import { arCustomer, arDelivery, arDispatchSign, arGet, arOrder, arPatch, arPost, arPut, arProductFixture, arSign, assertArOk, postArFixtureInvoice, type ArProductFixture } from '../../../test/ar-delivery-fixtures';
 
 const client = new pg.Client({ connectionString: databaseUrl });
 const today = companyToday();
@@ -230,7 +230,7 @@ it('bills toll conversion at the sales-order price and adds the recorded Albert 
     picks: [{ lineId: tollLineId, lotId: String(returned.body.lotId), locationId: tollProduct.returned, qty: '100' }],
     reason: 'Re-dispatch the assessed return',
   }));
-  assertArOk(await arPost('wm', `/sales/deliveries/${redelivery.body.id}/dispatch`, arSign(), true));
+  assertArOk(await arPost('wm', `/sales/deliveries/${redelivery.body.id}/dispatch`, arDispatchSign(), true));
 
   // Own products and toll conversion never share an invoice.
   const own = await arDelivery(customerId, product, '1');

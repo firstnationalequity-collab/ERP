@@ -41,6 +41,9 @@ registerAttachmentTarget(TABLE, {
   readPermission: DELIVERY_VIEW, writePermission: DISPATCH, gmp: true,
   exists: repo.deliveryExists,
 });
+registerAttachmentTarget('sales.dispatch_evidence', {
+  readPermission: DELIVERY_VIEW, writePermission: DISPATCH, gmp: false, exists: repo.proofTargetExists,
+});
 
 const ref = (id: string) => ({ refDocId: id, refDocType: DOC });
 const total = (values: string[]) => values.reduce((sum, v) => sum.plus(v), new Decimal(0));
@@ -91,6 +94,7 @@ export async function getDelivery(auth: AuthContext, id: string) {
   const customers = await salesCustomers(db, auth.companyId, [order.customerId]);
   return {
     ...delivery, orderNo: order.docNo, customerName: customers.get(order.customerId)?.name,
+    dispatchEvidence: await repo.evidence(db, auth.companyId, delivery.id) ?? null,
     lines: lines.map(({ line, salesLine }) => ({ ...line, itemName: products.get(salesLine.itemId)?.name, lineNo: salesLine.lineNo })),
     picks: picks.map(({ pick, returned }) => ({ ...pick, lotNo: lots.get(pick.lotId)?.lotNo, returnable: quantity(new Decimal(pick.qty).minus(returned)) })),
   };
@@ -261,6 +265,8 @@ export async function dispatchDelivery(auth: AuthContext, id: string, input: Dis
     const items = new Map(lines.map(({ line, salesLine }) => [line.id, salesLine.itemId]));
     const picks = await repo.picks(tx, id);
     const signature = await recordSignature(tx, proof, { table: TABLE, id }, ['APPROVED']);
+    const transport = { vehicle: input.vehicle, driver: input.driver, transporter: input.transporter };
+    await repo.createEvidence(tx, { deliveryId: id, ...transport });
     const movements = [];
     for (const { pick, line } of picks) {
       await assertDeliveryLot(tx, auth.companyId, pick.lotId, items.get(pick.lineId)!, line.ownerCustomerId);
@@ -271,7 +277,7 @@ export async function dispatchDelivery(auth: AuthContext, id: string, input: Dis
     }
     await postStockJournal(tx, auth, { movements, narration: `Dispatch ${delivery.docNo}` });
     const fileName = cleanFileName(`${delivery.docNo}.pdf`);
-    const pdf = await renderDeliveryNote(tx, auth.companyId, delivery, order, customer, lines, picks.map(({ pick }) => pick), signature.id);
+    const pdf = await renderDeliveryNote(tx, auth.companyId, delivery, order, customer, lines, picks.map(({ pick }) => pick), signature.id, transport);
     const sha256 = createHash('sha256').update(pdf).digest('hex');
     await transition(tx, moves, {
       actor: auth, entityId: id, to: 'DISPATCHED', signature,
@@ -284,6 +290,18 @@ export async function dispatchDelivery(auth: AuthContext, id: string, input: Dis
     await storeGeneratedFile(tx, { recordTable: TABLE, recordId: id, fileName, contentType: 'application/pdf', bytes: pdf, description: `Delivery note ${delivery.docNo}` });
   });
   return getDelivery(auth, id);
+}
+
+export async function openDeliveryProof(auth: AuthContext, id: string) {
+  return withTransaction(txContext(auth, 'open delivery proof'), async (tx) => {
+    const row = await repo.delivery(tx, auth.companyId, id, true);
+    if (!row) throw new AppError('NOT_FOUND', 'Delivery order not found');
+    if (row.status !== 'DISPATCHED') throw new AppError('INVALID_TRANSITION', 'Dispatch the delivery before recording proof');
+    const existing = await repo.evidence(tx, auth.companyId, id);
+    if (existing) return existing;
+    await repo.createEvidence(tx, { deliveryId: id });
+    return (await repo.evidence(tx, auth.companyId, id))!;
+  });
 }
 
 export async function deliveryNote(auth: AuthContext, id: string) {

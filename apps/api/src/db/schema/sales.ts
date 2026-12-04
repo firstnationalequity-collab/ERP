@@ -144,6 +144,11 @@ export const deliveryLines = sales.table('delivery_lines', {
   ...auditColumns(),
 });
 
+export const dispatchEvidence = sales.table('dispatch_evidence', {
+  id: identityId(), companyId: companyId(), deliveryId: bigintString('delivery_id').notNull(),
+  vehicle: text('vehicle'), driver: text('driver'), transporter: text('transporter'), ...auditColumns(),
+});
+
 export const deliveryPicks = sales.table('delivery_picks', {
   id: identityId(),
   companyId: companyId(),

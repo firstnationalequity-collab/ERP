@@ -18,6 +18,8 @@ let requestId = 0;
 let sequence = 0;
 
 export const arSign = (meaning = 'APPROVED') => ({ signature: { password: TEST_PASSWORD, reason: 'Reviewed for AR test', meaning } });
+export const dispatchTransport = { vehicle: 'TEST-001', driver: 'Demo Driver', transporter: 'Demo Transport' };
+export const arDispatchSign = () => ({ ...arSign(), ...dispatchTransport });
 async function user(role: Role) {
   const existing = people.get(role);
   if (existing) return existing;
@@ -140,7 +142,7 @@ export async function arDelivery(customerId: string, fixture: ArProductFixture, 
   assertArOk(plan);
   const picked = await arPost('sk', `/sales/deliveries/${deliveryId}/pick`, { picks: plan.body.proposed });
   assertArOk(picked);
-  assertArOk(await arPost('wm', `/sales/deliveries/${deliveryId}/dispatch`, arSign(), true));
+  assertArOk(await arPost('wm', `/sales/deliveries/${deliveryId}/dispatch`, arDispatchSign(), true));
   return { orderId: order.id, lineId, deliveryId, pickId: String(picked.body.picks[0].id) };
 }
 
