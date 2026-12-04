@@ -69,6 +69,7 @@ const RequisitionsPage = page(purch, 'RequisitionsPage');
 const GrnPage = page(purch, 'GrnPage');
 const GatePassesPage = page(purch, 'GatePassesPage');
 const ImportRecordsPage = page(purch, 'ImportRecordsPage');
+const RfqsPage = page(purch, 'RfqsPage');
 const LandedCostPage = page(purch, 'LandedCostPage');
 const VendorInvoicesPage = page(purch, 'VendorInvoicesPage');
 const VendorPaymentsPage = page(purch, 'VendorPaymentsPage');
@@ -144,6 +145,7 @@ export function App() {
         <Route path="/purch/grns" element={<RequirePermission anyOf={['purch.view']}><GrnPage /></RequirePermission>} />
         <Route path="/purch/igps" element={<RequirePermission anyOf={['purch.view','purch.igp.create']}><GatePassesPage /></RequirePermission>} />
         <Route path="/purch/imports" element={<RequirePermission anyOf={['purch.view']}><ImportRecordsPage /></RequirePermission>} />
+        <Route path="/purch/rfqs" element={<RequirePermission anyOf={['purch.view']}><RfqsPage /></RequirePermission>} />
         <Route path="/purch/landed-costs" element={<RequirePermission anyOf={['purch.view']}><LandedCostPage /></RequirePermission>} />
         <Route path="/purch/vendor-invoices" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorInvoicesPage /></RequirePermission>} />
         <Route path="/purch/vendor-payments" element={<RequirePermission anyOf={['purch.view', 'fin.view']}><VendorPaymentsPage /></RequirePermission>} />

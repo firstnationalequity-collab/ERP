@@ -20,6 +20,8 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 
 13. As **demo.warehouse_manager**, record a storage zone and temperature and humidity limits on a location and item. As **demo.storekeeper**, receive a GRN into that location and verify the warning appears for a different zone or unsuitable range, and clears for a compatible location. Editing an active GMP item's limits needs the QA countersign.
 
+14. As **demo.admin**, configure `purch.rfq.min_value` with a PKR amount, for example `{"amount":"100000"}`. As **demo.purchase_officer**, create an RFQ from an approved requisition and download the request for each vendor. Record offers and compare unit prices, total PKR and dates. Select an offer to create its PO. Above the threshold, three quotes are required unless **demo.purchase_manager** approves a reason in My approvals.
+
 ## Refusals to verify
 
 - A requisition needs a valid department, and its lines cannot be ordered while approval is pending.

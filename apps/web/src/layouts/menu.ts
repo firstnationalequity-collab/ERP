@@ -25,6 +25,7 @@ export const MENU: MenuEntry[] = [
   { key: 'customer-returns', label: 'Customer returns', path: '/sales/customer-returns', group: 'Sales', anyOf: ['fg.view'] },
   { key: 'credit-hold', label: 'Credit hold', path: '/sales/credit-hold', group: 'Sales', anyOf: ['sales.order.credit_override'] },
   { key: 'requisitions', label: 'Requisitions', path: '/purch/requisitions', group: 'Procurement', anyOf: ['purch.view'] },
+  { key: 'rfqs', label: 'Requests for quotation', path: '/purch/rfqs', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'purchase-orders', label: 'Purchase orders', path: '/purch/orders', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'grns', label: 'Goods received (GRN)', path: '/purch/grns', group: 'Procurement', anyOf: ['purch.view'] },
   { key: 'igps', label: 'Inward gate passes', path: '/purch/igps', group: 'Procurement', anyOf: ['purch.view','purch.igp.create'] },

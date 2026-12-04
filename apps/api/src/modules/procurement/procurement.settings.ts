@@ -1,9 +1,15 @@
 // Procurement settings (core.settings; registered once at start-up).
 import { z } from 'zod';
+import { decimalString } from '@albert/shared';
 import type { Queryable } from '../../db/client';
 import { getSetting, registerSetting } from '../../core/settings/app-settings.service';
 
 const ALLOW_WITHOUT_PR = 'purch.po.allow_without_pr';
+const RFQ_MIN_VALUE = 'purch.rfq.min_value';
+registerSetting({ key: RFQ_MIN_VALUE, description: 'PO value in PKR above which three vendor quotes or approved RFQ waiver are required',
+  schema: z.object({ amount: decimalString(16, 2, 'RFQ threshold in PKR') }).strict().nullable(), defaultValue: null });
+export const rfqMinimumValue = async (q: Queryable, companyId: string) =>
+  (await getSetting<{ amount: string } | null>(q, companyId, RFQ_MIN_VALUE))?.amount ?? null;
 registerSetting({ key: ALLOW_WITHOUT_PR, description: 'Allow standalone POs for non-GMP items with a recorded reason',
   schema: z.boolean(), defaultValue: false });
 export const allowPoWithoutPr = (q: Queryable, companyId: string) => getSetting<boolean>(q, companyId, ALLOW_WITHOUT_PR);

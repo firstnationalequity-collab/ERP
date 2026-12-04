@@ -48,6 +48,8 @@ import { asyncHandler, authOf, requestMeta } from '../../core/auth/middleware';
 import { idempotent } from '../../core/idempotency/idempotency';
 import * as prs from './requisitions.service';
 import * as pos from './orders.service';
+import { AwardRfqRequest, CreateRfqRequest, RecordRfqOffer, RfqStatus } from '@albert/shared';
+import * as rfqs from './rfqs.service';
 import * as grns from './grns.service';
 import { grnLabelsPdf } from './grn-labels';
 import * as landed from './landed-costs.service';
@@ -61,11 +63,34 @@ import { CreateImportRecord, ImportMovement } from '@albert/shared';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
-const VIEW = requirePermission('purch.view');
-const once = idempotent({ required: false });
-
 export const procurementRouter = Router();
 const r = procurementRouter;
+const VIEW = requirePermission('purch.view');
+const RFQ_MANAGE = requirePermission('purch.po.manage');
+const RfqQuery = z.object({
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  status: z.enum(RfqStatus).optional(), search: z.string().max(100).optional(),
+});
+r.get('/rfqs', VIEW, asyncHandler(async (req, res) => {
+  const { page, pageSize, status, search } = RfqQuery.parse(req.query);
+  res.json(await rfqs.listRfqs(authOf(req), page, pageSize, status, search));
+}));
+r.get('/rfqs/:id', VIEW, asyncHandler(async (req, res) => { res.json(await rfqs.getRfq(authOf(req), idOf(req))); }));
+r.post('/rfqs', RFQ_MANAGE, asyncHandler(async (req, res) => {
+  res.status(201).json(await rfqs.createRfq(authOf(req), CreateRfqRequest.parse(req.body)));
+}));
+r.post('/rfqs/:id/offers/:offerId', RFQ_MANAGE, asyncHandler(async (req, res) => {
+  res.json(await rfqs.recordOffer(authOf(req), idOf(req), z.string().regex(/^[1-9][0-9]{0,18}$/).parse(req.params.offerId), RecordRfqOffer.parse(req.body)));
+}));
+r.post('/rfqs/:id/request-waiver', RFQ_MANAGE, asyncHandler(async (req, res) => {
+  res.json(await rfqs.requestWaiver(authOf(req), idOf(req), PurchActionRequest.parse(req.body).reason));
+}));
+r.post('/rfqs/:id/award', RFQ_MANAGE, asyncHandler(async (req, res) => {
+  res.status(201).json(await rfqs.awardRfq(authOf(req), idOf(req), AwardRfqRequest.parse(req.body)));
+}));
+const once = idempotent({ required: false });
+
 
 const ImportQuery = z.object({ page: z.coerce.number().int().min(1).max(100_000).default(1), search: z.string().trim().max(120).optional() }).strict();
 r.get('/imports', VIEW, asyncHandler(async (req, res) => {

@@ -502,3 +502,5 @@ export const ArStatus = ['DRAFT', 'PENDING_APPROVAL', 'POSTED', 'REVERSED', 'CAN
 export type ArStatus = typeof ArStatus[number];
 export const EnquiryStatus = ['OPEN', 'CONVERTED', 'CANCELLED'] as const;
 export type EnquiryStatus = (typeof EnquiryStatus)[number];
+export const RfqStatus = ['OPEN', 'WAIVER_PENDING', 'WAIVED', 'AWARDED'] as const;
+export type RfqStatus = (typeof RfqStatus)[number];

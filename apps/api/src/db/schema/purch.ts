@@ -1,9 +1,26 @@
 // Drizzle description of the `purch` schema. Source of truth: src/db/migrations/0023_procurement_pr_po.sql, 0025, 0027 (GRN), 0029 (landed cost), 0030 (landed-cost currency, corrections, reversal), 0031 (vendor invoices, payments; PKR-only charge types), 0032 (reversals, WHT base, debit notes).
-import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
+import { boolean, date, integer, jsonb, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
+import type { RfqStatus } from '@albert/shared';
 import type { DebitNoteReason, DebitNoteStatus, WhtBase, VendorInvoiceStatus, VendorInvoiceType, VendorPaymentStatus, GrnStatus, LandedCostBasis, LandedCostStatus, LandedCostTaxRole, Incoterm, PurchaseOrderStatus, PurchaseOrderType, PurchaseRequisitionStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const purch = pgSchema('purch');
+
+export const rfqs = purch.table('rfqs', {
+  id: identityId(), companyId: companyId(), docNo: text('doc_no').notNull(),
+  prId: bigintString('pr_id').notNull(), requestDate: date('request_date', { mode: 'string' }).notNull(),
+  status: text('status').$type<RfqStatus>().notNull(), waiverReason: text('waiver_reason'),
+  selectedOfferId: bigintString('selected_offer_id'), poId: bigintString('po_id'), ...auditColumns(),
+});
+export const rfqLines = purch.table('rfq_lines', {
+  id: identityId(), companyId: companyId(), rfqId: bigintString('rfq_id').notNull(),
+  prLineId: bigintString('pr_line_id').notNull(), qty: numeric('qty', { precision: 18, scale: 4 }).notNull(), ...auditColumns(),
+});
+export const rfqOffers = purch.table('rfq_offers', {
+  id: identityId(), companyId: companyId(), rfqId: bigintString('rfq_id').notNull(), vendorId: bigintString('vendor_id').notNull(),
+  quoteNo: text('quote_no'), quoteDate: date('quote_date', { mode: 'string' }), currency: text('currency'),
+  deliveryDate: date('delivery_date', { mode: 'string' }), prices: jsonb('prices').$type<Record<string, string>>(), ...auditColumns(),
+});
 
 export const importRecords = purch.table('import_records', {
   id: identityId(), companyId: companyId(), docNo: text('doc_no').notNull(), poId: bigintString('po_id').notNull(),

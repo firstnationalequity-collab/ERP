@@ -305,6 +305,7 @@ export async function submitPo(auth: AuthContext, id: string): Promise<PoDto> {
     assertDraft(po);
     await assertOrderable(tx, auth.companyId, po);
     const { rate, rateDate } = await rateOn(tx, auth.companyId, po.currency, po.poDate);
+    await assertPoRfq(tx, auth.companyId, id, po.totalAmount, rate);
     await transition(tx, PurchaseOrderMoves, {
       entityId: id,
       to: 'PENDING_APPROVAL',
@@ -388,3 +389,4 @@ export async function reopenPoAfterInvoiceReversal(tx: Tx, actor: Actor, poId: s
   await transition(tx, reopenMoves, { entityId: po.id, to: 'RECEIVED', actor, reason: `Invoice ${invoiceDocNo} reversed` });
   return true;
 }
+import { assertPoRfq } from './rfqs.repo';

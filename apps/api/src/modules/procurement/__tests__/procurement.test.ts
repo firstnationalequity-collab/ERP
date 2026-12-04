@@ -4,6 +4,7 @@ import { orderAgainstRequisition } from '../../../test/purchase-order-fixtures';
 // plus the database guards of 0023.
 import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 import pg from 'pg';
+import { companyToday } from '../../../core/dates';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../../../app';
@@ -192,6 +193,35 @@ describe('daily exchange rates (fin.rate.manage, Finance Manager)', () => {
 });
 
 // ------------------------------------------------------------------ requisitions (owner Q6)
+
+async function rfqFixture() {
+  const date = companyToday();
+  const pr = await call('buyer', 'post', '/purch/prs', {
+    prDate: date, department: 'Procurement', lines: [{ itemId: ids.spare!, qty: '10' }],
+  });
+  expect(pr.status).toBe(201);
+  const prId = String(pr.body.id);
+  const prLineId = String(pr.body.lines[0].id);
+  await submitAndApproveRequisition(prId);
+  const input = { prId, lines: [{ prLineId, qty: '5' }], vendorIds: [ids.vendor!, ids.other!, ids.foreign!] };
+  const created = await call('buyer', 'post', '/purch/rfqs', input);
+  expect({ status: created.status, error: created.body.error }).toEqual({ status: 201, error: undefined });
+  const id = String(created.body.id);
+  const recorded = { quoteNo: 'Q1', quoteDate: date, deliveryDate: null, currency: 'PKR', prices: { [prLineId]: '20' } };
+  const offer = (index: number, body = recorded) => call('buyer', 'post', `/purch/rfqs/${id}/offers/${created.body.offers[index].id}`, body);
+  const award = () => call('buyer', 'post', `/purch/rfqs/${id}/award`, { offerId: created.body.offers[0].id, poDate: date });
+  return { id, input, prLineId, prId, created, date, offer, award, recorded };
+}
+
+async function withRfqThreshold(work: () => Promise<void>) {
+  await raw(`INSERT INTO core.settings(key,value) VALUES('purch.rfq.min_value','{"amount":"75"}')
+    ON CONFLICT(company_id,key) DO UPDATE SET value=excluded.value`);
+  try {
+    await work();
+  } finally {
+    await raw("UPDATE core.settings SET value='null' WHERE key='purch.rfq.min_value'");
+  }
+}
 
 async function submitAndApproveRequisition(id: string, approver = 'pm') {
   const submitted = await call('buyer', 'post', `/purch/prs/${id}/submit`);
@@ -693,4 +723,48 @@ describe('purchase orders: database guards (0023)', () => {
     ).rejects.toThrow(/starts as DRAFT/);
     await expect(raw(`DELETE FROM purch.purchase_orders WHERE id = $1`, [po.id])).rejects.toThrow();
   });
+});
+
+describe('RFQ comparative statement and waiver', () => {
+  it('requires three distinct complete quotes above the threshold and creates the PO from the selected offer', () => withRfqThreshold(async () => {
+    const rfq = await rfqFixture();
+    expect((await call('store', 'post', '/purch/rfqs', rfq.input)).status).toBe(403);
+    expect((await call('buyer', 'post', '/purch/rfqs', { ...rfq.input, vendorIds: [ids.vendor, ids.vendor] })).status).toBe(400);
+    expect((await rfq.offer(0, { ...rfq.recorded, prices: {} })).status).toBe(400);
+    expect((await rfq.offer(0)).status).toBe(200);
+    expect((await rfq.offer(0)).status).toBe(409);
+    expect((await rfq.offer(1, { ...rfq.recorded, quoteNo: 'Q2' })).status).toBe(200);
+    expect((await rfq.award()).status).toBe(409);
+    expect((await rfq.offer(2, { ...rfq.recorded, quoteNo: 'Q3' })).status).toBe(200);
+    const po = await rfq.award();
+    expect(po.status).toBe(201);
+    expect(po.body).toMatchObject({ vendorId: ids.vendor, currency: 'PKR', totalAmount: '100.00',
+      lines: [expect.objectContaining({ qty: '5.0000', unitPrice: '20.000000', prLineId: rfq.prLineId })] });
+    expect((await rfq.award()).status).toBe(409);
+    expect((await call('buyer', 'post', '/purch/pos/' + po.body.id + '/submit')).status).toBe(200);
+  }));
+
+  it('blocks direct submission above the threshold and requires a reason and independent Purchase Manager approval for a waiver', () => withRfqThreshold(async () => {
+    const rfq = await rfqFixture();
+    const order = await call('buyer', 'post', '/purch/prs/' + rfq.prId + '/convert', {
+      vendorId: ids.vendor, poDate: rfq.date, poType: 'LOCAL', currency: 'PKR',
+      lines: [{ prLineId: rfq.prLineId, qty: '5', unitPrice: '20' }],
+    });
+    expect(order.status).toBe(201);
+    expect((await call('buyer', 'post', '/purch/pos/' + order.body.id + '/submit')).status).toBe(409);
+    await expect(inTx(users.buyer!, async () => {
+      await history('purch.purchase_orders', order.body.id, 'DRAFT', 'PENDING_APPROVAL', users.buyer!);
+      await client.query("UPDATE purch.purchase_orders SET status='PENDING_APPROVAL', exchange_rate=1, exchange_rate_date=po_date, submitted_by=$2, submitted_at=now() WHERE id=$1", [order.body.id, users.buyer]);
+    })).rejects.toThrow(/three vendor quotes/);
+    expect((await call('buyer', 'post', '/purch/rfqs/' + rfq.id + '/request-waiver', { reason: '' })).status).toBe(400);
+    expect((await rfq.offer(0)).status).toBe(200);
+    expect((await call('buyer', 'post', '/purch/rfqs/' + rfq.id + '/request-waiver', { reason: 'Single qualified source available' })).status).toBe(200);
+    const approval = await one("SELECT id FROM core.approvals WHERE doc_type='RFQ_WAIVER' AND doc_id=$1", [rfq.id]);
+    expect((await call('buyer', 'post', '/core/approvals/' + approval + '/approve', sign('APPROVED'))).status).toBe(403);
+    expect((await rfq.award()).status).toBe(409);
+    expect((await call('pm', 'post', '/core/approvals/' + approval + '/approve', sign('APPROVED'))).status).toBe(200);
+    const orderFromWaiver = await rfq.award();
+    expect(orderFromWaiver.status).toBe(201);
+    expect((await call('buyer', 'post', '/purch/pos/' + orderFromWaiver.body.id + '/submit')).status).toBe(200);
+  }));
 });

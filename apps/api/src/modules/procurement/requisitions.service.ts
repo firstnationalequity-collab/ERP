@@ -264,8 +264,12 @@ export async function authorizeExcess(auth: AuthContext, prId: string, lineId: s
 
 /** Order chosen lines of a SUBMITTED requisition on a new DRAFT PO; CONVERTED once every line is ordered. */
 export async function convertPr(auth: AuthContext, id: string, input: ConvertPrRequest): Promise<PoDto> {
+  const poId = await withTransaction(txContext(auth, 'convert purchase requisition'), (tx) => convertPrInTx(tx, auth, id, input));
+  return getPo(auth, poId);
+}
+
+export async function convertPrInTx(tx: Tx, auth: AuthContext, id: string, input: ConvertPrRequest): Promise<string> {
   const { lines: picked, ...header } = input;
-  const poId = await withTransaction(txContext(auth, 'convert purchase requisition'), async (tx) => {
     const pr = await lockPr(tx, auth.companyId, id);
     if (!['SUBMITTED','CONVERTED'].includes(pr.status)) {
       throw new AppError('INVALID_TRANSITION', `Requisition ${pr.docNo} is ${pr.status}; department approval is required`);
@@ -294,6 +298,4 @@ export async function convertPr(auth: AuthContext, id: string, input: ConvertPrR
     );
     await refreshRequisitionCoverage(tx, auth, [id], 'Purchase order quantities changed');
     return newPo;
-  });
-  return getPo(auth, poId);
 }
