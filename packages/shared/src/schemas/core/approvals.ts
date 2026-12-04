@@ -19,6 +19,17 @@ export const GmpLockedApprovals: Readonly<Record<string, PermissionKey>> = {
   ...Object.fromEntries(RequestingDepartment.map((department) => [purchaseRequisitionRule(department), 'purch.pr.approve' as const])),
 };
 
+/**
+ * Document types whose approval chain is fixed by the owner: every band routes to exactly these roles (by code), one
+ * step each, in this order. setRules refuses any other chain and startApproval refuses to start without it
+ * (APPROVAL_CHAIN_FIXED); changing the bands still needs the countersign.
+ * VENDOR_PAYMENT: owner 2026-12-03 (core enhancement 3): the AP Officer creates and submits, then CFO → Director →
+ * Managing Director approve, each a different person and none the creator / submitter.
+ */
+export const RequiredApprovalChains: Readonly<Record<string, readonly string[]>> = {
+  VENDOR_PAYMENT: ['CFO', 'DIRECTOR', 'MANAGING_DIRECTOR'],
+};
+
 /** Key a Finance Manager countersign needs for any other approval-matrix change (rules review B, option 1). */
 export const APPROVAL_MATRIX_COUNTERSIGN_KEY: PermissionKey = 'fin.approval_rules.countersign';
 

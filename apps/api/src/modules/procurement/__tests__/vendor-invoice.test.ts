@@ -155,12 +155,18 @@ const accountBalance = async (code: string) =>
     ).rows[0]!.v,
   ).toFixed(2);
 
-async function approvePayment(paymentId: string, who = 'fm') {
+/** One person (`who`) approves, or by default the fixed chain CFO → Director → Managing Director (core enhancement 3). */
+async function approvePayment(paymentId: string, who?: string) {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM core.approvals WHERE doc_table = 'purch.vendor_payments' AND doc_id = $1 ORDER BY id DESC LIMIT 1`,
     [paymentId],
   );
-  return call(who, 'post', `/core/approvals/${rows[0]!.id}/approve`, sign('APPROVED', 'Payment checked'));
+  let res!: request.Response;
+  for (const step of who ? [who] : ['cfo', 'dir', 'md']) {
+    res = await call(step, 'post', `/core/approvals/${rows[0]!.id}/approve`, sign('APPROVED', 'Payment checked'));
+    if (res.status !== 200) break;
+  }
+  return res;
 }
 
 beforeAll(async () => {
@@ -175,7 +181,12 @@ beforeAll(async () => {
     ['acct', ['ACCOUNTANT']],
     ['ap', ['AP_OFFICER']],
     ['acctfm', ['ACCOUNTANT', 'FINANCE_MANAGER']],
-    ['apfm', ['AP_OFFICER', 'FINANCE_MANAGER']],
+    ['apcfo', ['AP_OFFICER', 'CFO']],
+    ['cfodir', ['CFO', 'DIRECTOR']],
+    ['dir2', ['DIRECTOR']],
+    ['cfo', ['CFO']],
+    ['dir', ['DIRECTOR']],
+    ['md', ['MANAGING_DIRECTOR']],
   ] as const) {
     users[name] = await createTestUser({ username: `vi_${name}`, roleCodes: [...roles] });
     const res = await request(app).post('/api/v1/core/auth/login').send({ username: `vi_${name}`, password: TEST_PASSWORD });
@@ -480,7 +491,7 @@ describe('payment with WHT (0013: blocked while the rate is a placeholder)', () 
     expect((await call('ap', 'post', `/purch/vendor-payments/${draft.body.id}/submit`)).body.status).toBe('PENDING_APPROVAL');
     expect((await act('ap', `/purch/vendor-payments/${draft.body.id}/post`)).status).toBe(409);
     const { rows } = await client.query<{ id: string }>(`SELECT id FROM core.approvals WHERE doc_table = 'purch.vendor_payments' AND doc_id = $1`, [draft.body.id]);
-    expect((await call('fm', 'post', `/core/approvals/${rows[0]!.id}/reject`, sign('REJECTED', 'Attach the bank letter'))).status).toBe(200);
+    expect((await call('cfo', 'post', `/core/approvals/${rows[0]!.id}/reject`, sign('REJECTED', 'Attach the bank letter'))).status).toBe(200);
     expect((await call('ap', 'get', `/purch/vendor-payments/${draft.body.id}`)).body.status).toBe('DRAFT');
     await call('ap', 'post', `/purch/vendor-payments/${draft.body.id}/submit`);
     expect((await approvePayment(draft.body.id)).status).toBe(200);
@@ -500,13 +511,93 @@ describe('payment with WHT (0013: blocked while the rate is a placeholder)', () 
     const { poId, grnLineId } = await received('1', '100');
     const inv = await call('acct', 'post', '/purch/vendor-invoices', goods(poId, [{ grnLineId, qty: '1', unitPrice: '100' }]));
     await act('acct', `/purch/vendor-invoices/${inv.body.id}/post`);
-    const pay = await call('apfm', 'post', '/purch/vendor-payments', { vendorId: ids.vendor, paymentDate: PAY_DATE, allocations: [{ invoiceId: inv.body.id, amount: '100' }] });
-    await call('apfm', 'post', `/purch/vendor-payments/${pay.body.id}/submit`);
-    const own = await approvePayment(pay.body.id, 'apfm');
+    const pay = await call('apcfo', 'post', '/purch/vendor-payments', { vendorId: ids.vendor, paymentDate: PAY_DATE, allocations: [{ invoiceId: inv.body.id, amount: '100' }] });
+    await call('apcfo', 'post', `/purch/vendor-payments/${pay.body.id}/submit`);
+    const own = await approvePayment(pay.body.id, 'apcfo');
     expect([own.status, own.body.error.code]).toEqual([403, 'SEGREGATION_OF_DUTIES']);
-    await expect(raw(`UPDATE purch.vendor_payments SET status = 'APPROVED' WHERE id = $1`, [pay.body.id], users.fm!)).rejects.toThrow(/SEGREGATION_OF_DUTIES/);
-    const cancelled = await call('apfm', 'post', `/purch/vendor-payments/${pay.body.id}/cancel`, { reason: 'Paid by cheque instead' });
+    await expect(raw(`UPDATE purch.vendor_payments SET status = 'APPROVED' WHERE id = $1`, [pay.body.id], users.cfo!)).rejects.toThrow(/APPROVAL_CHAIN_FIXED/);
+    const cancelled = await call('apcfo', 'post', `/purch/vendor-payments/${pay.body.id}/cancel`, { reason: 'Paid by cheque instead' });
     expect(cancelled.body.status).toBe('CANCELLED');
+  });
+});
+
+describe('vendor payment approval chain (core enhancement 3, owner 2026-12-03: CFO → Director → Managing Director)', () => {
+  /** A POSTED PKR invoice paid by a payment the AP Officer drafts and submits. */
+  async function submitted(amount = '100') {
+    const { poId, grnLineId } = await received('1', amount);
+    const inv = await call('acct', 'post', '/purch/vendor-invoices', goods(poId, [{ grnLineId, qty: '1', unitPrice: amount }]));
+    expect((await act('acct', `/purch/vendor-invoices/${inv.body.id}/post`)).body.status).toBe('POSTED');
+    const pay = await call('ap', 'post', '/purch/vendor-payments', {
+      vendorId: ids.vendor, paymentDate: PAY_DATE, reference: `CHQ-CH-${++keyNo}`, allocations: [{ invoiceId: inv.body.id, amount }],
+    });
+    expect((await call('ap', 'post', `/purch/vendor-payments/${pay.body.id}/submit`)).body.status).toBe('PENDING_APPROVAL');
+    const { rows } = await client.query<{ id: string }>(
+      `SELECT id FROM core.approvals WHERE doc_table = 'purch.vendor_payments' AND doc_id = $1 ORDER BY id DESC LIMIT 1`,
+      [pay.body.id],
+    );
+    return { paymentId: pay.body.id as string, approvalId: rows[0]!.id };
+  }
+  const stepsOf = async (approvalId: string) =>
+    (
+      await client.query<{ s: string }>(
+        `SELECT s.step_no || ':' || r.code || ':' || s.status AS s FROM core.approval_steps s JOIN core.roles r ON r.id = s.role_id
+          WHERE s.approval_id = $1 ORDER BY s.step_no`,
+        [approvalId],
+      )
+    ).rows.map((r) => r.s);
+  const approveAs = (who: string, approvalId: string) => call(who, 'post', `/core/approvals/${approvalId}/approve`, sign('APPROVED', 'Payment checked'));
+  const statusOf = async (paymentId: string) => (await call('ap', 'get', `/purch/vendor-payments/${paymentId}`)).body.status as string;
+
+  it('goes CFO, then Director, then Managing Director; nobody else, no step out of turn, then the AP Officer posts', async () => {
+    const { paymentId, approvalId } = await submitted();
+    expect(await stepsOf(approvalId)).toEqual(['1:CFO:PENDING', '2:DIRECTOR:WAITING', '3:MANAGING_DIRECTOR:WAITING']);
+
+    const early = await approveAs('dir', approvalId);
+    expect([early.status, early.body.error.code, early.body.error.message]).toEqual([403, 'FORBIDDEN', expect.stringMatching(/not open yet/)]);
+    for (const who of ['acct', 'fm']) {
+      const res = await approveAs(who, approvalId);
+      expect([who, res.status, res.body.error.code]).toEqual([who, 403, 'FORBIDDEN']);
+    }
+    const creator = await approveAs('ap', approvalId);
+    expect([creator.status, creator.body.error.code]).toEqual([403, 'SEGREGATION_OF_DUTIES']);
+
+    expect((await approveAs('cfo', approvalId)).status).toBe(200);
+    expect(await statusOf(paymentId)).toBe('PENDING_APPROVAL');
+    const twice = await approveAs('cfo', approvalId);
+    expect([twice.status, twice.body.error.code]).toEqual([403, 'SEGREGATION_OF_DUTIES']);
+    expect((await approveAs('dir', approvalId)).status).toBe(200);
+    expect(await stepsOf(approvalId)).toEqual(['1:CFO:APPROVED', '2:DIRECTOR:APPROVED', '3:MANAGING_DIRECTOR:PENDING']);
+    // The DB refuses APPROVED before the Managing Director has signed, whoever writes it.
+    await expect(raw(`UPDATE purch.vendor_payments SET status = 'APPROVED' WHERE id = $1`, [paymentId], users.md!)).rejects.toThrow(/APPROVAL_CHAIN_FIXED/);
+
+    expect((await approveAs('md', approvalId)).status).toBe(200);
+    expect(await statusOf(paymentId)).toBe('APPROVED');
+    const { rows } = await client.query<{ n: number }>(
+      `SELECT count(DISTINCT s.acted_by)::int AS n FROM core.approval_steps s JOIN core.e_signatures e ON e.id = s.esign_id
+        WHERE s.approval_id = $1 AND s.status = 'APPROVED' AND e.meaning = 'APPROVED'`,
+      [approvalId],
+    );
+    expect(rows[0]!.n).toBe(3);
+    expect((await act('ap', `/purch/vendor-payments/${paymentId}/post`)).body.status).toBe('POSTED');
+  });
+
+  it('one person holding two chain roles signs one step only; another Director takes the second', async () => {
+    const { paymentId, approvalId } = await submitted('60');
+    expect((await approveAs('cfodir', approvalId)).status).toBe(200);
+    const second = await approveAs('cfodir', approvalId);
+    expect([second.status, second.body.error.code]).toEqual([403, 'SEGREGATION_OF_DUTIES']);
+    expect((await approveAs('dir2', approvalId)).status).toBe(200);
+    expect((await approveAs('md', approvalId)).status).toBe(200);
+    expect(await statusOf(paymentId)).toBe('APPROVED');
+  });
+
+  it('a Director rejection returns the payment to DRAFT and the Managing Director step is skipped', async () => {
+    const { paymentId, approvalId } = await submitted('70');
+    expect((await approveAs('cfo', approvalId)).status).toBe(200);
+    const rej = await call('dir', 'post', `/core/approvals/${approvalId}/reject`, sign('REJECTED', 'Pay next month'));
+    expect(rej.status).toBe(200);
+    expect(await stepsOf(approvalId)).toEqual(['1:CFO:APPROVED', '2:DIRECTOR:REJECTED', '3:MANAGING_DIRECTOR:SKIPPED']);
+    expect(await statusOf(paymentId)).toBe('DRAFT');
   });
 });
 

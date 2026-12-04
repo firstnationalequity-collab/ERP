@@ -3,8 +3,9 @@
 // owner answers 2026-11-26 (WHT base and filer / non-filer rates, stale filer check, reference at posting, reversal).
 //
 // The AP Officer (fin.payment.manage) drafts a payment to one vendor, settling POSTED invoices in their currency
-// (one currency per payment): DRAFT → PENDING_APPROVAL (submit: the approval matrix VENDOR_PAYMENT on the PKR paid)
-// → APPROVED (Finance Manager, e-signature; the creator / submitter approves no step) → POSTED by the AP Officer on
+// (one currency per payment): DRAFT → PENDING_APPROVAL (submit: the approval matrix VENDOR_PAYMENT on the PKR paid,
+// fixed by the owner 2026-12-03 to CFO → Director → Managing Director, RequiredApprovalChains; DB check 0076)
+// → APPROVED (three e-signatures by three different people; the creator / submitter approves no step) → POSTED by the AP Officer on
 // the payment date, with the bank reference or cheque number. A rejection returns it to DRAFT.
 // WHT: the vendor's WHT section (a WITHHOLDING tax code). Its filer rate applies when the vendor's filer status (ATL),
 // copied onto the payment when it is drafted and again at submit, is "filer"; otherwise (non-filer, or never checked)

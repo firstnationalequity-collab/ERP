@@ -39,6 +39,7 @@ export function ExtraIssuesPage() {
           { title: 'Qty', align: 'right', render: (_, r) => `${formatDecimal(r.qty, 4)} ${r.uomCode}` },
           ...(showValue ? [{ title: 'Value', align: 'right' as const, render: (_: unknown, r: ExtraIssueReportRow) => formatPKR(r.value) }] : []),
           { title: 'Reason', dataIndex: 'reason' },
+          { title: 'Deviation', render: (_, r) => r.deviationDocNo ?? '' },
           { title: 'Issued by', render: (_, r) => r.issuedByName ?? '' },
           { title: 'Authorised by', render: (_, r) => r.authorizedByName ?? '' },
           {

@@ -12,6 +12,7 @@ import { lotsByIds, movementsOfDocument } from '../../engines/inventory';
 import { productionItemNames } from '../masters/production-refs.service';
 import { PROD_ORDER_DOC } from './orders.service';
 import * as repo from './extra-issues.repo';
+import { deviationDocNos } from '../qa/deviations.service';
 
 /** Movement date and WIP value (positive) of each extra issue, read through the inventory engine. */
 async function movementFacts(q: Queryable, companyId: string, rows: repo.ExtraIssueRow[]) {
@@ -41,6 +42,7 @@ export async function extraIssueRows(q: Queryable, auth: AuthContext, query: Ext
   const lots = await lotsByIds(q, auth.companyId, inRange.map((r) => r.lotId));
   const users = await userNames(q, inRange.flatMap((r) => [r.createdBy, ...(r.verifiedBy ? [r.verifiedBy] : [])]));
   const authorised = await signatureManifestations(q, auth.companyId, inRange.map((r) => r.authorizationEsignId));
+  const deviations = await deviationDocNos(q, auth.companyId, inRange.flatMap((r) => (r.deviationId ? [r.deviationId] : [])));
   const seesCost = auth.permissions.has('fin.costing.view');
   return inRange.map((r) => {
     const item = items.get(r.itemId);
@@ -63,6 +65,7 @@ export async function extraIssueRows(q: Queryable, auth: AuthContext, query: Ext
       issuedByName: users.get(r.createdBy) ?? null,
       authorizedByName: authorised.get(r.authorizationEsignId)?.name ?? null,
       verifiedByName: r.verifiedBy ? (users.get(r.verifiedBy) ?? null) : null,
+      deviationDocNo: r.deviationId ? (deviations.get(r.deviationId) ?? null) : null,
       status: r.status,
     };
   });

@@ -34,6 +34,11 @@ export const ExtraIssueRequest = z
     qty,
     locationId: id.optional(),
     reason: z.string().trim().min(3, 'Give the reason for the extra issue (at least 3 characters)').max(500),
+    /**
+     * Owner 2026-12-03: an OPEN deviation of the batch; required once the line's extra issues (this one included) exceed
+     * prod.extra_issue.deviation_pct of its planned quantity (DEVIATION_REQUIRED); may be named below it.
+     */
+    deviationId: id.optional(),
     signature: ESignRequest,
     authorization: WitnessSignRequest,
   })
@@ -70,7 +75,17 @@ export interface ExtraIssueReportRow {
   issuedByName: string | null;
   authorizedByName: string | null;
   verifiedByName: string | null;
+  /** 0077: the deviation the extra issue names (required above prod.extra_issue.deviation_pct). */
+  deviationDocNo: string | null;
   status: MaterialIssueStatus;
+}
+
+/** An OPEN deviation of a batch, offered when an extra issue needs one (0077). */
+export interface BatchOpenDeviationDto {
+  id: string;
+  docNo: string;
+  category: string;
+  description: string;
 }
 
 /** A second person checks the weighing and signs (meaning REVIEWED). */

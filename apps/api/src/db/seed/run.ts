@@ -90,7 +90,12 @@ export const DEFAULT_APPROVAL_RULES: {
   { docType: 'CREDIT_NOTE', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'SALES_MANAGER']] }] },
   { docType: 'CREDIT_NOTE_HIGH', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   { docType: 'SO_CREDIT', measure: 'AMOUNT_PKR', bands: [{ lower: '0', upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
-  { docType: 'VENDOR_PAYMENT', measure: 'AMOUNT_PKR', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
+  // Owner 2026-12-03 (core enhancement 3): CFO → Director → Managing Director, fixed (RequiredApprovalChains).
+  {
+    docType: 'VENDOR_PAYMENT',
+    measure: 'AMOUNT_PKR',
+    bands: [{ lower: null, upper: null, steps: [[1, 'CFO'], [2, 'DIRECTOR'], [3, 'MANAGING_DIRECTOR']] }],
+  },
   // Owner 2026-11-26: the approval matrix applies to debit notes; one band, Finance Manager (Owner — confirmed 2026-11-27).
   { docType: 'DEBIT_NOTE', measure: 'AMOUNT_PKR', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   {
@@ -134,6 +139,8 @@ export interface SeedReport extends FinanceSeedReport {
   keysAdded: Record<string, string[]>;
   seriesCreated: string[];
   approvalRulesCreated: string[];
+  /** Doc types whose active rules were still an earlier seed default the owner has since replaced. */
+  approvalRulesReplaced: string[];
   landedCostTypesCreated: string[];
   adminCreated: boolean;
   /** Why the admin was not created, when it was not. */
@@ -159,6 +166,7 @@ export async function runSeed(opts: SeedOptions): Promise<SeedReport> {
       keysAdded: {},
       seriesCreated: [],
       approvalRulesCreated: [],
+      approvalRulesReplaced: [],
       accountsCreated: [],
       postingRulesCreated: [],
       taxCodesCreated: [],
@@ -296,8 +304,35 @@ async function createMissingSeries(tx: Tx, report: SeedReport): Promise<void> {
   }
 }
 
+/**
+ * Earlier seed defaults the owner has replaced: a database whose active rule set is still exactly the old default
+ * (one band, these steps) gets the new default. A rule set changed on the Approval rules page is left alone.
+ */
+const SUPERSEDED_APPROVAL_DEFAULTS: { docType: string; steps: [number, string][]; why: string }[] = [
+  { docType: 'VENDOR_PAYMENT', steps: [[1, 'FINANCE_MANAGER']], why: 'owner 2026-12-03: vendor payments approved CFO → Director → Managing Director' },
+];
+
+async function replaceSupersededApprovalRules(tx: Tx, report: SeedReport): Promise<void> {
+  for (const old of SUPERSEDED_APPROVAL_DEFAULTS) {
+    const active = await tx
+      .select({ stepNo: approvalRules.stepNo, roleCode: roles.code, lower: approvalRules.lowerAmount, upper: approvalRules.upperAmount })
+      .from(approvalRules)
+      .innerJoin(roles, eq(roles.id, approvalRules.roleId))
+      .where(and(eq(approvalRules.docType, old.docType), eq(approvalRules.isActive, true)));
+    const same =
+      active.length === old.steps.length &&
+      active.every((r) => r.lower === null && r.upper === null && old.steps.some(([n, code]) => n === r.stepNo && code === r.roleCode));
+    if (!same) continue;
+    await tx.execute(sql`select set_config('app.reason', ${`seed: ${old.why}`}, true)`);
+    await tx.update(approvalRules).set({ isActive: false }).where(and(eq(approvalRules.docType, old.docType), eq(approvalRules.isActive, true)));
+    report.approvalRulesReplaced.push(old.docType);
+    await tx.execute(sql`select set_config('app.reason', 'seed', true)`);
+  }
+}
+
 /** Placeholder approval matrix for doc types that have no active rules yet. Existing rule sets are kept. */
 async function createMissingApprovalRules(tx: Tx, report: SeedReport): Promise<void> {
+  await replaceSupersededApprovalRules(tx, report);
   const existing = new Set(
     (await tx.select({ docType: approvalRules.docType }).from(approvalRules).where(eq(approvalRules.isActive, true))).map((r) => r.docType),
   );
