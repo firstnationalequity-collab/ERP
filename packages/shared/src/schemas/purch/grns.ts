@@ -138,6 +138,7 @@ export interface GrnDto {
   locationId: string;
   locationCode: string;
   locationName: string;
+  storageWarnings: string[];
   deliveryNoteNo: string | null;
   notes: string | null;
   /** PKR per 1 unit: Finance's latest rate on or before the GRN date, copied at posting. */

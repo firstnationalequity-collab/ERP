@@ -18,6 +18,8 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 
 12. As **demo.sales_executive**, record a customer enquiry with strength, pack and quantity. Choose Create quotation, fill in the price and cost sheet, and save. The enquiry links to the draft. A cancelled or converted enquiry cannot create another quotation.
 
+13. As **demo.warehouse_manager**, record a storage zone and temperature and humidity limits on a location and item. As **demo.storekeeper**, receive a GRN into that location and verify the warning appears for a different zone or unsuitable range, and clears for a compatible location. Editing an active GMP item's limits needs the QA countersign.
+
 ## Refusals to verify
 
 - A requisition needs a valid department, and its lines cannot be ordered while approval is pending.

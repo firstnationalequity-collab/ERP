@@ -16,6 +16,7 @@ import { RefLabel } from '../../components/RefSelect';
 import { StatusTag } from '../../components/StatusTag';
 import type { FieldDef } from '../../components/DocForm';
 import { MasterPage, enumOptions, yesNo } from './MasterPage';
+import { storageRangeFields, storageRangeValues } from './storageRangeFields';
 
 const commonFields: FieldDef[] = [
   { name: 'name', label: 'Name', kind: 'text' },
@@ -27,6 +28,7 @@ const commonFields: FieldDef[] = [
   { name: 'shelfLifeMonths', label: 'Shelf life (months; FG only)', kind: 'int', nullable: true },
   { name: 'retestDays', label: 'Retest period (days)', kind: 'int', nullable: true },
   { name: 'storageZone', label: 'Storage condition', kind: 'select', options: enumOptions(StorageZone) },
+  ...storageRangeFields,
   { name: 'isControlled', label: 'Controlled substance', kind: 'switch' },
 ];
 
@@ -86,6 +88,7 @@ export function ItemsPage() {
             shelfLifeMonths: r.shelfLifeMonths,
             retestDays: r.retestDays,
             storageZone: r.storageZone,
+            ...storageRangeValues(r),
             isControlled: r.isControlled,
             qcRequired: r.qcRequired,
           }),

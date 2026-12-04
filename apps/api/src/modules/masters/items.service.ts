@@ -16,6 +16,8 @@ import {
   GmpItemTypes,
   ItemStatus,
   QcItemSensitiveFields,
+  StorageRangeKeys,
+  validStorageRanges,
   qcRequiredDefault,
   type CreateItemRequest,
   type ItemDto,
@@ -111,6 +113,9 @@ export async function updateItem(auth: AuthContext, id: string, input: UpdateIte
   await withTransaction(txContext(auth, countersign ? `countersigned: ${countersign.reason}` : undefined), async (tx) => {
     const item = found(await repo.findItem(tx, auth.companyId, id, true), 'Item');
     const changes = sent(fields);
+    if (!validStorageRanges({ ...item, ...changes })) {
+      throw new AppError('VALIDATION_FAILED', 'Give a valid minimum and maximum for each storage range');
+    }
     if (changes.categoryId && changes.categoryId !== item.categoryId) {
       await assertReference(tx, 'master.item_categories', auth.companyId, changes.categoryId, 'Item category');
     }
@@ -128,7 +133,9 @@ export async function updateItem(auth: AuthContext, id: string, input: UpdateIte
       throw new AppError('VALIDATION_FAILED', 'Retest period cannot exceed shelf life', { field: 'retestDays' });
     }
     const changed = (f: (typeof GmpItemSensitiveFields)[number] | (typeof QcItemSensitiveFields)[number]) =>
-      f in changes && (changes[f] ?? null) !== (item[f] ?? null);
+      f in changes && (StorageRangeKeys.some((key) => key === f) && changes[f] != null && item[f] != null
+        ? Number(changes[f]) !== Number(item[f])
+        : (changes[f] ?? null) !== (item[f] ?? null));
     const sensitive =
       item.status === 'DRAFT'
         ? []

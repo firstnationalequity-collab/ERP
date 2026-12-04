@@ -153,6 +153,11 @@ r.post('/igps', requirePermission('purch.igp.create'), asyncHandler(async (req, 
 r.get('/grns', VIEW, asyncHandler(async (req, res) => { res.json(await grns.listGrns(authOf(req), GrnListQuery.parse(req.query))); }));
 // "Scan the PO": what each line may still receive, and the APPROVED sources to pick from.
 r.get('/grns/po-receipt', VIEW, asyncHandler(async (req, res) => { res.json(await grns.poReceipt(authOf(req), PoReceiptQuery.parse(req.query))); }));
+r.get('/grns/storage-warnings', VIEW, asyncHandler(async (req, res) => {
+  const id = z.string().regex(/^[1-9][0-9]{0,18}$/);
+  const { locationId, items } = z.object({ locationId: id, items: z.string().max(20000).transform((raw) => raw.split(',')).pipe(z.array(id).min(1).max(999)) }).parse(req.query);
+  res.json(await grns.checkStorage(authOf(req), locationId, items));
+}));
 r.get('/grns/:id', VIEW, asyncHandler(async (req, res) => { res.json(await grns.getGrn(authOf(req), idOf(req))); }));
 r.post('/grns', requirePermission('purch.grn.post'), asyncHandler(async (req, res) => {
   res.status(201).json(await grns.createGrn(authOf(req), CreateGrnRequest.parse(req.body)));

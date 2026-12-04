@@ -19,6 +19,13 @@ import { auditColumns, bigintString, companyId, identityId } from './columns';
 
 export const master = pgSchema('master');
 
+const storageRangeColumns = () => ({
+  minTemperature: numeric('min_temperature', { precision: 6, scale: 2 }),
+  maxTemperature: numeric('max_temperature', { precision: 6, scale: 2 }),
+  minHumidity: numeric('min_humidity', { precision: 6, scale: 2 }),
+  maxHumidity: numeric('max_humidity', { precision: 6, scale: 2 }),
+});
+
 export const partyContacts = master.table('party_contacts', {
   id: identityId(), companyId: companyId(), customerId: bigintString('customer_id'), vendorId: bigintString('vendor_id'),
   name: text('name').notNull(), designation: text('designation'), phone: text('phone'), email: text('email'),
@@ -77,6 +84,7 @@ export const items = master.table('items', {
   // Owner 2026-11-25 (0028): defaults by type in the insert trigger; after DRAFT a change needs a QA countersign.
   qcRequired: boolean('qc_required').notNull(),
   storageZone: text('storage_zone').$type<StorageZone>().notNull().default('AMBIENT'),
+  ...storageRangeColumns(),
   /** Changed only through core/transition (0011). */
   status: text('status').$type<ItemStatus>().notNull(),
   /** Generated: status = 'ACTIVE'. Never written. */
@@ -112,6 +120,7 @@ export const locations = master.table('locations', {
   code: text('code').notNull(),
   name: text('name').notNull(),
   storageZone: text('storage_zone').$type<StorageZone>().notNull().default('AMBIENT'),
+  ...storageRangeColumns(),
   isReturnsArea: boolean('is_returns_area').notNull().default(false),
   isActive: boolean('is_active').notNull().default(true),
   ...auditColumns(),
