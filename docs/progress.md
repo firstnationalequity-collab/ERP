@@ -22,14 +22,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
 
 **M10 part A** (owner brief 03-12: code only, deployment is the company's job; choices in decisions.md "M10 item n", verification list Management):
-- [x] 1. HTTP security (`core/http-security.ts`): deny-all API CSP, exact-origin CORS (others 403), body limit, MALFORMED_BODY / PAYLOAD_TOO_LARGE, 500 = request id only; refresh cookie flags tested.
-- [x] 2. Rate limits (`core/rate-limit.ts`): login + every password re-check per IP and username, API per IP; 429 + Retry-After; logged without passwords.
-- [x] 3. `parseEnv` refuses weak production config; `seed-reference` (no users) + one-time `bootstrap-admin`; esbuild bundles `dist/*.js`.
-- [x] 4. `/health`, `/ready` (DB, migrations, pg-boss); pino request ids, no headers / bodies in logs.
-- [x] 5. `scripts/backup.sh`, `restore.sh`, `restore-test.sh` (CI step after tests); `docs/operations.md`.
-- [x] 6. Dockerfiles (api: Node 26 non-root, tini; web: nginx-unprivileged, SPA fallback, CSP), `docker-compose.prod.yml` (api, web, db, nightly backup; secrets only from env), `.dockerignore`.
-- [x] 7. Web split by module (main 1.93 MB → 96 kB) + chunk budget; 0073 report indexes; audit table list by index walk.
-- [x] 8. Tests: env-config, http-security, rate-limit, health (/ready), bootstrap-admin, audit table list, route-permissions (every route: login + key, listed exceptions).
+- [x] 1–8 (details in progress-log 03-12): HTTP security, rate limits, `parseEnv` + `bootstrap-admin`, `/health` `/ready`, backup / restore scripts (CI restore test), Dockerfiles + prod compose, web code split + chunk budget, route-permissions test (every route: login + key).
 - [ ] Part B (owner to decide, verification list): Sentry, S3 attachment driver, staging deploy by the company; then M10 Done-when "staging identical to production".
 
 **Core enhancements** (owner 03-12; stock / posting / approval engines, so built here, not by Codex; choices in decisions.md "Core enhancement n"; demo `docs/demo/M10-core.md`, item 4 `docs/demo/M10-core-inventory.md`):
@@ -46,7 +39,10 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 - [x] IPC results against limits (PRD-05, 0092): checks with limits per formula stage (Stages editor, locked once approved, copied to new versions); one result per check at stage sign-off, out-of-limit flagged, signed only naming an OPEN deviation of the batch; DB re-check at commit.
 - [x] Printed packaging reconciliation (PRD-06, 0098): printed flag on PM items (QA countersign); per printed line issued = used + destroyed + returned within `prod.packaging.tolerance_pct` (default 0), else an OPEN deviation; output verification waits for it (PACKAGING_NOT_RECONCILED); Production order → Printed packaging reconciliation.
 
-- [ ] 5. Budget check on requisitions (PRC-04) and the review of Codex PR #10: waited for PR #9 (owner 04-12). PR #9 was merged to main 04-12 (bf6b2bb, migrations 0093–0097 codex_*); our printed packaging migration moved 0093 → 0098 to avoid the clash. Not started: next chat, on the owner's word. Next free migration: 0099.
+- [x] Review of Codex PR #9 (0093–0097) and PR #10 (0099–0104), both merged 04-12: choices in decisions.md "Review of Codex PR #9 / #10" (PENDING OWNER), verification list Procurement / QA / Warehouse / Sales / Management. Fix 0105: DB refuses an RFQ waiver approved by the RFQ creator or requester; added tests for excess by the requisition creator (service + DB) and storage-range countersign (service + DB). Demo `docs/demo/M10-enhancements.md` (Codex).
+- [ ] Budget check on requisitions (PRC-04): next. Next free migration: 0106.
+
+**Owner 04-12:** LC, fixed assets, IPC and printed-packaging defaults stay PENDING OWNER on the verification list (no change now). Settings must be editable in the app: **Codex is building Admin → Settings** (today only the `/core/settings` API); new settings must appear there.
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
 
