@@ -22,7 +22,7 @@ Must be refused:
 
 # Demo: printed packaging reconciliation (PRD-06)
 
-Run `pnpm db:migrate` (0093). Tolerance: setting `prod.packaging.tolerance_pct` (default 0 = exact; a `core.settings` row set by the administrator, no settings screen yet).
+Run `pnpm db:migrate` (0098). Tolerance: setting `prod.packaging.tolerance_pct` (default 0 = exact; a `core.settings` row set by the administrator, no settings screen yet).
 1. **demo.warehouse_manager** → Masters → Items → a label PM item → Printed on (after DRAFT a QA Manager countersigns).
 2. Run a batch whose formula uses the label: issue 1000 labels, sign the stages, record the output; **demo.storekeeper** returns 30 unused labels (Dispensing → Return).
 3. Production order → Printed packaging reconciliation shows issued 1000, returned 30. Reconcile: used 965, destroyed 5 → difference 0, within. Sign (PERFORMED).

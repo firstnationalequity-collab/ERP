@@ -159,7 +159,7 @@ export const ErrorCodes = [
   'DEPRECIATED_PAST_DISPOSAL',
   /** IPC checks (0092): a stage is signed with a result for every IPC check of its formula stage (422). */
   'IPC_RESULTS_INCOMPLETE',
-  /** Printed packaging (0093): the output is verified only once every printed PM item issued to the batch is reconciled (422). */
+  /** Printed packaging (0098): the output is verified only once every printed PM item issued to the batch is reconciled (422). */
   'PACKAGING_NOT_RECONCILED',
   /** 0048: a line asks for the formula cost but it cannot be computed (no formula, receipt cost or conversion) (422). */
   'FORMULA_COST_UNAVAILABLE',

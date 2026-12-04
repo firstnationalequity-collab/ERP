@@ -160,7 +160,7 @@ const itemFields = {
   shelfLifeMonths: z.number().int().min(1).max(120).nullable().optional(),
   retestDays: days.nullable().optional(),
   isControlled: z.boolean().optional(),
-  /** PM items only (owner 2026-12-04, PRD-06; 0093): printed packaging (labels, cartons, leaflets), reconciled per batch. */
+  /** PM items only (owner 2026-12-04, PRD-06; 0098): printed packaging (labels, cartons, leaflets), reconciled per batch. */
   isPrinted: z.boolean().optional(),
   storageZone: z.enum(StorageZone).optional(),
   /** Default by type (qcRequiredDefault). After DRAFT a change needs a QA countersign (owner 2026-11-25; 0028). */
@@ -201,7 +201,7 @@ export interface ItemDto extends Stamped {
   shelfLifeMonths: number | null;
   retestDays: number | null;
   isControlled: boolean;
-  /** PM only: printed packaging, reconciled per batch (0093). */
+  /** PM only: printed packaging, reconciled per batch (0098). */
   isPrinted: boolean;
   storageZone: StorageZone;
   /** False: GRN lots are created APPROVED, no QC sample request (owner 2026-11-25). */

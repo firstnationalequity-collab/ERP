@@ -74,7 +74,7 @@ export const items = master.table('items', {
   shelfLifeMonths: integer('shelf_life_months'),
   retestDays: integer('retest_days'),
   isControlled: boolean('is_controlled').notNull().default(false),
-  /** PM only: printed packaging reconciled per batch (owner 2026-12-04, PRD-06; 0093). */
+  /** PM only: printed packaging reconciled per batch (owner 2026-12-04, PRD-06; 0098). */
   isPrinted: boolean('is_printed').notNull().default(false),
   // Owner 2026-11-25 (0028): defaults by type in the insert trigger; after DRAFT a change needs a QA countersign.
   qcRequired: boolean('qc_required').notNull(),

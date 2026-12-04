@@ -101,7 +101,7 @@ export const batchStages = prod.table('batch_stages', {
   ...auditColumns(),
 });
 
-// 0093: printed packaging reconciliation of a batch (append-only; the newest row per item counts).
+// 0098: printed packaging reconciliation of a batch (append-only; the newest row per item counts).
 export const packagingReconciliations = prod.table('packaging_reconciliations', {
   id: identityId(),
   companyId: companyId(),

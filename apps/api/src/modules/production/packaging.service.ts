@@ -1,4 +1,4 @@
-// Printed packaging reconciliation (owner 2026-12-04, PRD-06; 0093).
+// Printed packaging reconciliation (owner 2026-12-04, PRD-06; 0098).
 //   For each printed PM material line of a batch (item type PM marked printed): issued = used + destroyed + returned,
 //   in the item's base unit. Issued and returned come from the batch's issue / return rows (0055); Production counts
 //   used and destroyed and signs (prod.stage.sign, PERFORMED). The difference may be at most
@@ -7,7 +7,7 @@
 //   the earlier one (e.g. after a late return).
 //   Gate: the checker verifies the output only when every printed item issued to the batch has a newest reconciliation
 //   matching its current issues and returns (PACKAGING_NOT_RECONCILED; outputs.service and the DB).
-// The DB re-checks each rule (0093).
+// The DB re-checks each rule (0098).
 import { Decimal } from 'decimal.js';
 import type { BatchPackagingDto, PackagingLineDto, PackagingReconciliationDto, ReconcilePackagingRequest } from '@albert/shared';
 import { db, withTransaction, type Queryable, type Tx } from '../../db/client';

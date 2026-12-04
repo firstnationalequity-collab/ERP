@@ -1,4 +1,4 @@
--- 0093_printed_packaging_reconciliation (owner 2026-12-04, PRD-06: printed packaging reconciliation).
+-- 0098_printed_packaging_reconciliation (owner 2026-12-04, PRD-06: printed packaging reconciliation).
 --
 -- A PM item may be marked printed (labels, cartons, leaflets, printed foil: master.items.is_printed; a GMP field, so a
 -- change after DRAFT needs the QA countersign like the other GMP fields, 0011 / 0028 / 0058).
