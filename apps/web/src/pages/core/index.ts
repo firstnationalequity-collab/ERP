@@ -6,3 +6,4 @@ export { ApprovalRulesPage } from './ApprovalRulesPage';
 export { NumberSeriesPage } from './NumberSeriesPage';
 export { FiscalPeriodsPage } from './FiscalPeriodsPage';
 export { AuditPage } from './AuditPage';
+export { AppSettingsPage } from './AppSettingsPage';

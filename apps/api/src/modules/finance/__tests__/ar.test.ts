@@ -255,7 +255,7 @@ it('bills toll conversion at the sales-order price and adds the recorded Albert 
   // sales order and its credit check carry; the order is fully billed afterwards, so no unbilled exposure remains.
   const customerId = await arCustomer('2000', true);
   const tollProduct = await arProductFixture({ price: '1', taxRate: '18', qty: '1000', tollCustomerId: customerId, albertMaterialCost: '101' });
-  assertArOk(await arPut('admin', '/core/settings/fin.toll_material_margin_pct', { value: '10', reason: 'AR test margin' }));
+  assertArOk(await arPut('fm', '/core/settings/fin.toll_material_margin_pct', { value: '10', reason: 'AR test margin' }));
   const invoice = await postArFixtureInvoice(customerId, tollProduct, '1000');
   expect(invoice.posted.body).toMatchObject({ kind: 'TOLL_INVOICE', total: '1309.80',
     invoiceLines: [{ net: '1110.00', tax: '199.80', tollMaterials: [{ batchNo: tollProduct.lotNo, cost: '100.00', charge: '110.00' }] }] });

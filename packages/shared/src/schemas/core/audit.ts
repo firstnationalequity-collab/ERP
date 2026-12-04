@@ -2,6 +2,8 @@
 // user, date)"). Dates are business dates 'YYYY-MM-DD', read as whole days in Asia/Karachi.
 import { z } from 'zod';
 import { AuditAction, type AuthEventType, type SignatureMeaning } from '../../enums';
+import { WitnessSignRequest } from './esign';
+import type { PermissionKey } from '../../permissions';
 
 const businessDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date as YYYY-MM-DD');
 
@@ -89,13 +91,32 @@ export interface AuthEventDto {
 
 // ---------------------------------------------------------------- settings
 
+export const settingGroupPermissions = {
+  SYSTEM: 'core.settings.manage',
+  FINANCE: 'fin.settings.manage',
+  QUALITY: 'qa.settings.manage',
+  PRODUCTION: 'prod.settings.manage',
+} as const satisfies Record<string, PermissionKey>;
+export type SettingGroup = keyof typeof settingGroupPermissions;
+export const settingPermissions = Object.values(settingGroupPermissions);
+export type SettingType = 'NUMBER' | 'PERCENT' | 'DAYS' | 'PKR' | 'BOOLEAN' | 'TEXT';
+export type SettingInput = 'NUMBER' | 'TEXT' | 'BOOLEAN' | 'OPTIONAL_AMOUNT';
+
 export interface SettingDto {
   key: string;
   description: string;
   value: unknown;
   defaultValue: unknown;
   isDefault: boolean;
+  group: SettingGroup;
+  type: SettingType;
+  input: SettingInput;
+  requiresCountersign: boolean;
 }
 
-export const UpdateSettingRequest = z.object({ value: z.unknown(), reason: z.string().trim().min(3).max(500) }).strict();
+export const UpdateSettingRequest = z.object({
+  value: z.unknown().refine((value) => value !== undefined, 'Enter a value'),
+  reason: z.string().trim().min(3).max(500),
+  countersign: WitnessSignRequest.optional(),
+}).strict();
 export type UpdateSettingRequest = z.infer<typeof UpdateSettingRequest>;

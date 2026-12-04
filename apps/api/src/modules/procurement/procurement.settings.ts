@@ -6,11 +6,11 @@ import { getSetting, registerSetting } from '../../core/settings/app-settings.se
 
 const ALLOW_WITHOUT_PR = 'purch.po.allow_without_pr';
 const RFQ_MIN_VALUE = 'purch.rfq.min_value';
-registerSetting({ key: RFQ_MIN_VALUE, description: 'PO value in PKR above which three vendor quotes or approved RFQ waiver are required',
+registerSetting({ key: RFQ_MIN_VALUE, group: 'FINANCE', type: 'PKR', input: 'OPTIONAL_AMOUNT', description: 'PO value in PKR above which three vendor quotes or approved RFQ waiver are required',
   schema: z.object({ amount: decimalString(16, 2, 'RFQ threshold in PKR') }).strict().nullable(), defaultValue: null });
 export const rfqMinimumValue = async (q: Queryable, companyId: string) =>
   (await getSetting<{ amount: string } | null>(q, companyId, RFQ_MIN_VALUE))?.amount ?? null;
-registerSetting({ key: ALLOW_WITHOUT_PR, description: 'Allow standalone POs for non-GMP items with a recorded reason',
+registerSetting({ key: ALLOW_WITHOUT_PR, group: 'SYSTEM', type: 'BOOLEAN', description: 'Allow standalone POs for non-GMP items with a recorded reason',
   schema: z.boolean(), defaultValue: false });
 export const allowPoWithoutPr = (q: Queryable, companyId: string) => getSetting<boolean>(q, companyId, ALLOW_WITHOUT_PR);
 
@@ -20,7 +20,7 @@ export const allowPoWithoutPr = (q: Queryable, companyId: string) => getSetting<
  */
 export const ALLOW_BULK_FG_PURCHASE = 'purch.allow_bulk_fg_purchase';
 registerSetting({
-  key: ALLOW_BULK_FG_PURCHASE,
+  key: ALLOW_BULK_FG_PURCHASE, group: 'QUALITY', type: 'BOOLEAN', gmp: true,
   description: 'Allow BULK and FG items on requisitions and purchase orders (normally made here, not bought)',
   schema: z.boolean(),
   defaultValue: false,
@@ -29,7 +29,7 @@ registerSetting({
 /** Architecture §7.5: a GRN may receive up to the ordered quantity + this percent. Mirrored by SQL purch.over_receipt_pct (0027). */
 export const OVER_RECEIPT_PCT = 'purch.grn.over_receipt_pct';
 registerSetting({
-  key: OVER_RECEIPT_PCT,
+  key: OVER_RECEIPT_PCT, group: 'QUALITY', type: 'PERCENT', gmp: true,
   description: 'Over-receipt tolerance on a GRN, percent of the ordered quantity (0–10)',
   schema: z.number().min(0).max(10),
   defaultValue: 2,
@@ -37,7 +37,7 @@ registerSetting({
 export const overReceiptPct = (q: Queryable, companyId: string) => getSetting<number>(q, companyId, OVER_RECEIPT_PCT);
 
 const IGP_OVERDUE_HOURS = 'purch.igp.overdue_hours';
-registerSetting({ key: IGP_OVERDUE_HOURS, description: 'Hours before a gate pass without a GRN is overdue',
+registerSetting({ key: IGP_OVERDUE_HOURS, group: 'SYSTEM', type: 'NUMBER', description: 'Hours before a gate pass without a GRN is overdue',
   schema: z.number().int().min(1).max(720), defaultValue: 24 });
 export const gatePassOverdueHours = (q: Queryable, companyId: string) => getSetting<number>(q, companyId, IGP_OVERDUE_HOURS);
 
@@ -48,7 +48,7 @@ export const gatePassOverdueHours = (q: Queryable, companyId: string) => getSett
  */
 export const MIN_SHELF_LIFE_PCT = 'purch.grn.min_shelf_life_pct';
 registerSetting({
-  key: MIN_SHELF_LIFE_PCT,
+  key: MIN_SHELF_LIFE_PCT, group: 'QUALITY', type: 'PERCENT', gmp: true,
   description: 'Minimum remaining shelf life at receipt, percent of the total shelf life (0 = no check)',
   schema: z.number().min(0).max(100),
   defaultValue: 0,
@@ -64,14 +64,14 @@ export const allowBulkFgPurchase =(q: Queryable, companyId: string) => getSettin
  */
 export const INVOICE_PRICE_TOLERANCE_PCT = 'purch.invoice.price_tolerance_pct';
 registerSetting({
-  key: INVOICE_PRICE_TOLERANCE_PCT,
+  key: INVOICE_PRICE_TOLERANCE_PCT, group: 'FINANCE', type: 'PERCENT',
   description: 'Vendor invoice match: allowed difference of the invoice unit price from the PO price, percent (0–20)',
   schema: z.number().min(0).max(20),
   defaultValue: 2,
 });
 export const INVOICE_QTY_TOLERANCE_PCT = 'purch.invoice.qty_tolerance_pct';
 registerSetting({
-  key: INVOICE_QTY_TOLERANCE_PCT,
+  key: INVOICE_QTY_TOLERANCE_PCT, group: 'FINANCE', type: 'PERCENT',
   description: 'Vendor invoice match: quantity that may be invoiced beyond the quantity received, percent (0–10)',
   schema: z.number().min(0).max(10),
   defaultValue: 0,
@@ -87,7 +87,7 @@ export const invoiceTolerances = async (q: Queryable, companyId: string) => ({
  */
 export const FILER_CHECK_MAX_DAYS = 'purch.vendor.filer_check_max_days';
 registerSetting({
-  key: FILER_CHECK_MAX_DAYS,
+  key: FILER_CHECK_MAX_DAYS, group: 'FINANCE', type: 'DAYS',
   description: "Vendor payments: days after which a vendor's filer (ATL) check is stale and the approver must acknowledge it (1–365)",
   schema: z.number().int().min(1).max(365),
   defaultValue: 30,

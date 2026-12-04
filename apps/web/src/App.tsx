@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentType } from 'react';
 import { Spin } from 'antd';
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { settingPermissions } from '@albert/shared';
 import { departmentReports } from '@albert/shared';
 import { useAuth } from './auth/AuthContext';
 import { LoginPage } from './auth/LoginPage';
@@ -32,6 +33,7 @@ const InboxPage = page(core, 'InboxPage');
 const UsersPage = page(core, 'UsersPage');
 const RolesPage = page(core, 'RolesPage');
 const ApprovalRulesPage = page(core, 'ApprovalRulesPage');
+const AppSettingsPage = page(core, 'AppSettingsPage');
 const NumberSeriesPage = page(core, 'NumberSeriesPage');
 const FiscalPeriodsPage = page(core, 'FiscalPeriodsPage');
 const AuditPage = page(core, 'AuditPage');
@@ -195,6 +197,7 @@ export function App() {
         <Route path="/admin/users" element={<RequirePermission anyOf={['core.user.manage']}><UsersPage /></RequirePermission>} />
         <Route path="/admin/roles" element={<RequirePermission anyOf={['core.role.manage', 'core.user.manage']}><RolesPage /></RequirePermission>} />
         <Route path="/admin/approval-rules" element={<RequirePermission anyOf={['core.settings.manage']}><ApprovalRulesPage /></RequirePermission>} />
+        <Route path="/admin/settings" element={<RequirePermission anyOf={settingPermissions}><AppSettingsPage /></RequirePermission>} />
         <Route path="/admin/number-series" element={<RequirePermission anyOf={['core.settings.manage']}><NumberSeriesPage /></RequirePermission>} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

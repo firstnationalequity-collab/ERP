@@ -9,8 +9,8 @@ import { getSetting, registerSetting } from '../../core/settings/app-settings.se
  */
 export const ABC_A_PCT = 'inv.abc.a_pct';
 export const ABC_B_PCT = 'inv.abc.b_pct';
-registerSetting({ key: ABC_A_PCT, description: 'Cycle counts: class A = items making the first this per cent of own-stock value (1–99)', schema: z.number().min(1).max(99), defaultValue: 80 });
-registerSetting({ key: ABC_B_PCT, description: 'Cycle counts: class B = items up to this per cent of own-stock value, above class A (2–100)', schema: z.number().min(2).max(100), defaultValue: 95 });
+registerSetting({ key: ABC_A_PCT, group: 'SYSTEM', type: 'PERCENT', description: 'Cycle counts: class A = items making the first this per cent of own-stock value (1–99)', schema: z.number().min(1).max(99), defaultValue: 80 });
+registerSetting({ key: ABC_B_PCT, group: 'SYSTEM', type: 'PERCENT', description: 'Cycle counts: class B = items up to this per cent of own-stock value, above class A (2–100)', schema: z.number().min(2).max(100), defaultValue: 95 });
 
 export async function abcThresholds(q: Queryable, companyId: string): Promise<{ aPct: number; bPct: number }> {
   const aPct = await getSetting<number>(q, companyId, ABC_A_PCT);

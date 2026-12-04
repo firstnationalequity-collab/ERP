@@ -319,7 +319,10 @@ describe('batch manufacturing record', () => {
     ids.bmrLine = line.body.id;
     expectOk(await post('fm', '/fin/cost-rates', { productionLineId: ids.bmrLine, effectiveFrom: TODAY, machineRate: '500', labourRate: '200', overheadPct: '10' }), 201);
     for (const [key, value] of [['name', 'BMR Test Pharmaceuticals'], ['address', 'BMR Test plant address'], ['drap_licence_no', 'BMR-LICENCE-1']]) {
-      expectOk(await call('put', 'admin', `/core/settings/company.${key}`, { value, reason: 'BMR test header' }));
+      expectOk(await call('put', 'admin', `/core/settings/company.${key}`, {
+        value, reason: 'BMR test header',
+        countersign: { username: 'cls_qam', password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Verified header' },
+      }));
     }
   });
 
