@@ -1,19 +1,25 @@
 // RBAC: every route declares the permission key it needs (CLAUDE.md "routes (validate + permission)").
 // Place after `authenticate`. Permissions are loaded per request (auth.service), so revocation is immediate.
-// Every middleware made here is remembered, so a test can prove each route has one (__tests__/route-permissions).
+// Every middleware made here is remembered with its keys, so tests can prove each route has one
+// (__tests__/route-permissions) and call every screen as every role (__tests__/every-screen-loads).
 import type { RequestHandler } from 'express';
 import type { PermissionKey } from '@albert/shared';
 import { AppError } from '../errors';
 
-const permissionChecks = new WeakSet<RequestHandler>();
+const permissionChecks = new WeakMap<RequestHandler, readonly PermissionKey[]>();
 
 /** True for a middleware made by requirePermission / requireAnyPermission. */
 export function isPermissionCheck(fn: unknown): boolean {
   return typeof fn === 'function' && permissionChecks.has(fn as RequestHandler);
 }
 
-function remember(fn: RequestHandler): RequestHandler {
-  permissionChecks.add(fn);
+/** The keys a permission-check middleware accepts (any one of them), or undefined for any other function. */
+export function permissionKeysOf(fn: unknown): readonly PermissionKey[] | undefined {
+  return typeof fn === 'function' ? permissionChecks.get(fn as RequestHandler) : undefined;
+}
+
+function remember(fn: RequestHandler, keys: readonly PermissionKey[]): RequestHandler {
+  permissionChecks.set(fn, keys);
   return fn;
 }
 
@@ -29,7 +35,7 @@ export function requirePermission(key: PermissionKey): RequestHandler {
       return;
     }
     next();
-  });
+  }, [key]);
 }
 
 /** The user must hold at least one of `keys` (e.g. reading the role list for user admin). */
@@ -44,5 +50,5 @@ export function requireAnyPermission(...keys: [PermissionKey, ...PermissionKey[]
       return;
     }
     next();
-  });
+  }, keys);
 }

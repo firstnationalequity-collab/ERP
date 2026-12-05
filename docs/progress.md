@@ -18,7 +18,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 
 ## Handoff (03-12-2026, M10 part A built: security and operations)
 
-**State:** We work on `main`, one commit per item, pushed. API tests need the Docker DB (`docker compose up -d`); the review worktree runs them on `albert_erp_review_test`. `pnpm typecheck` and `pnpm build` clean (build fails on a chunk over budget); 1111 tests green (1047 API, 34 web, 30 shared) on 04-12. M6–M9 checklists closed: details in `docs/progress-log.md` and decisions.md.
+**State:** We work on `main`, one commit per item, pushed. API tests need the Docker DB (`docker compose up -d`); the review worktree runs them on `albert_erp_review_test`. `pnpm typecheck` and `pnpm build` clean (build fails on a chunk over budget); 1199 tests green (1133 API, 36 web, 30 shared) on 05-12. M6–M9 checklists closed: details in `docs/progress-log.md` and decisions.md.
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
 
 **M10 part A** (owner brief 03-12: code only, deployment is the company's job; choices in decisions.md "M10 item n", verification list Management):
@@ -47,7 +47,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 
 **Dev safety 05-12** (owner brief; choices decisions.md "Dev safety n"):
 - [x] 1. `pnpm dev` runs db:migrate + db:seed first; the API refuses to start "Database is N migrations behind — run pnpm db:migrate"; `pnpm dev:fresh` (install, migrate, seed, seed:dev, seed:demo-data, dev); README.
-- [ ] 2. "Every screen loads" test in CI: every role's demo user calls every GET list/report route (from the route table): 200, or 403 without the key.
+- [x] 2. "Every screen loads" test (`__tests__/every-screen-loads.test.ts`, in `pnpm test` / CI): each role's demo user calls every GET list/report route of the route table (`test/route-table.ts`) on the demo data: 200 with the key, 403 without; inputs per route in `SCREEN_INPUT`, exceptions with reasons in `NOT_A_SCREEN`.
 
 **Owner 04-12 / 05-12:** LC, fixed assets, IPC, printed-packaging, planning, bank reconciliation and controlled-substance defaults stay PENDING OWNER on the verification list (no change now). Settings must be editable in the app: **Codex is building Admin → Settings** (today only the `/core/settings` API); new settings must appear there.
 

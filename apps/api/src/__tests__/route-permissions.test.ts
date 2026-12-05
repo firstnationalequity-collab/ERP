@@ -2,67 +2,9 @@
 // permission)"). Walks the real app's router tree: a route passes when a permission check made by
 // requirePermission / requireAnyPermission runs before its handler, on the route itself or on its router.
 // The only exceptions are listed below with the reason; a new route without a check fails this test.
-import type { Router } from 'express';
+// The walk itself is test/route-table.ts.
 import { describe, expect, it } from 'vitest';
-import { createApp } from '../app';
-import { authenticate } from '../core/auth/middleware';
-import { isPermissionCheck } from '../core/rbac/require-permission';
-
-interface Layer {
-  handle: unknown;
-  regexp?: RegExp;
-  route?: { path: string; methods: Record<string, boolean>; stack: Layer[] };
-  name?: string;
-}
-
-interface Found {
-  route: string;
-  authenticated: boolean;
-  permission: boolean;
-}
-
-/** Readable mount path from an Express 4 layer regexp, e.g. /^\/api\/v1\/?(?=\/|$)/i → /api/v1. */
-function mountPath(re: RegExp | undefined): string {
-  if (!re || re.source === '^\\/?(?=\\/|$)') return '';
-  return re.source
-    .replace(/^\^/, '')
-    .replace(/\\\/\?\(\?=\\\/\|\$\)$/, '')
-    .replace(/\\\//g, '/');
-}
-
-function walk(stack: Layer[], prefix: string, authed: boolean, permitted: boolean, out: Found[]): void {
-  let auth = authed;
-  let perm = permitted;
-  for (const layer of stack) {
-    if (layer.route) {
-      const handlers = layer.route.stack.map((l) => l.handle);
-      const methods = Object.keys(layer.route.methods).map((m) => m.toUpperCase()).join(',');
-      out.push({
-        route: `${methods} ${prefix}${layer.route.path}`,
-        authenticated: auth || handlers.includes(authenticate),
-        permission: perm || handlers.some(isPermissionCheck),
-      });
-      continue;
-    }
-    const nested = (layer.handle as Partial<Router> & { stack?: Layer[] }).stack;
-    if (nested) {
-      // A router mounted with app.use(path, ...middleware, router): the middleware layers come first in this stack.
-      walk(nested, prefix + mountPath(layer.regexp), auth, perm, out);
-      continue;
-    }
-    // Plain middleware applies to every later layer of this stack that its path matches.
-    const path = mountPath(layer.regexp);
-    if (path === '' && layer.handle === authenticate) auth = true;
-    if (path === '' && isPermissionCheck(layer.handle)) perm = true;
-    if (path !== '' && layer.handle === authenticate) {
-      // app.use('/x', authenticate, ...) is registered as separate layers with the same path: model it by
-      // marking the routers mounted on the same path below as authenticated.
-      authedPaths.add(prefix + path);
-    }
-  }
-}
-
-const authedPaths = new Set<string>();
+import { routeTable } from '../test/route-table';
 
 /** Public by design, or for any signed-in user about themselves (reason per entry). */
 const NO_PERMISSION_KEY: Record<string, string> = {
@@ -83,19 +25,8 @@ const NO_PERMISSION_KEY: Record<string, string> = {
   'GET /api/v1/dashboard/search': 'results scoped by view keys in the search service',
 };
 
-function routes(): Found[] {
-  const app = createApp() as unknown as { _router: { stack: Layer[] } };
-  const out: Found[] = [];
-  authedPaths.clear();
-  walk(app._router.stack, '', false, false, out);
-  return out.map((r) => ({
-    ...r,
-    authenticated: r.authenticated || [...authedPaths].some((p) => r.route.split(' ')[1]!.startsWith(`${p}/`)),
-  }));
-}
-
 describe('every route declares its permission', () => {
-  const all = routes();
+  const all = routeTable().map((r) => ({ route: r.route, authenticated: r.authenticated, permission: r.checks.length > 0 }));
 
   it('finds the whole API (sanity check of the walk)', () => {
     expect(all.length).toBeGreaterThan(200);

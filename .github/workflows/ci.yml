@@ -63,6 +63,8 @@ jobs:
       - name: Build
         run: pnpm build
 
+      # Includes apps/api/src/__tests__/every-screen-loads.test.ts (owner 05-12): every role's demo user calls every GET
+      # list / report route of the route table; 200 with the key, 403 without. A broken screen fails this step.
       - name: Test
         run: pnpm test
 
