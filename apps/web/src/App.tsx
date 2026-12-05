@@ -65,6 +65,7 @@ const PostingRulesPage = page(fin, 'PostingRulesPage');
 const ExchangeRatesPage = page(fin, 'ExchangeRatesPage');
 const CostRatesPage = page(fin, 'CostRatesPage');
 const BudgetsPage = page(fin, 'BudgetsPage');
+const BankReconciliationPage = page(fin, 'BankReconciliationPage');
 const InventoryAccountsPage = page(fin, 'InventoryAccountsPage');
 const FixedAssetsPage = page(fin, 'FixedAssetsPage');
 const ArDocumentsPage = page(fin, 'ArDocumentsPage');
@@ -193,6 +194,7 @@ export function App() {
         <Route path="/fin/assets" element={<RequirePermission anyOf={['fin.view']}><FixedAssetsPage /></RequirePermission>} />
         <Route path="/fin/cost-rates" element={<RequirePermission anyOf={['fin.view', 'prod.view']}><CostRatesPage /></RequirePermission>} />
         <Route path="/fin/budgets" element={<RequirePermission anyOf={['fin.view']}><BudgetsPage /></RequirePermission>} />
+        <Route path="/fin/bank" element={<RequirePermission anyOf={['fin.view']}><BankReconciliationPage /></RequirePermission>} />
         <Route path="/fin/journals" element={<RequirePermission anyOf={['fin.view']}><JournalsPage /></RequirePermission>} />
         <Route path="/fin/accounts" element={<RequirePermission anyOf={['fin.view', 'master.view']}><AccountsPage /></RequirePermission>} />
         <Route path="/fin/posting-rules" element={<RequirePermission anyOf={['fin.view', 'master.view']}><PostingRulesPage /></RequirePermission>} />

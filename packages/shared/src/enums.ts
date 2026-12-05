@@ -572,3 +572,11 @@ export const CycleCountStatus = ['OPEN', 'COUNTED', 'ADJUSTMENT_PROPOSED', 'CLOS
 export type CycleCountStatus = (typeof CycleCountStatus)[number];
 export const AbcClass = ['A', 'B', 'C'] as const;
 export type AbcClass = (typeof AbcClass)[number];
+
+/** Bank reconciliation (FIN-02, 0108; mirrored by CHECK constraints). */
+export const BankStatementLineStatus = ['ACTIVE', 'VOIDED'] as const;
+export type BankStatementLineStatus = (typeof BankStatementLineStatus)[number];
+export const BankMatchStatus = ['ACTIVE', 'UNDONE'] as const;
+export type BankMatchStatus = (typeof BankMatchStatus)[number];
+export const BankReconciliationStatus = ['OPEN', 'LOCKED'] as const;
+export type BankReconciliationStatus = (typeof BankReconciliationStatus)[number];

@@ -7,6 +7,16 @@ import { z } from 'zod';
 import {
   AssetCategoryRequest,
   BudgetQuery,
+  AddStatementLinesRequest,
+  AutoMatchRequest,
+  BankLinesQuery,
+  CreateReconciliationRequest,
+  LockReconciliationRequest,
+  ManualMatchRequest,
+  ReconciliationQuery,
+  UndoMatchRequest,
+  UpdateReconciliationRequest,
+  VoidStatementLineRequest,
   CreateBudgetRequest,
   UpdateBudgetRequest,
   CapitaliseAssetRequest,
@@ -65,6 +75,7 @@ import * as svc from './masters.service';
 import * as rates from './rates.service';
 import * as costRates from './cost-rates.service';
 import * as budgets from './budgets.service';
+import * as bank from './bank.service';
 import * as inventoryAccounts from './inventory-accounts.service';
 import * as ar from './ar.service';
 import { fbrRuntime } from './fbr-client';
@@ -242,12 +253,42 @@ r.patch('/budgets/:id', requirePermission('fin.budget.manage'), asyncHandler(asy
   res.json(await budgets.updateBudget(authOf(req), idOf(req), UpdateBudgetRequest.parse(req.body)));
 }));
 
+// Bank reconciliation (FIN-02, 0108): Finance reads; the Accountant (fin.bank.reconcile) imports, matches and records
+// statement balances; the Finance Manager (fin.bank.lock) locks a reconciled month with an e-signature.
+const BANK_VIEW = requirePermission('fin.view');
+const BANK_WORK = requirePermission('fin.bank.reconcile');
+r.get('/bank/accounts', BANK_VIEW, asyncHandler(async (req, res) => { res.json(await bank.listBankAccounts(authOf(req))); }));
+r.get('/bank/statement-lines', BANK_VIEW, asyncHandler(async (req, res) => { res.json(await bank.listStatementLines(authOf(req), BankLinesQuery.parse(req.query))); }));
+r.get('/bank/book-lines', BANK_VIEW, asyncHandler(async (req, res) => { res.json(await bank.listBookLines(authOf(req), BankLinesQuery.parse(req.query))); }));
+r.post('/bank/statement-lines', BANK_WORK, asyncHandler(async (req, res) => {
+  res.status(201).json(await bank.addStatementLines(authOf(req), AddStatementLinesRequest.parse(req.body)));
+}));
+r.post('/bank/statement-lines/:id/void', BANK_WORK, asyncHandler(async (req, res) => {
+  res.json(await bank.voidStatementLine(authOf(req), idOf(req), VoidStatementLineRequest.parse(req.body).reason));
+}));
+r.post('/bank/matches/auto', BANK_WORK, asyncHandler(async (req, res) => { res.json(await bank.autoMatch(authOf(req), AutoMatchRequest.parse(req.body).accountId)); }));
+r.post('/bank/matches', BANK_WORK, asyncHandler(async (req, res) => { res.status(201).json(await bank.manualMatch(authOf(req), ManualMatchRequest.parse(req.body))); }));
+r.post('/bank/matches/:id/undo', BANK_WORK, asyncHandler(async (req, res) => {
+  res.json(await bank.undoMatch(authOf(req), idOf(req), UndoMatchRequest.parse(req.body).reason));
+}));
+r.get('/bank/reconciliations', BANK_VIEW, asyncHandler(async (req, res) => { res.json(await bank.listReconciliations(authOf(req), ReconciliationQuery.parse(req.query))); }));
+r.post('/bank/reconciliations', BANK_WORK, asyncHandler(async (req, res) => {
+  res.status(201).json(await bank.createReconciliation(authOf(req), CreateReconciliationRequest.parse(req.body)));
+}));
+r.patch('/bank/reconciliations/:id', BANK_WORK, asyncHandler(async (req, res) => {
+  res.json(await bank.updateReconciliation(authOf(req), idOf(req), UpdateReconciliationRequest.parse(req.body)));
+}));
+r.get('/bank/reconciliations/:id/statement', BANK_VIEW, asyncHandler(async (req, res) => { res.json(await bank.reconciliationStatement(authOf(req), idOf(req))); }));
+
 const arListQuery = z.object({ search: z.string().trim().max(80).optional(), postedOnly: z.literal('true').optional() });
 const AR_VIEW = requirePermission('fin.view');
 const AR_REPORT = requirePermission('fin.report.view');
 const INVOICE = requirePermission(ar.INVOICE);
 const RECEIPT = requirePermission(ar.RECEIPT);
 const once = idempotent();
+r.post('/bank/reconciliations/:id/lock', requirePermission('fin.bank.lock'), once, asyncHandler(async (req, res) => {
+  res.json(await bank.lockReconciliation(authOf(req), idOf(req), LockReconciliationRequest.parse(req.body), requestMeta(req)));
+}));
 const customerOfQuery = (req: Request) => IdParam.parse({ id: req.query.customerId }).id;
 const signMeta = (req: Request) => ({ ip: req.ip ?? null, userAgent: req.get('user-agent') ?? null });
 

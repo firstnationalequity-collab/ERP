@@ -1,7 +1,7 @@
 // Drizzle description of the `fin` schema. Source of truth: src/db/migrations/0012_finance_masters.sql.
 import { sql } from 'drizzle-orm';
 import { boolean, date, integer, numeric, pgSchema, text } from 'drizzle-orm/pg-core';
-import type { AccountRole, AccountType, DepreciationMethod, DepreciationRunStatus, FixedAssetStatus, PostingEvent, PostingStatus } from '@albert/shared';
+import type { AccountRole, AccountType, BankMatchStatus, BankReconciliationStatus, BankStatementLineStatus, DepreciationMethod, DepreciationRunStatus, FixedAssetStatus, PostingEvent, PostingStatus } from '@albert/shared';
 import { auditColumns, bigintString, companyId, identityId, tstz } from './columns';
 
 export const fin = pgSchema('fin');
@@ -204,5 +204,60 @@ export const budgets = fin.table('budgets', {
   accountId: bigintString('account_id').notNull(),
   amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
   notes: text('notes'),
+  ...auditColumns(),
+});
+
+// ---- 0108_bank_reconciliation.sql (owner 2026-12-05, FIN-02)
+
+export const bankReconciliations = fin.table('bank_reconciliations', {
+  id: identityId(),
+  companyId: companyId(),
+  accountId: bigintString('account_id').notNull(),
+  month: date('month', { mode: 'string' }).notNull(),
+  statementOpening: numeric('statement_opening', { precision: 18, scale: 2 }).notNull(),
+  statementClosing: numeric('statement_closing', { precision: 18, scale: 2 }).notNull(),
+  status: text('status').$type<BankReconciliationStatus>().notNull(),
+  bookBalance: numeric('book_balance', { precision: 18, scale: 2 }),
+  lockedBy: bigintString('locked_by'),
+  lockedAt: tstz('locked_at'),
+  esignId: bigintString('esign_id'),
+  notes: text('notes'),
+  ...auditColumns(),
+});
+
+export const bankStatementLines = fin.table('bank_statement_lines', {
+  id: identityId(),
+  companyId: companyId(),
+  accountId: bigintString('account_id').notNull(),
+  txnDate: date('txn_date', { mode: 'string' }).notNull(),
+  description: text('description').notNull(),
+  reference: text('reference'),
+  amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+  source: text('source').$type<'IMPORT' | 'MANUAL'>().notNull(),
+  importRef: text('import_ref'),
+  status: text('status').$type<BankStatementLineStatus>().notNull(),
+  voidReason: text('void_reason'),
+  ...auditColumns(),
+});
+
+export const bankMatches = fin.table('bank_matches', {
+  id: identityId(),
+  companyId: companyId(),
+  accountId: bigintString('account_id').notNull(),
+  kind: text('kind').$type<'AUTO' | 'MANUAL'>().notNull(),
+  status: text('status').$type<BankMatchStatus>().notNull(),
+  matchDate: date('match_date', { mode: 'string' }).notNull(),
+  ...auditColumns(),
+});
+
+export const bankMatchLines = fin.table('bank_match_lines', {
+  id: identityId(),
+  companyId: companyId(),
+  matchId: bigintString('match_id').notNull(),
+  statementLineId: bigintString('statement_line_id'),
+  journalLineId: bigintString('journal_line_id'),
+  amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+  lineDate: date('line_date', { mode: 'string' }),
+  isActive: boolean('is_active').notNull().default(true),
   ...auditColumns(),
 });
