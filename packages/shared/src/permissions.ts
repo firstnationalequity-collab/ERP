@@ -145,6 +145,8 @@ export const Permissions = {
   'fin.debit_note.reverse': action('Reverse a posted vendor debit note, with an e-signature (Finance Manager; owner 2026-11-27)'),
   'fin.master.manage': action('Chart of accounts, cost centres, tax codes, posting rules'),
   'fin.settings.manage': action('Manage finance settings'),
+  'fin.opening.import': action('Import opening invoices and authorize opening stock'),
+  'inv.opening.import': action('Import opening stock with Finance authorization'),
   'fin.approval_rules.countersign': action('Countersign changes to the approval matrix (Finance Manager)'),
   'fin.bank.reconcile': action('Bank reconciliation'),
   'fin.rate.manage': action('Maintain daily exchange rates (Finance Manager; owner 2026-11-25, Q4)'),

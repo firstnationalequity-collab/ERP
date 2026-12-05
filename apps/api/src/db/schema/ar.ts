@@ -15,6 +15,9 @@ export const arDocuments = fin.table('ar_documents', {
   receivedAmount: numeric('received_amount', { precision: 18, scale: 2 }), whtAmount: numeric('wht_amount', { precision: 18, scale: 2 }),
   total: numeric('total', { precision: 18, scale: 2 }).notNull(), journalId: bigintString('journal_id'),
   reverseJournalId: bigintString('reverse_journal_id'), approvedRequestId: bigintString('approved_request_id'),
+  origin: text('origin').$type<'NATIVE' | 'OPENING'>().notNull().default('NATIVE'),
+  openingImportId: bigintString('opening_import_id'), legacyInvoiceNo: text('legacy_invoice_no'),
+  legacyOriginalPkr: numeric('legacy_original_pkr', { precision: 18, scale: 2 }),
   fileName: text('file_name'), checksum: text('checksum'), ...auditColumns(),
 });
 

@@ -101,6 +101,9 @@ export const JournalPostingKeys: Readonly<Partial<Record<PostingEvent, Permissio
   ASSET_ACQUISITION: 'fin.asset.manage',
   DEPRECIATION: 'fin.asset.manage',
   ASSET_DISPOSAL: 'fin.asset.dispose',
+  OPENING_AR: 'fin.opening.import',
+  OPENING_AP: 'fin.opening.import',
+  OPENING_STOCK: 'inv.opening.import',
 };
 
 /**
@@ -120,6 +123,8 @@ export const JournalAlternativeKeys: Readonly<Partial<Record<PostingEvent, reado
  * Manager (purch.grn.reverse, owner 2026-11-25, answer 5). Others reverse under their posting key.
  */
 export const JournalReversalKeys: Readonly<Partial<Record<PostingEvent, PermissionKey>>> = {
+  OPENING_AR: 'fin.invoice.reverse',
+  OPENING_AP: 'fin.invoice.reverse',
   GRN_RECEIPT: 'purch.grn.reverse',
   // Owner 2026-11-26 (task 5b): a Finance Manager reverses vendor invoices and payments.
   VENDOR_INVOICE: 'fin.invoice.reverse',
@@ -155,6 +160,7 @@ type Posting = { event: PostingEvent; counter: AccountRole };
  * Not here: transfers (no journal) and VALUE_ADJUSTMENT (its event follows its reason: ValueAdjustmentPosting).
  */
 export const StockMovementPosting: Readonly<Partial<Record<StockMovementType, Posting>>> = {
+  OPENING_RECEIPT: { event: 'OPENING_STOCK', counter: 'OPENING_BALANCE_EQUITY' },
   RECEIPT: { event: 'GRN_RECEIPT', counter: 'GRNI' },
   ISSUE: { event: 'MATERIAL_ISSUE', counter: 'WIP' },
   ISSUE_RETURN: { event: 'MATERIAL_RETURN', counter: 'WIP' },

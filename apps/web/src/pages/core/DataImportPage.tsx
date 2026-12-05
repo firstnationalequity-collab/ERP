@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { Alert, Button, Select, Space, Table, Typography } from 'antd';
+import { Alert, Button, Checkbox, Form, Input, Modal, Select, Space, Table, Typography } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { MAX_IMPORT_BYTES, importCatalog, type DataImportKind, type ImportCheckDto, type ImportRunDto } from '@albert/shared';
+import { MAX_IMPORT_BYTES, importCatalog, type DataImportKind, type ImportCheckDto, type ImportRunDto, type OpeningStockAuthorization, type WitnessSignRequest } from '@albert/shared';
 import { api, apiBlob, errorText } from '../../api/client';
 import { PageHeader } from '../../components/PageHeader';
+import { AttachmentsPanel } from '../../components/Attachments';
 import { formatDateTime } from '../../lib/format';
 
-interface ImportOption { kind: DataImportKind; label: string; canImport: boolean }
+interface ImportOption { kind: DataImportKind; label: string; canImport: boolean; evidenceCompanyId?: string }
 const key = ['core', 'data-import'];
 
 export function DataImportPage() {
@@ -53,8 +54,9 @@ function ImportForm({ selected, refresh }: { selected: ImportOption; refresh(): 
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [busy, setBusy] = useState(false);
+  const [signing, setSigning] = useState(false);
   const base = `/core/data-import/${selected.kind}`;
-  async function perform(action: 'template' | 'dry-run' | 'import') {
+  async function perform(action: 'template' | 'dry-run' | 'import', authorization?: OpeningStockAuthorization) {
     setBusy(true);
     setError('');
     setSuccess('');
@@ -70,7 +72,8 @@ function ImportForm({ selected, refresh }: { selected: ImportOption; refresh(): 
         const body = { fileName: file.name, file: await encodeFile(file) };
         if (action === 'dry-run') setCheck(await api<ImportCheckDto>(`${base}/dry-run`, { method: 'POST', body }));
         else {
-          await api(`${base}/import`, { method: 'POST', body: { ...body, checkId: check?.checkId } });
+          await api(`${base}/import`, { method: 'POST', body: { ...body, checkId: check?.checkId, authorization },
+            idempotencyKey: selected.kind.startsWith('OPENING_') ? crypto.randomUUID() : undefined });
           setSuccess(`Imported ${check?.rowCount} rows.`);
           setCheck(undefined);
           await refresh();
@@ -83,12 +86,21 @@ function ImportForm({ selected, refresh }: { selected: ImportOption; refresh(): 
   }
   return <Space direction="vertical" size="middle" style={{ display: 'flex', marginBottom: 16 }}>
     <Button disabled={busy} onClick={() => void perform('template')}>Download template</Button>
+    {selected.evidenceCompanyId && <section aria-label="Legacy disposition evidence">
+      <Typography.Title level={5}>Legacy disposition evidence</Typography.Title>
+      <AttachmentsPanel recordTable="core.companies" recordId={selected.evidenceCompanyId} canUpload showIds />
+    </section>}
     {selected.canImport && <Space wrap>
       <input type="file" accept=".xlsx" aria-label="Excel workbook" disabled={busy}
         onChange={(event) => { setFile(event.target.files?.[0]); setCheck(undefined); setError(''); setSuccess(''); }} />
       <Button disabled={busy || !file} onClick={() => void perform('dry-run')}>Dry run</Button>
-      <Button type="primary" disabled={busy || !check?.checkId || !file} onClick={() => void perform('import')}>Import</Button>
+      <Button type="primary" disabled={busy || !check?.checkId || !file}
+        onClick={() => selected.kind === 'OPENING_STOCK' ? setSigning(true) : void perform('import')}>Import</Button>
     </Space>}
+    {signing && <OpeningStockSignatures busy={busy} onCancel={() => setSigning(false)} onSubmit={async (authorization) => {
+      await perform('import', authorization);
+      setSigning(false);
+    }} />}
     {error && <Alert type="error" message={error} />}
     {success && <Alert type="success" message={success} />}
     {check?.checkId && <Alert type="success" message={`Dry run passed for ${check.rowCount} rows. Ready to import.`} />}
@@ -96,4 +108,38 @@ function ImportForm({ selected, refresh }: { selected: ImportOption; refresh(): 
       { title: 'Excel row', dataIndex: 'row' }, { title: 'Code', dataIndex: 'code' }, { title: 'Problem', dataIndex: 'message' },
     ]} />}
   </Space>;
+}
+
+type SignerFields = Omit<WitnessSignRequest, 'meaning'>;
+type OpeningSigners = { finance: SignerFields; qc?: SignerFields; qa?: SignerFields };
+
+function OpeningStockSignatures({ busy, onCancel, onSubmit }: {
+  busy: boolean; onCancel(): void; onSubmit(input: OpeningStockAuthorization): Promise<void>;
+}) {
+  const [form] = Form.useForm<OpeningSigners>();
+  const [qc, setQc] = useState(false);
+  const [qa, setQa] = useState(false);
+  const sign = (fields: SignerFields): WitnessSignRequest => ({ ...fields, meaning: 'APPROVED' });
+  return <Modal open title="Authorize opening stock" okText="Sign and import" onCancel={busy ? undefined : onCancel}
+    confirmLoading={busy} onOk={() => form.submit()} maskClosable={false}>
+    <Form form={form} layout="vertical" onFinish={(values) => void onSubmit({ finance: sign(values.finance),
+      qc: qc && values.qc ? sign(values.qc) : undefined, qa: qa && values.qa ? sign(values.qa) : undefined })}>
+      <OpeningSigner role="finance" label="Finance Manager" />
+      <Space wrap>
+        <Checkbox checked={qc} onChange={(event) => setQc(event.target.checked)}>QC approval for APPROVED lots</Checkbox>
+        <Checkbox checked={qa} onChange={(event) => setQa(event.target.checked)}>QA approval for HOLD or RELEASED lots</Checkbox>
+      </Space>
+      {qc && <OpeningSigner role="qc" label="QC Manager" />}
+      {qa && <OpeningSigner role="qa" label="QA Manager" />}
+    </Form>
+  </Modal>;
+}
+
+function OpeningSigner({ role, label }: { role: keyof OpeningSigners; label: string }) {
+  return <fieldset style={{ border: 0, padding: 0, marginTop: 12 }}>
+    <legend>{label} · APPROVED</legend>
+    <Form.Item name={[role, 'username']} label="Username" rules={[{ required: true }]}><Input autoComplete="off" /></Form.Item>
+    <Form.Item name={[role, 'password']} label="Password" rules={[{ required: true }]}><Input.Password autoComplete="off" /></Form.Item>
+    <Form.Item name={[role, 'reason']} label="Reason" rules={[{ required: true, min: 3, max: 500 }]}><Input.TextArea rows={2} /></Form.Item>
+  </fieldset>;
 }

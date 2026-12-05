@@ -80,6 +80,11 @@ export async function insertInvoice(tx: Tx, v: InvoiceHeaderValues): Promise<str
   return row.id;
 }
 
+export async function insertOpeningInvoice(tx: Tx, doc: typeof vendorInvoices.$inferInsert) {
+  const [row] = await tx.insert(vendorInvoices).values(doc).returning({ id: vendorInvoices.id });
+  return row!.id;
+}
+
 export async function updateInvoice(tx: Tx, id: string, v: Partial<InvoiceHeaderValues>): Promise<void> {
   await tx.update(vendorInvoices).set(v).where(eq(vendorInvoices.id, id));
 }

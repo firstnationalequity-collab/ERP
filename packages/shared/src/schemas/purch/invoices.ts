@@ -120,6 +120,8 @@ export interface VendorInvoiceLineDto {
 export interface VendorInvoiceDto {
   id: string;
   docNo: string;
+  origin: 'NATIVE' | 'OPENING';
+  legacyOriginalPkr: string | null;
   invoiceType: VendorInvoiceType;
   vendorId: string;
   vendorCode: string;

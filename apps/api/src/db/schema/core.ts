@@ -21,13 +21,14 @@ export const core = pgSchema('core');
 
 export const dataImportChecks = core.table('data_import_checks', {
   id: identityId(), companyId: companyId(), kind: text('kind').notNull(),
-  sha256: text('sha256').notNull(), rowCount: integer('row_count').notNull(), ...auditColumns(),
+  sha256: text('sha256').notNull(), rowCount: integer('row_count').notNull(), openingDate: date('opening_date', { mode: 'string' }), ...auditColumns(),
 });
 
 export const dataImportRuns = core.table('data_import_runs', {
   id: identityId(), companyId: companyId(), checkId: bigintString('check_id').notNull(),
   kind: text('kind').notNull(), fileName: text('file_name').notNull(), sha256: text('sha256').notNull(),
-  rowCount: integer('row_count').notNull(), ...auditColumns(),
+  rowCount: integer('row_count').notNull(), openingDate: date('opening_date', { mode: 'string' }),
+  openingTxid: bigintString('opening_txid'), ...auditColumns(),
 });
 
 export const companies = core.table('companies', {

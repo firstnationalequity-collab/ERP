@@ -25,6 +25,7 @@ const resources: Record<Resource, { title: string; manage: PermissionKey; revers
 interface Document {
   id: string; docNo: string; kind: ArKind; customerName: string; status: ArStatus;
   docDate: string; dueDate: string | null; total: string; fileName: string | null;
+  origin: 'NATIVE' | 'OPENING'; legacyInvoiceNo: string | null; legacyOriginalPkr: string | null;
 }
 interface InvoiceLine {
   id: string; product: string; qty: string; net: string; tax: string;
@@ -89,7 +90,7 @@ function CreditForm({ save, busy }: { save: (prepare: () => CreateArCredit) => P
       : { kind: row.kind, invoiceLineId: row.invoiceLineId, amount: row.value }),
   }))}>
     <Form.Item label="Posted invoice"><Select aria-label="Posted invoice" value={invoice} showSearch filterOption={false} onSearch={(value) => setSearch(value.slice(0, 80))} loading={invoices.isFetching}
-      options={invoices.data?.filter((row) => row.status === 'POSTED').map((row) => ({ value: row.id, label: `${row.docNo} · ${row.customerName}` }))}
+      options={invoices.data?.filter((row) => row.status === 'POSTED' && row.origin !== 'OPENING').map((row) => ({ value: row.id, label: `${row.docNo} · ${row.customerName}` }))}
       onChange={(id: string) => { setInvoice(id); setRows([newCredit(0)]); }} /></Form.Item>
     <DateInput date={date} setDate={setDate} />
     {(invoices.isError || detail.isError) && <Alert type="error" message={errorText(invoices.error ?? detail.error)} />}
@@ -173,6 +174,7 @@ function ReceiptForm({ save, busy }: { save: (prepare: () => CreateArReceipt) =>
 
 function DocumentDetails({ data }: { data: Detail }) {
   return <>
+    {data.origin === 'OPENING' && <Typography.Paragraph>Opening balance · Legacy invoice {data.legacyInvoiceNo} · Original {formatPKR(data.legacyOriginalPkr)}</Typography.Paragraph>}
     <Typography.Paragraph>{data.customerName} · {formatDate(data.docDate)} · {formatPKR(data.total)} · <StatusTag status={data.status} /></Typography.Paragraph>
     {data.dueDate && <Typography.Paragraph>Due {formatDate(data.dueDate)}{data.open !== null && ` · Open ${formatPKR(data.open)}`}</Typography.Paragraph>}
     {data.reason && <Typography.Paragraph>{data.reason}</Typography.Paragraph>}
@@ -187,7 +189,7 @@ function DocumentDetails({ data }: { data: Detail }) {
     ]} />}
     {data.allocations.length > 0 && <Table<Detail['allocations'][number]> size="small" rowKey="id" dataSource={data.allocations}
       columns={[{ title: 'Invoice', render: (_, row) => <AllocationInvoice id={row.invoiceId} /> }, { title: 'Allocation', render: (_, row) => formatPKR(row.amount) }]} />}
-    {['POSTED', 'REVERSED'].includes(data.status) && <FinancialImpact sourceType={data.kind} sourceId={data.id} />}
+    {['POSTED', 'REVERSED'].includes(data.status) && <FinancialImpact sourceType={data.origin === 'OPENING' ? 'OPENING_AR' : data.kind} sourceId={data.id} />}
   </>;
 }
 
@@ -256,7 +258,7 @@ export function ArDocumentsPage({ resource }: { resource: Resource }) {
       {detail.isError && <Alert type="error" message={errorText(detail.error)} />}
       {row && <>
         <DocumentDetails data={row} />
-        {resource !== 'customer-receipts' && (row.status === 'POSTED' || row.status === 'REVERSED') && (
+        {resource !== 'customer-receipts' && row.origin !== 'OPENING' && (row.status === 'POSTED' || row.status === 'REVERSED') && (
           <Space wrap style={{ marginBlock: 12 }}>
             <Typography.Text strong>FBR</Typography.Text>
             {row.fbr ? <>

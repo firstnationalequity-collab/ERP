@@ -31,11 +31,11 @@ export async function vendorLedger(auth: AuthContext, vendorId: string, query: V
   const { opening, lines } = await vendorSubledger(db, auth.companyId, 'ACCOUNTS_PAYABLE', vendorId, { from: query.from, to: query.to });
   const ids = (type: string) => lines.flatMap((l) => (l.sourceType === type && l.sourceId ? [l.sourceId] : []));
   const [invoices, payments, notes] = await Promise.all([
-    repo.docNos(db, 'invoice', ids(INVOICE_DOC_TYPE)),
+    repo.docNos(db, 'invoice', [...ids(INVOICE_DOC_TYPE), ...ids('OPENING_AP')]),
     repo.docNos(db, 'payment', ids(PAYMENT_DOC_TYPE)),
     repo.docNos(db, 'debit_note', ids(DEBIT_NOTE_DOC_TYPE)),
   ]);
-  const docs: Record<string, typeof invoices> = { [INVOICE_DOC_TYPE]: invoices, [PAYMENT_DOC_TYPE]: payments, [DEBIT_NOTE_DOC_TYPE]: notes };
+  const docs: Record<string, typeof invoices> = { [INVOICE_DOC_TYPE]: invoices, OPENING_AP: invoices, [PAYMENT_DOC_TYPE]: payments, [DEBIT_NOTE_DOC_TYPE]: notes };
   let balance = D(opening).neg(); // owed = credit − debit
   return {
     vendorId,

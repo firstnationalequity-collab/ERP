@@ -124,7 +124,7 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.InvoiceRow[]):
     await Promise.all(
       rows
         .filter((r) => r.status === 'POSTED' || r.status === 'REVERSED')
-        .map(async (r) => [r.id, await journalsOfSource(q, companyId, INVOICE_DOC_TYPE, r.id)] as const),
+        .map(async (r) => [r.id, await journalsOfSource(q, companyId, r.origin === 'OPENING' ? 'OPENING_AP' : INVOICE_DOC_TYPE, r.id)] as const),
     ),
   );
   const original = (js: SourceJournal[] | undefined) => js?.find((j) => j.reversalOf === null)?.docNo ?? null;
@@ -136,6 +136,8 @@ async function toDtos(q: Queryable, companyId: string, rows: repo.InvoiceRow[]):
     return {
       id: r.id,
       docNo: r.docNo,
+      origin: r.origin,
+      legacyOriginalPkr: r.legacyOriginalPkr,
       invoiceType: r.invoiceType,
       vendorId: r.vendorId,
       vendorCode: v?.code ?? '',
@@ -796,7 +798,8 @@ export async function reverseVendorInvoice(auth: AuthContext, id: string, input:
     if (on.debitNotes.length) {
       throw new AppError('IN_USE', `${row.docNo} has debit note ${on.debitNotes.join(', ')}; reverse the debit note first`, { debitNotes: on.debitNotes });
     }
-    const entry = (await journalsOfSource(tx, auth.companyId, INVOICE_DOC_TYPE, id)).find((j) => j.status === 'POSTED' && j.reversalOf === null);
+    const source = row.origin === 'OPENING' ? 'OPENING_AP' : INVOICE_DOC_TYPE;
+    const entry = (await journalsOfSource(tx, auth.companyId, source, id)).find((j) => j.status === 'POSTED' && j.reversalOf === null);
     if (!entry) throw new AppError('VALIDATION_FAILED', `${row.docNo} has no posted journal to reverse`);
     const date = companyToday();
     await reverseJournal(tx, auth, { entryId: entry.id, date, reason: `${row.docNo} reversed: ${reason}` });

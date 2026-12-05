@@ -32,7 +32,7 @@ function contact(kind: 'customers' | 'vendors'): ImportSpec {
   };
 }
 
-export const masterImports: Record<DataImportKind, ImportSpec> = {
+export const masterImports: Record<Exclude<DataImportKind, `OPENING_${string}`>, ImportSpec> = {
   ITEMS: {
     columns: columns('code name type categoryId baseUomId taxCodeId minStockQty shelfLifeDays shelfLifeMonths retestDays isControlled storageZone qcRequired isPrinted minTemperature maxTemperature minHumidity maxHumidity'),
     example: { code: 'EXAMPLE-ITEM', name: 'Example packaging', type: 'PM', categoryId: '1', baseUomId: '1', storageZone: 'AMBIENT', qcRequired: true },

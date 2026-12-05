@@ -37,6 +37,12 @@ export async function insertLot(tx: Tx, v: typeof lots.$inferInsert): Promise<Lo
   return row;
 }
 
+export async function lotNumberExists(q: Queryable, companyId: string, itemId: string, lotNo: string) {
+  const [row] = await q.select({ id: lots.id }).from(lots)
+    .where(and(eq(lots.companyId, companyId), eq(lots.itemId, itemId), eq(lots.lotNo, lotNo))).limit(1);
+  return Boolean(row);
+}
+
 export async function findLot(q: Queryable, companyId: string, id: string): Promise<LotRow | undefined> {
   const [row] = await q.select().from(lots).where(and(eq(lots.companyId, companyId), eq(lots.id, id)));
   return row;

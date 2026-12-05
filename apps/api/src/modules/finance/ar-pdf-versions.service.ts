@@ -48,7 +48,7 @@ export async function ensureCurrentPdf(companyId: string, documentId: string, re
   const actor = requestedBy ?? systemActor(companyId);
   return withTransaction(txContext(actor), async (tx) => {
     const doc = await ar.document(tx, companyId, documentId, true);
-    if (!doc || !['POSTED', 'REVERSED'].includes(doc.status) || doc.kind === 'CUSTOMER_RECEIPT') return;
+    if (!doc || doc.origin === 'OPENING' || !['POSTED', 'REVERSED'].includes(doc.status) || doc.kind === 'CUSTOMER_RECEIPT') return;
     const [previous] = await repo.pdfVersions(tx, companyId, documentId);
     const submitted = await repo.forDocument(tx, companyId, documentId);
     const number = submitted?.fbrInvoiceNo ?? null;
@@ -77,7 +77,7 @@ export async function pdfManifest(auth: AuthContext, id: string): Promise<ArPdfV
 
 export async function downloadArPdf(auth: AuthContext, id: string, kinds: readonly ArKind[], versionId?: string) {
   const doc = await ar.document(db, auth.companyId, id);
-  if (!doc || !kinds.includes(doc.kind) || !['POSTED', 'REVERSED'].includes(doc.status)) {
+  if (!doc || doc.origin === 'OPENING' || !kinds.includes(doc.kind) || !['POSTED', 'REVERSED'].includes(doc.status)) {
     throw new AppError('NOT_FOUND', 'Post the document to issue its PDF');
   }
   const versions = await repo.pdfVersions(db, auth.companyId, id);

@@ -29,6 +29,8 @@ export const lots = inv.table('lots', {
   parentLotId: bigintString('parent_lot_id'),
   /** PRODUCTION_OUTPUT lots: set by the batch close; dispatch waits for it (owner 2026-11-18, Q8). */
   batchClosedAt: tstz('batch_closed_at'),
+  openingImportId: bigintString('opening_import_id'),
+  legacyEvidenceId: bigintString('legacy_evidence_id'),
   ...auditColumns(),
 });
 

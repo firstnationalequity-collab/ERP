@@ -6,6 +6,10 @@ import { runSeed } from '../db/seed/run';
 import { createTestUser, TEST_PASSWORD } from '../test/factories';
 import { db } from '../db/client';
 import { sql } from 'drizzle-orm';
+import { arCustomer, arGet, arPut, arPost, arProductFixture, arSign, assertArOk } from '../test/ar-delivery-fixtures';
+import { TEST_TODAY } from '../test/clock';
+import { withTransaction, systemContext } from '../db/client';
+import { glEqualsLedger } from '../test/gl-ledger';
 
 const app = createApp();
 const base = '/api/v1/core/data-import';
@@ -31,6 +35,24 @@ async function units(rows: unknown[][]) {
   sheet.addRows(rows);
   workbook.addWorksheet('Help').addRow(['Test']);
   return { fileName: 'units.xlsx', file: Buffer.from(await workbook.xlsx.writeBuffer()).toString('base64') };
+}
+
+async function openingInvoices(partyId: string, legacyNo: string, outstanding = '750.00') {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Data');
+  sheet.addRow(['partyId', 'legacyInvoiceNo', 'invoiceDate', 'dueDate', 'originalPkr', 'outstandingPkr']);
+  sheet.addRow([partyId, legacyNo, '2026-10-30', '2026-11-14', '1100.00', outstanding]);
+  return { fileName: 'opening-invoices.xlsx', file: Buffer.from(await workbook.xlsx.writeBuffer()).toString('base64') };
+}
+
+async function openingStock(itemId: string, locationId: string, status: string, evidenceId?: string) {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Data');
+  sheet.addRow(['itemId', 'locationId', 'lotNo', 'status', 'qty', 'unitCost', 'mfrBatchNo', 'manufacturer', 'mfgDate',
+    'expiryDate', 'retestDate', 'assayPct', 'waterPct', 'evidenceId', 'ownerCustomerId']);
+  sheet.addRow([itemId, locationId, `LEGACY-${status}`, status, '24', '10.25', 'OLD-BATCH-1', null, '2026-10-30', '2027-10-31', null,
+    null, null, evidenceId ?? null]);
+  return { fileName: 'opening-stock.xlsx', file: Buffer.from(await workbook.xlsx.writeBuffer()).toString('base64') };
 }
 const check = (body: object) => request(app).post(`${base}/UNITS/dry-run`).set('Authorization', auth()).send(body);
 const run = (body: object) => request(app).post(`${base}/UNITS/import`).set('Authorization', auth()).send(body);
@@ -104,4 +126,148 @@ it('checks file identity, logs a successful import, and refuses an identical wor
   })]));
   const admin = await request(app).post(`${base}/UNITS/dry-run`).set('Authorization', `Bearer ${adminToken}`).send(await units([['NOADMIN', 'Refused']]));
   expect(admin.status).toBe(403);
+});
+
+it('preserves a historical customer balance, posts only AR and equity, and settles it through a receipt', async () => {
+  const customerId = await arCustomer('1000');
+  const body = await openingInvoices(customerId, 'LEGACY-SI-1');
+  const path = '/core/data-import/OPENING_CUSTOMER_INVOICES';
+  expect((await arPost('fm', `${path}/dry-run`, body)).status).toBe(400);
+  const setting = await arPut('fm', '/core/settings/fin.opening_date', { value: TEST_TODAY, reason: 'Set verified go-live date' });
+  assertArOk(setting);
+  expect((await arPost('ar', `${path}/dry-run`, body)).status).toBe(403);
+  const invalid = await arPost('fm', `${path}/dry-run`, await openingInvoices(customerId, 'LEGACY-SI-2', '1200.00'));
+  expect(invalid.body).toMatchObject({ checkId: null, errors: [{ row: 2 }] });
+  const check = await arPost('fm', `${path}/dry-run`, body);
+  assertArOk(check);
+  expect(check.body).toMatchObject({ checkId: expect.any(String), errors: [] });
+  const imported = await arPost('fm', `${path}/import`, { ...body, checkId: check.body.checkId }, true);
+  assertArOk(imported, 201);
+  const { rows } = await db.execute<{ id: string; origin: string; legacy_original_pkr: string }>(sql`
+    SELECT id::text,origin,legacy_original_pkr::text FROM fin.ar_documents WHERE legacy_invoice_no='LEGACY-SI-1'`);
+  expect(rows).toMatchObject([{ origin: 'OPENING', legacy_original_pkr: '1100.00' }]);
+  const invoiceId = rows[0]!.id;
+  expect((await arGet('ar', `/fin/sales-invoices/${invoiceId}/pdf`)).status).toBe(404);
+  await expect(db.execute(sql`INSERT INTO fin.fbr_submissions (document_id,mode,connector,status)
+    VALUES (${invoiceId},'sandbox','PRAL','PENDING')`)).rejects.toThrow(/opening invoices have no ERP invoice PDF or FBR submission/i);
+  const postings = await db.execute(sql`
+    SELECT a.code,l.debit::text,l.credit::text FROM fin.journal_entries j JOIN fin.journal_lines l ON l.entry_id=j.id
+      JOIN fin.accounts a ON a.id=l.account_id WHERE j.event='OPENING_AR' AND j.source_id=${invoiceId} ORDER BY a.code`);
+  expect(postings.rows).toEqual([{ code: '1210', debit: '750.00', credit: '0.00' }, { code: '3900', debit: '0.00', credit: '750.00' }]);
+  const proposal = await arGet('ar', `/fin/receipt-proposal?customerId=${customerId}`);
+  expect(proposal.body).toMatchObject([{ id: invoiceId, dueDate: '2026-11-14', open: '750.00' }]);
+  const banks = await arGet('ar', '/fin/receipt-banks');
+  const receipt = await arPost('ar', '/fin/customer-receipts', {
+    customerId, bankAccountId: banks.body[0].id, bankReference: 'OPEN-001', date: TEST_TODAY,
+    amount: '750.00', whtAmount: '0.00', allocations: [{ invoiceId, amount: '750.00' }],
+  });
+  assertArOk(receipt, 201);
+  assertArOk(await arPost('ar', `/fin/customer-receipts/${receipt.body.id}/post`, {}, true));
+  const ageing = await arGet('fm', `/fin/ar-ageing?customerId=${customerId}`);
+  expect(ageing.body.rows).toEqual([]);
+  const signed = arSign('REVERSED');
+  const used = await arPost('fm', `/fin/sales-invoices/${invoiceId}/reverse`, signed, true);
+  expect(used.body.error.code).toBe('IN_USE');
+  const reversal = await arPost('fm', `/fin/customer-receipts/${receipt.body.id}/reverse`, signed, true);
+  assertArOk(reversal);
+  assertArOk(await arPost('fm', `/fin/sales-invoices/${invoiceId}/reverse`, signed, true));
+});
+
+it('refuses opening invoice edits and PDF issuance, and reverses an unused payable with a Finance e-signature', async () => {
+  const vendorId = await withTransaction(systemContext('Test opening vendor master'), async (tx) => {
+    const [vendor] = (await tx.execute<{ id: string }>(sql`INSERT INTO master.vendors(code,name,ntn, country, currency,status)
+      VALUES ('OPEN-LEGACY','Opening vendor','1234567','PK','PKR','ACTIVE') RETURNING id::text`)).rows;
+    await tx.execute(sql`INSERT INTO core.status_history(entity_table,entity_id,to_status,actor_id)
+      VALUES ('master.vendors',${vendor!.id},'ACTIVE',1)`);
+    return vendor!.id;
+  });
+  const body = await openingInvoices(vendorId, 'LEGACY-VI-1');
+  const path = '/core/data-import/OPENING_VENDOR_INVOICES';
+  const check = await arPost('fm', `${path}/dry-run`, body);
+  assertArOk(check);
+  expect(check.body).toMatchObject({ checkId: expect.any(String), errors: [] });
+  assertArOk(await arPost('fm', `${path}/import`, { ...body, checkId: check.body.checkId }, true), 201);
+  const { rows } = await db.execute<{ id: string; origin: string; legacy_original_pkr: string }>(sql`
+    SELECT id::text,origin,legacy_original_pkr::text FROM purch.vendor_invoices WHERE vendor_invoice_no='LEGACY-VI-1'`);
+  expect(rows).toMatchObject([{ origin: 'OPENING', legacy_original_pkr: '1100.00' }]);
+  const id = rows[0]!.id;
+  const postings = await db.execute(sql`
+    SELECT a.code,l.debit::text,l.credit::text FROM fin.journal_entries j JOIN fin.journal_lines l ON l.entry_id=j.id
+      JOIN fin.accounts a ON a.id=l.account_id WHERE j.event='OPENING_AP' AND j.source_id=${id} ORDER BY a.code`);
+  expect(postings.rows).toEqual([{ code: '2110', debit: '0.00', credit: '750.00' }, { code: '3900', debit: '750.00', credit: '0.00' }]);
+  await expect(db.execute(sql`UPDATE purch.vendor_invoices SET legacy_original_pkr=750 WHERE id=${id}`)).rejects.toThrow(/RECORD_LOCKED/);
+  const open = await arGet('fm', `/purch/vendors/${vendorId}/open-invoices`);
+  assertArOk(open);
+  expect(open.body.invoices ?? open.body).toEqual(expect.arrayContaining([expect.objectContaining({ dueDate: '2026-11-14' })]));
+  const ageing = await arGet('fm', `/purch/ap-ageing?vendorId=${vendorId}`);
+  assertArOk(ageing);
+  expect(ageing.body.totals.total).toBe('750.00');
+  const ledger = await arGet('fm', `/purch/vendors/${vendorId}/ledger`);
+  assertArOk(ledger);
+  expect(ledger.body).toMatchObject({ closing: '750.00', lines: [{ sourceType: 'OPENING_AP', sourceId: id, credit: '750.00' }] });
+  await createTestUser({ username: 'opening_ap', roleCodes: ['AP_OFFICER'] });
+  const login = await request(app).post('/api/v1/core/auth/login').send({ username: 'opening_ap', password: TEST_PASSWORD });
+  assertArOk(login);
+  const ap = `Bearer ${login.body.accessToken as string}`;
+  const allocated = await request(app).post('/api/v1/purch/vendor-payments').set('Authorization', ap)
+    .send({ vendorId, paymentDate: TEST_TODAY, allocations: [{ invoiceId: id, amount: '750' }] });
+  assertArOk(allocated, 201);
+  expect((await arPost('fm', `/purch/vendor-invoices/${id}/reverse`, arSign('REVERSED'), true)).body.error.code).toBe('IN_USE');
+  assertArOk(await request(app).post(`/api/v1/purch/vendor-payments/${allocated.body.id}/cancel`).set('Authorization', ap)
+    .set('Idempotency-Key', 'cancel-opening-payment').send({ reason: 'Cancel the opening payment test draft' }));
+  const reversed = await arPost('fm', `/purch/vendor-invoices/${id}/reverse`, arSign('REVERSED'), true);
+  assertArOk(reversed);
+  expect(reversed.body.status).toBe('REVERSED');
+  expect((await db.execute(sql`SELECT id FROM fin.journal_entries WHERE source_type='OPENING_AP' AND source_id=${id}
+    AND reversal_of IS NOT NULL AND status='POSTED'`)).rows).toHaveLength(1);
+});
+
+it('reconciles opening stock to GL and refuses legacy release without evidence or independent QA', async () => {
+  const fixture = await arProductFixture({ price: '10', taxRate: '18' });
+  const baseStock = `${base}/OPENING_STOCK`;
+  const finance = { username: 'ar_flow_fm', password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Reviewed opening values' };
+  const admin = `Bearer ${adminToken}`;
+  const checkStock = (body: object) => request(app).post(`${baseStock}/dry-run`).set('Authorization', auth()).send(body);
+  const commit = (body: object, key: string) => request(app).post(`${baseStock}/import`).set('Authorization', auth())
+    .set('Idempotency-Key', key).send(body);
+  const quarantine = await openingStock(fixture.itemId, fixture.ready, 'QUARANTINE');
+  const preview = await checkStock(quarantine);
+  expect(preview.body).toMatchObject({ checkId: expect.any(String), errors: [] });
+  expect((await commit({ ...quarantine, checkId: preview.body.checkId }, 'stock-no-finance')).body.error.code).toBe('WITNESS_REQUIRED');
+  assertArOk(await commit({ ...quarantine, checkId: preview.body.checkId, authorization: { finance } }, 'stock-valid-finance'), 201);
+  const missing = await checkStock(await openingStock(fixture.itemId, fixture.ready, 'RELEASED'));
+  expect(missing.body).toMatchObject({ checkId: null, errors: [{ row: 2 }] });
+  const evidence = await request(app).post('/api/v1/core/attachments/core.companies/1').set('Authorization', admin)
+    .set('Content-Type', 'application/pdf').set('X-File-Name', 'legacy-batch.pdf').send(Buffer.from('%PDF-1.4\nlegacy test record'));
+  assertArOk(evidence, 201);
+  const released = await openingStock(fixture.itemId, fixture.ready, 'RELEASED', String(evidence.body.id));
+  const releaseCheck = await checkStock(released);
+  expect(releaseCheck.body).toMatchObject({ checkId: expect.any(String), errors: [] });
+  const unsigned = await commit({ ...released, checkId: releaseCheck.body.checkId, authorization: { finance } }, 'stock-release-unsigned');
+  expect(unsigned.body.error.details.errors).toMatchObject([{ row: 2, code: 'WITNESS_REQUIRED' }]);
+  await createTestUser({ username: 'opening_quality', roleCodes: ['QA_MANAGER'] });
+  const qa = { ...finance, username: 'opening_quality', reason: 'Verified legacy closure and release' };
+  assertArOk(await commit({ ...released, checkId: releaseCheck.body.checkId, authorization: { finance, qa } }, 'stock-release-signed'), 201);
+  expect((await db.execute(sql`SELECT status,legacy_evidence_id::text FROM inv.lots WHERE lot_no='LEGACY-RELEASED'`)).rows)
+    .toEqual([{ status: 'RELEASED', legacy_evidence_id: String(evidence.body.id) }]);
+  await glEqualsLedger();
+});
+
+it('refuses opening import once the configured go-live period is closed', async () => {
+  const customerId = await arCustomer('5000');
+  const body = await openingInvoices(customerId, 'LEGACY-CLOSED');
+  const path = '/core/data-import/OPENING_CUSTOMER_INVOICES';
+  const ready = await arPost('fm', `${path}/dry-run`, body);
+  assertArOk(ready);
+  const periods = await arGet('fm', '/core/fiscal-periods');
+  assertArOk(periods);
+  const periodsThroughGoLive = (periods.body as { id: string; startDate: string; endDate: string }[]).filter((p) => p.startDate <= TEST_TODAY)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  for (const period of periodsThroughGoLive) {
+    assertArOk(await arPost('fm', `/core/fiscal-periods/${period.id}/close`, { reason: 'Closed test fiscal period' }));
+  }
+  const check = await arPost('fm', `${path}/dry-run`, body);
+  expect(check.body.error.code).toBe('PERIOD_CLOSED');
+  const post = await arPost('fm', `${path}/import`, { ...body, checkId: ready.body.checkId }, true);
+  expect(post.body.error.code).toBe('PERIOD_CLOSED');
 });
