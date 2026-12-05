@@ -1,6 +1,6 @@
 // Sidebar entries and the permissions that show them (architecture §8: "the menu shows only what the
 // user's permissions allow"). Pure data + one function, so it can be tested without a browser.
-import { settingPermissions, type PermissionKey } from '@albert/shared';
+import { importPermissions, settingPermissions, type PermissionKey } from '@albert/shared';
 
 export interface MenuEntry {
   key: string;
@@ -90,6 +90,7 @@ export const MENU: MenuEntry[] = [
   { key: 'approval-rules', label: 'Approval rules', path: '/admin/approval-rules', group: 'Administration', anyOf: ['core.settings.manage'] },
   { key: 'number-series', label: 'Number series', path: '/admin/number-series', group: 'Administration', anyOf: ['core.settings.manage'] },
   { key: 'settings', label: 'Settings', path: '/admin/settings', group: 'Administration', anyOf: settingPermissions },
+  { key: 'data-import', label: 'Data import', path: '/admin/data-import', group: 'Administration', anyOf: importPermissions },
 ];
 
 /** The menu entry a location belongs to: the longest entry path that prefixes it (for highlighting). */

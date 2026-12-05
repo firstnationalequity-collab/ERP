@@ -52,3 +52,4 @@ export * from './schemas/prod/bmrs';
 export * from './schemas/qa/deviations';
 export * from './schemas/qa/release';
 export * from './schemas/inv/adjustments';
+export * from './schemas/core/data-import';

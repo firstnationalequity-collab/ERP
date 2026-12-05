@@ -15,6 +15,7 @@ describe('permission-driven sidebar', () => {
       'approval-rules',
       'number-series',
       'settings',
+      'data-import',
     ]);
   });
 

@@ -12,6 +12,7 @@ import { accessRouter } from './core/access/access.routes';
 import { settingsRouter } from './core/settings/settings.routes';
 import { approvalsRouter } from './core/approvals/approvals.routes';
 import { attachmentsRouter } from './core/attachments/attachments.routes';
+import { dataImportRouter } from './core/data-import/data-import.routes';
 import { auditRouter } from './core/audit/audit.routes';
 import { mastersRouter } from './modules/masters/masters.routes';
 import { financeRouter } from './modules/finance/finance.routes';
@@ -51,6 +52,7 @@ export function createApp(opts: AppOptions = {}): express.Express {
 
   // Public auth endpoints (login/refresh/logout) and the password-change path.
   api.use('/core/auth', authRouter);
+  api.use('/core/data-import', authenticate, requireCurrentPassword, dataImportRouter);
   // Every other router is mounted behind authenticate + requireCurrentPassword; each route checks its permission.
   api.use('/core', authenticate, requireCurrentPassword, accessRouter, settingsRouter, approvalsRouter, attachmentsRouter, auditRouter);
   api.use('/master', authenticate, requireCurrentPassword, mastersRouter);

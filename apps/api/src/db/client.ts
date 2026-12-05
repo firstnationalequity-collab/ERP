@@ -54,6 +54,11 @@ export async function withTransaction<T>(ctx: TxContext, work: (tx: Tx) => Promi
   });
 }
 
+/** Compose business services without opening an independent transaction. The caller owns the audit context. */
+export function inTransaction<T>(tx: Tx | undefined, ctx: TxContext, work: (tx: Tx) => Promise<T>): Promise<T> {
+  return tx ? work(tx) : withTransaction(ctx, work);
+}
+
 /**
  * Change the acting user inside a running transaction. Used by login: the transaction starts as SYSTEM
  * (the caller is not yet known) and switches to the user once the password has been verified.

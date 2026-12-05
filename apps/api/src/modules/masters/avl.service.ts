@@ -112,7 +112,11 @@ export async function getSource(auth: AuthContext, id: string): Promise<Approved
 // ---------------------------------------------------------------- proposing and blocking
 
 export async function proposeSource(auth: AuthContext, input: CreateApprovedSourceRequest): Promise<ApprovedSourceDto> {
-  const id = await withTransaction(txContext(auth), async (tx) => {
+  const id = await withTransaction(txContext(auth), (tx) => proposeSourceInTransaction(tx, auth, input));
+  return getSource(auth, id);
+}
+
+export async function proposeSourceInTransaction(tx: Tx, auth: AuthContext, input: CreateApprovedSourceRequest): Promise<string> {
     const vendor = found(await repo.findVendor(tx, auth.companyId, input.vendorId), 'Vendor');
     if (vendor.status === 'INACTIVE') throw new AppError('VALIDATION_FAILED', 'The vendor is inactive', { field: 'vendorId' });
     const item = found(await repo.findItem(tx, auth.companyId, input.itemId), 'Item');
@@ -132,8 +136,6 @@ export async function proposeSource(auth: AuthContext, input: CreateApprovedSour
       value: { measure: 'NONE' },
     });
     return source.id;
-  });
-  return getSource(auth, id);
 }
 
 export async function blockSource(auth: AuthContext, id: string, input: BlockSourceRequest, meta: RequestMeta): Promise<ApprovedSourceDto> {

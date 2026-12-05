@@ -19,6 +19,17 @@ import { auditColumns, bigintString, companyId, identityId, tstz } from './colum
 
 export const core = pgSchema('core');
 
+export const dataImportChecks = core.table('data_import_checks', {
+  id: identityId(), companyId: companyId(), kind: text('kind').notNull(),
+  sha256: text('sha256').notNull(), rowCount: integer('row_count').notNull(), ...auditColumns(),
+});
+
+export const dataImportRuns = core.table('data_import_runs', {
+  id: identityId(), companyId: companyId(), checkId: bigintString('check_id').notNull(),
+  kind: text('kind').notNull(), fileName: text('file_name').notNull(), sha256: text('sha256').notNull(),
+  rowCount: integer('row_count').notNull(), ...auditColumns(),
+});
+
 export const companies = core.table('companies', {
   id: identityId(),
   code: text('code').notNull(),

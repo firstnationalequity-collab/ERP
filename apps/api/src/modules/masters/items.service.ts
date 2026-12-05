@@ -27,7 +27,7 @@ import {
   type PermissionKey,
   type UpdateItemRequest,
 } from '@albert/shared';
-import { db, withTransaction, type Tx } from '../../db/client';
+import { db, inTransaction, withTransaction, type Tx } from '../../db/client';
 import { items } from '../../db/schema/masters';
 import { AppError } from '../../core/errors';
 import { txContext, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
@@ -95,8 +95,8 @@ async function assertItemTaxCode(tx: Tx, companyId: string, taxCodeId: string): 
   if (tc.kind !== 'SALES_TAX') throw new AppError('VALIDATION_FAILED', "An item's tax code must be a sales tax code", { field: 'taxCodeId' });
 }
 
-export async function createItem(auth: AuthContext, input: CreateItemRequest): Promise<ItemDto> {
-  const row = await withTransaction(txContext(auth), async (tx) => {
+export async function createItem(auth: AuthContext, input: CreateItemRequest, transaction?: Tx): Promise<ItemDto> {
+  const row = await inTransaction(transaction, txContext(auth), async (tx) => {
     await assertReference(tx, 'master.item_categories', auth.companyId, input.categoryId, 'Item category');
     await assertReference(tx, 'master.uoms', auth.companyId, input.baseUomId, 'Base unit of measure');
     if (input.taxCodeId) await assertItemTaxCode(tx, auth.companyId, input.taxCodeId);
