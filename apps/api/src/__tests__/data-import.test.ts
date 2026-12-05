@@ -63,6 +63,17 @@ it('reports individual invalid rows without leaving master data or a successful 
   expect(await exists('BOX123')).toBe(false);
 });
 
+it('refuses formulas and invalid workbooks before a dry run can authorize an import', async () => {
+  const formula = await check(await units([['FORMULA', { formula: '1+1', result: 2 }]]));
+  expect(formula.status).toBe(200);
+  expect(formula.body).toMatchObject({ checkId: null, errors: [{ row: 2, code: 'VALIDATION_FAILED' }] });
+  expect(await exists('FORMULA')).toBe(false);
+
+  const invalid = await check({ fileName: 'invalid.xlsx', file: Buffer.from('Invalid workbook').toString('base64') });
+  expect(invalid.status).toBe(400);
+  expect(invalid.body).toMatchObject({ error: { code: 'VALIDATION_FAILED' } });
+});
+
 it('revalidates a successful dry run and rolls back earlier rows if a later row becomes invalid', async () => {
   const body = await units([['EARLY', 'Earlier row'], ['LATER', 'Later row']]);
   const preview = await check(body);
