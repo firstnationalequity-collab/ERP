@@ -9,3 +9,4 @@ export { ArReportsPage } from './ArReportsPage';
 export { FbrSubmissionsPage } from './FbrSubmissionsPage';
 export { FinanceReportsPage } from './FinanceReportsPage';
 export { BudgetsPage } from './BudgetsPage';
+export { BankReconciliationPage } from './BankReconciliationPage';

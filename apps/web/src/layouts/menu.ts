@@ -84,6 +84,7 @@ export const MENU: MenuEntry[] = [
   { key: 'cost-centers', label: 'Cost centres', path: '/fin/cost-centers', group: 'Finance', anyOf: ['fin.view', 'master.view'] },
   { key: 'exchange-rates', label: 'Exchange rates', path: '/fin/exchange-rates', group: 'Finance', anyOf: ['fin.view', 'purch.view'] },
   { key: 'cost-rates', label: 'Cost rates', path: '/fin/cost-rates', group: 'Finance', anyOf: ['fin.view', 'prod.view'] },
+  { key: 'bank-reconciliation', label: 'Bank reconciliation', path: '/fin/bank', group: 'Finance', anyOf: ['fin.view'] },
   { key: 'budgets', label: 'Requisition budgets', path: '/fin/budgets', group: 'Finance', anyOf: ['fin.view'] },
   { key: 'periods', label: 'Fiscal periods', path: '/fiscal-periods', group: 'Finance', anyOf: ['core.period.manage', 'core.period.close', 'fin.view'] },
   { key: 'audit', label: 'Audit trail', path: '/audit', group: 'Compliance', anyOf: ['core.audit.view'] },
