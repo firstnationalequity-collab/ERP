@@ -74,9 +74,6 @@ ALTER TABLE purch.vendor_invoices
     (origin='NATIVE' AND opening_import_id IS NULL AND legacy_original_pkr IS NULL)
     OR (origin='OPENING' AND invoice_type='CHARGES' AND opening_import_id IS NOT NULL AND currency='PKR'
       AND tax_amount=0 AND total_pkr > 0 AND legacy_original_pkr IS NOT NULL AND legacy_original_pkr >= total_pkr));
-DROP INDEX purch.vendor_invoices_vendor_no_uq;
-CREATE UNIQUE INDEX vendor_invoices_vendor_no_uq ON purch.vendor_invoices(company_id,vendor_id,upper(btrim(vendor_invoice_no)))
-  WHERE status<>'CANCELLED' AND (origin='NATIVE' OR status<>'REVERSED');
 
 -- An import row can only be introduced by the same request that created the audited run.
 CREATE FUNCTION core.opening_document_date(run_id BIGINT, company BIGINT, expected_kind TEXT) RETURNS DATE
