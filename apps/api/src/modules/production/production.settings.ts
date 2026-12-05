@@ -30,3 +30,16 @@ registerSetting({
   defaultValue: 0,
 });
 export const packagingTolerancePct = (q: Queryable, companyId: string) => getSetting<number>(q, companyId, PACKAGING_TOLERANCE_PCT);
+
+/**
+ * Planning (0107, PLN-03): a planned batch starts this many days before the FG it makes is first needed, and its
+ * materials are needed on that start day. Default 14 (agent default, PENDING OWNER).
+ */
+export const MRP_LEAD_DAYS = 'prod.mrp.lead_days';
+registerSetting({
+  key: MRP_LEAD_DAYS,
+  description: 'Planning: days a planned batch starts before its FG is first needed; its materials are needed that day (0–365)',
+  schema: z.number().int().min(0).max(365),
+  defaultValue: 14,
+});
+export const mrpLeadDays = (q: Queryable, companyId: string) => getSetting<number>(q, companyId, MRP_LEAD_DAYS);

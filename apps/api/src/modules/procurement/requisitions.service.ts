@@ -214,15 +214,33 @@ async function prepare(q: Queryable, auth: AuthContext, input: CreatePrRequest) 
 }
 
 export async function createPr(auth: AuthContext, input: CreatePrRequest): Promise<PrDto> {
-  const id = await withTransaction(txContext(auth, 'create purchase requisition'), async (tx) => {
-    const { header, lines } = await prepare(tx, auth, input);
-    const docNo = await nextDocNo(tx, 'PR', input.prDate);
-    const prId = await repo.insertPr(tx, { ...header, docNo });
-    await recordInitialStatus(tx, RequisitionMoves, { entityId: prId, to: 'DRAFT', actor: auth });
-    await repo.replacePrLines(tx, prId, lines);
-    return prId;
-  });
+  const id = await withTransaction(txContext(auth, 'create purchase requisition'), (tx) => createPrInTx(tx, auth, input));
   return getPr(auth, id);
+}
+
+/** A DRAFT requisition inside the caller's transaction (also used by planning, 0107); returns its id. */
+export async function createPrInTx(tx: Tx, auth: AuthContext, input: CreatePrRequest): Promise<string> {
+  const { header, lines } = await prepare(tx, auth, input);
+  const docNo = await nextDocNo(tx, 'PR', input.prDate);
+  const prId = await repo.insertPr(tx, { ...header, docNo });
+  await recordInitialStatus(tx, RequisitionMoves, { entityId: prId, to: 'DRAFT', actor: auth });
+  await repo.replacePrLines(tx, prId, lines);
+  return prId;
+}
+
+/** For planning (0107): per item, open purchase-order and open requisition quantities (base units). */
+export function planningSupply(q: Queryable, companyId: string, itemIds: string[]) {
+  return repo.planningSupply(q, companyId, [...new Set(itemIds)]);
+}
+
+/** For planning (0107): requisition numbers by id. */
+export async function requisitionDocNos(q: Queryable, companyId: string, ids: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const id of [...new Set(ids)]) {
+    const pr = await repo.findPr(q, companyId, id);
+    if (pr) out.set(id, pr.docNo);
+  }
+  return out;
 }
 
 export async function updatePr(auth: AuthContext, id: string, input: UpdatePrRequest): Promise<PrDto> {

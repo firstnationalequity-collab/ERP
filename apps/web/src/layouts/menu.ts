@@ -42,6 +42,7 @@ export const MENU: MenuEntry[] = [
   { key: 'ap-ageing', label: 'AP ageing', path: '/purch/ap-ageing', group: 'Procurement', anyOf: ['purch.view', 'fin.view'] },
   { key: 'stock-adjustments', label: 'Stock adjustments', path: '/inv/adjustments', group: 'Warehouse', anyOf: ['inv.stock.view'] },
   { key: 'cycle-counts', label: 'Cycle counts', path: '/inv/cycle-counts', group: 'Warehouse', anyOf: ['inv.stock.view'] },
+  { key: 'prod-planning', label: 'Planning (MRP)', path: '/prod/planning', group: 'Production', anyOf: ['prod.view'] },
   { key: 'prod-orders', label: 'Production orders', path: '/prod/orders', group: 'Production', anyOf: ['prod.view'] },
   { key: 'production-department-reports', label: 'Plan vs actual batches', path: '/reports/department?report=production-plan-actual', group: 'Production', anyOf: ['prod.view'] },
   { key: 'prod-extra-issues', label: 'Extra issuances', path: '/prod/extra-issues', group: 'Production', anyOf: ['prod.view', 'fin.costing.view'] },

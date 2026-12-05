@@ -92,7 +92,7 @@ const roles: RoleSeed[] = [
   {
     code: 'PLANNER',
     name: 'Planner',
-    keys: ['prod.view', 'sales.view', 'inv.stock.view', 'master.view', 'prod.order.manage'],
+    keys: ['prod.view', 'sales.view', 'inv.stock.view', 'master.view', 'prod.order.manage', 'prod.plan.manage', 'purch.pr.manage'],
   },
   {
     code: 'PRODUCTION_OPERATOR',

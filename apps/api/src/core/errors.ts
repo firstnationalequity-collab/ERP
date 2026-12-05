@@ -35,6 +35,8 @@ const statusFor: Partial<Record<ErrorCode, number>> = {
   COST_RATE_IN_FORCE: 409,
   INVENTORY_ACCOUNT_CHANGED: 409,
   RUN_OUT_OF_ORDER: 409,
+  PLAN_ALREADY_ACTIONED: 409,
+  RECONCILIATION_LOCKED: 409,
   /** A stored file no longer matches its recorded SHA-256: never serve it. */
   FILE_INTEGRITY_FAILED: 500,
   RATE_LIMITED: 429,

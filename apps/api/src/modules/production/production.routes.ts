@@ -21,6 +21,10 @@ import {
   SubmitBatchCloseRequest,
   UpdateProductionOrderRequest,
   VerifyIssueRequest,
+  ForecastQuery,
+  GeneratePlanRequest,
+  PlanRequisitionRequest,
+  SetForecastRequest,
 } from '@albert/shared';
 import { requireAnyPermission, requirePermission } from '../../core/rbac/require-permission';
 import { asyncHandler, authOf, requestMeta } from '../../core/auth/middleware';
@@ -33,6 +37,7 @@ import * as outputs from './outputs.service';
 import * as packaging from './packaging.service';
 import * as closes from './closes.service';
 import * as bmrs from './bmrs.service';
+import * as planning from './planning.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -42,6 +47,19 @@ const once = idempotent({ required: false });
 
 export const productionRouter = Router();
 const r = productionRouter;
+
+// ---------------------------------------------------------------- planning / MRP (PLN-01, 03, 04; 0107)
+// Read-only plans; the Planner (prod.plan.manage) keeps forecasts, generates plans and creates drafts from them.
+const PLANNING = requirePermission('prod.plan.manage');
+r.get('/forecasts', VIEW, asyncHandler(async (req, res) => { res.json(await planning.listForecasts(authOf(req), ForecastQuery.parse(req.query))); }));
+r.put('/forecasts', PLANNING, asyncHandler(async (req, res) => { res.json(await planning.setForecast(authOf(req), SetForecastRequest.parse(req.body))); }));
+r.get('/plans', VIEW, asyncHandler(async (req, res) => { res.json(await planning.listPlans(authOf(req))); }));
+r.get('/plans/:id', VIEW, asyncHandler(async (req, res) => { res.json(await planning.getPlan(authOf(req), idOf(req))); }));
+r.post('/plans', PLANNING, asyncHandler(async (req, res) => { res.status(201).json(await planning.generatePlan(authOf(req), GeneratePlanRequest.parse(req.body))); }));
+r.post('/plans/:id/requisition', PLANNING, once, asyncHandler(async (req, res) => {
+  res.json(await planning.createPlanRequisition(authOf(req), idOf(req), PlanRequisitionRequest.parse(req.body)));
+}));
+r.post('/plans/:id/production-orders', PLANNING, once, asyncHandler(async (req, res) => { res.json(await planning.createPlanOrders(authOf(req), idOf(req))); }));
 
 // ---------------------------------------------------------------- production orders (Planner, prod.order.manage)
 r.get('/orders', VIEW, asyncHandler(async (req, res) => { res.json(await orders.listProductionOrders(authOf(req), ProductionOrderListQuery.parse(req.query))); }));

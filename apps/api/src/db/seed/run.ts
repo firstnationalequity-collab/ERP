@@ -62,6 +62,8 @@ export const DEFAULT_SERIES = [
   { docType: 'LETTER_OF_CREDIT', name: 'Letter of credit', prefix: 'LOC', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   // Owner 2026-12-04 (FIN-06, 0091): fixed asset register numbers, e.g. FA-00001 (never reset).
   { docType: 'FIXED_ASSET', name: 'Fixed asset', prefix: 'FA', pattern: '{PREFIX}-{SEQ:5}', reset: 'NEVER' },
+  // PLN-03 (0107): material requirements plans, e.g. MRP-2627-00001 (format: agent default, PENDING OWNER).
+  { docType: 'MRP_PLAN', name: 'Material requirements plan', prefix: 'MRP', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
 ] as const;
 
 /**

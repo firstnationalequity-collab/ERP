@@ -74,6 +74,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `qc.lot.correct_dates` | action | Correct a wrong mfg / expiry / retest date of a material lot while QUARANTINE / UNDER_TEST (e-signature, reason, supplier CoA attached to the sample request) | new (M5 task 1, owner confirmed 2026-11-30; QC Manager only; 0043) |
 | `prod.view` | view | View production orders, stages, outputs | new |
 | `prod.order.manage` | action | Create, release, cancel production orders | existing |
+| `prod.plan.manage` | action | Planning / MRP: keep demand forecasts, generate plans, create DRAFT requisitions and PLANNED batches from a plan (PLN-01, 03, 04) | new (owner 2026-12-05, 0107; Planner) |
 | `prod.order.cancel_released` | action | Cancel a RELEASED batch with nothing issued, with a reason; frees its reservations | new (owner 2026-12-01; Production Manager only) |
 | `prod.stage.sign` | action | Execute and sign batch stages, record yield and resource hours | existing |
 | `prod.output.verify` | action | Verify a signed output/yield entry with e-signature (checker ≠ doer); creates the FG lot in QUARANTINE and posts FG_OUTPUT. QA-controlled (owner Q17, 2026-11-19) | new (owner 2026-11-18) |
@@ -148,7 +149,7 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 9 | Purchase Manager | `dash.department.view`, `purch.view`, `master.view`, `inv.stock.view` | `purch.pr.approve`, `purch.po.approve`, `purch.po.authorize_excess`, `master.vendor.approve`, `master.item.manage` |
 | 10 | Storekeeper | `inv.stock.view`, `purch.view`, `prod.view`, `fg.view`, `master.view` | `purch.grn.post`, `inv.movement.post`, `inv.label.print`, `fg.delivery.manage`, `fg.dispatch.post` |
 | 11 | Warehouse Manager | `dash.department.view`, `qa.trace.view`, `inv.stock.view`, `purch.view`, `prod.view`, `fg.view`, `master.view` | `purch.pr.approve`, `inv.adjustment.request`, `purch.grn.reverse`, `fg.gatepass.approve`, `fg.delivery.manage` (returns), `inv.lot.dispose`, `master.location.manage`, `master.item.manage` |
-| 12 | Planner | `prod.view`, `sales.view`, `inv.stock.view`, `master.view` | `prod.order.manage` |
+| 12 | Planner | `prod.view`, `sales.view`, `inv.stock.view`, `master.view` | `prod.order.manage`, `prod.plan.manage`, `purch.pr.manage` (requisitions from a plan; agent default 0107) |
 | 13 | Production Operator | `prod.view` | `prod.stage.sign` |
 | 14 | Production Supervisor | `prod.view`, `inv.stock.view` | `prod.stage.sign`, `prod.output.verify`, `prod.batch.close` |
 | 15 | Production Manager | `dash.department.view`, `prod.view`, `qa.view`, `inv.stock.view`, `master.view` | `purch.pr.approve`, `prod.batch.approve_close`, `prod.extra_issue.approve`, `prod.order.cancel_released`, `qa.deviation.manage`, `master.formula.manage`, `master.production_line.manage` |

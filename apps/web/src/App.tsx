@@ -83,6 +83,7 @@ const ApAgeingPage = page(purch, 'ApAgeingPage');
 const VendorLedgerPage = page(purch, 'VendorLedgerPage');
 const ProductionOrdersPage = page(prod, 'ProductionOrdersPage');
 const ExtraIssuesPage = page(prod, 'ExtraIssuesPage');
+const PlanningPage = page(prod, 'PlanningPage');
 const StockAdjustmentsPage = page(inv, 'StockAdjustmentsPage');
 const CycleCountsPage = page(inv, 'CycleCountsPage');
 const SpecsPage = page(qc, 'SpecsPage');
@@ -138,6 +139,7 @@ export function App() {
         <Route path="/sales/credit-hold" element={<RequirePermission anyOf={['sales.view']}><SalesOrdersPage key="hold" creditHold /></RequirePermission>} />
         <Route path="/prod/orders" element={<RequirePermission anyOf={['prod.view']}><ProductionOrdersPage /></RequirePermission>} />
         <Route path="/prod/extra-issues" element={<RequirePermission anyOf={['prod.view', 'fin.costing.view']}><ExtraIssuesPage /></RequirePermission>} />
+        <Route path="/prod/planning" element={<RequirePermission anyOf={['prod.view']}><PlanningPage /></RequirePermission>} />
         <Route path="/inv/adjustments" element={<RequirePermission anyOf={['inv.stock.view']}><StockAdjustmentsPage /></RequirePermission>} />
         <Route path="/inv/cycle-counts" element={<RequirePermission anyOf={['inv.stock.view']}><CycleCountsPage /></RequirePermission>} />
         <Route path="/sales/price-lookup" element={<RequirePermission anyOf={['master.view', 'sales.view']}><PriceLookupPage /></RequirePermission>} />

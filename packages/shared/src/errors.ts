@@ -225,6 +225,18 @@ export const ErrorCodes = [
   'PAYLOAD_TOO_LARGE',
   /** The request body is not valid JSON (400). */
   'MALFORMED_BODY',
+  /** Planning (0107): the plan was already turned into requisitions / production orders (409). */
+  'PLAN_ALREADY_ACTIONED',
+  /** Bank reconciliation (0108): the matched lines do not add up (statement = book) (422). */
+  'MATCH_AMOUNT_MISMATCH',
+  /** Bank reconciliation (0108): adjusted bank balance differs from adjusted book balance, or the statement does not add up (422). */
+  'RECONCILIATION_NOT_BALANCED',
+  /** Bank reconciliation (0108): the month is locked; its statement lines and matches never change (409). */
+  'RECONCILIATION_LOCKED',
+  /** Controlled substances (0109): the order or receipt exceeds the remaining annual quota (422). */
+  'CONTROLLED_QUOTA_EXCEEDED',
+  /** Controlled substances (0109): the controlled API has no quota for the year (422). */
+  'CONTROLLED_QUOTA_MISSING',
   'INTERNAL_ERROR',
 ] as const;
 export type ErrorCode = (typeof ErrorCodes)[number];

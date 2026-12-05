@@ -252,3 +252,30 @@ export async function requisitionBudget(q: Queryable, prId: string): Promise<Req
   return rows;
 }
 
+
+/**
+ * Planning supply (0107): per item, what is still to come on purchase orders in force (DRAFT, PENDING_APPROVAL,
+ * APPROVED, PARTIALLY_RECEIVED: ordered − received) and on requisitions not yet ordered (DRAFT, PENDING_APPROVAL,
+ * SUBMITTED: requested − already on a PO that is not cancelled). Base units.
+ */
+export async function planningSupply(q: Queryable, companyId: string, itemIds: string[]) {
+  if (!itemIds.length) return new Map<string, { openPo: string; openPr: string }>();
+  const ids = `{${itemIds.join(',')}}`;
+  const { rows } = await q.execute<{ itemId: string; openPo: string; openPr: string }>(sql`
+    WITH po AS (
+      SELECT l.item_id, sum(greatest(l.qty - l.received_qty, 0)) AS qty
+        FROM purch.po_lines l JOIN purch.purchase_orders p ON p.id = l.po_id
+       WHERE p.company_id = ${companyId} AND l.item_id = ANY(${ids}::bigint[])
+         AND p.status IN ('DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_RECEIVED')
+       GROUP BY l.item_id
+    ), pr AS (
+      SELECT l.item_id, sum(greatest(l.qty - purch.committed_pr_qty(l.id), 0)) AS qty
+        FROM purch.pr_lines l JOIN purch.purchase_requisitions r ON r.id = l.pr_id
+       WHERE r.company_id = ${companyId} AND l.item_id = ANY(${ids}::bigint[])
+         AND r.status IN ('DRAFT', 'PENDING_APPROVAL', 'SUBMITTED')
+       GROUP BY l.item_id
+    )
+    SELECT i.id::text AS "itemId", coalesce(po.qty, 0)::numeric(18,4)::text AS "openPo", coalesce(pr.qty, 0)::numeric(18,4)::text AS "openPr"
+      FROM unnest(${ids}::bigint[]) AS i(id) LEFT JOIN po ON po.item_id = i.id LEFT JOIN pr ON pr.item_id = i.id`);
+  return new Map(rows.map((r) => [r.itemId, { openPo: r.openPo, openPr: r.openPr }]));
+}
