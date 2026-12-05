@@ -359,6 +359,14 @@ export async function approversOf(q: Queryable, companyId: string, docTable: str
   return repo.approverIds(q, companyId, docTable, docId);
 }
 
+/** True when the user is an approver of the approval: holds the role of one of its steps or acted on one (PRC-04 budget figures). */
+export async function isApproverOf(q: Queryable, auth: AuthContext, approvalId: string): Promise<boolean> {
+  const approval = await repo.findApproval(q, auth.companyId, approvalId);
+  if (!approval) return false;
+  const [steps, myRoles] = await Promise.all([repo.stepsOf(q, approval.id), repo.activeRoleIdsOfUser(q, auth.userId)]);
+  return steps.some((s) => s.actedBy === auth.userId || myRoles.includes(s.roleId));
+}
+
 export async function getApproval(auth: AuthContext, approvalId: string): Promise<ApprovalDto> {
   const approval = await repo.findApproval(db, auth.companyId, approvalId);
   if (!approval) throw new AppError('NOT_FOUND', 'Approval not found');

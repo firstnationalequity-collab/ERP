@@ -237,3 +237,74 @@ export const batchRecords = prod.table('batch_records', {
   txId: bigintString('tx_id').notNull().default(sql`txid_current()`),
   ...auditColumns(),
 });
+
+// ---- 0107_mrp_planning.sql (owner 2026-12-05, PLN-01/03/04): forecasts and read-only plan snapshots.
+
+export const demandForecasts = prod.table('demand_forecasts', {
+  id: identityId(),
+  companyId: companyId(),
+  productId: bigintString('product_id').notNull(),
+  month: date('month', { mode: 'string' }).notNull(),
+  qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
+  notes: text('notes'),
+  ...auditColumns(),
+});
+
+export const mrpPlans = prod.table('mrp_plans', {
+  id: identityId(),
+  companyId: companyId(),
+  docNo: text('doc_no').notNull(),
+  planDate: date('plan_date', { mode: 'string' }).notNull(),
+  horizonFrom: date('horizon_from', { mode: 'string' }).notNull(),
+  horizonTo: date('horizon_to', { mode: 'string' }).notNull(),
+  leadDays: integer('lead_days').notNull(),
+  notes: text('notes'),
+  prId: bigintString('pr_id'),
+  ...auditColumns(),
+});
+
+export const mrpPlanProducts = prod.table('mrp_plan_products', {
+  id: identityId(),
+  companyId: companyId(),
+  planId: bigintString('plan_id').notNull(),
+  productId: bigintString('product_id').notNull(),
+  formulaId: bigintString('formula_id'),
+  orderDemand: numeric('order_demand', { precision: 18, scale: 4 }).notNull(),
+  forecastDemand: numeric('forecast_demand', { precision: 18, scale: 4 }).notNull(),
+  demand: numeric('demand', { precision: 18, scale: 4 }).notNull(),
+  releasedStock: numeric('released_stock', { precision: 18, scale: 4 }).notNull(),
+  pendingStock: numeric('pending_stock', { precision: 18, scale: 4 }).notNull(),
+  openBatches: numeric('open_batches', { precision: 18, scale: 4 }).notNull(),
+  netRequirement: numeric('net_requirement', { precision: 18, scale: 4 }).notNull(),
+  batchOutput: numeric('batch_output', { precision: 18, scale: 4 }),
+  plannedBatches: integer('planned_batches').notNull(),
+  neededBy: date('needed_by', { mode: 'string' }),
+  plannedDate: date('planned_date', { mode: 'string' }),
+  problem: text('problem'),
+  ...auditColumns(),
+});
+
+export const mrpPlanMaterials = prod.table('mrp_plan_materials', {
+  id: identityId(),
+  companyId: companyId(),
+  planId: bigintString('plan_id').notNull(),
+  itemId: bigintString('item_id').notNull(),
+  supplierCustomerId: bigintString('supplier_customer_id'),
+  grossQty: numeric('gross_qty', { precision: 18, scale: 4 }).notNull(),
+  approvedQty: numeric('approved_qty', { precision: 18, scale: 4 }).notNull(),
+  quarantineQty: numeric('quarantine_qty', { precision: 18, scale: 4 }).notNull(),
+  openPoQty: numeric('open_po_qty', { precision: 18, scale: 4 }).notNull(),
+  openPrQty: numeric('open_pr_qty', { precision: 18, scale: 4 }).notNull(),
+  customerStockQty: numeric('customer_stock_qty', { precision: 18, scale: 4 }).notNull(),
+  shortfallQty: numeric('shortfall_qty', { precision: 18, scale: 4 }).notNull(),
+  neededBy: date('needed_by', { mode: 'string' }),
+  ...auditColumns(),
+});
+
+export const mrpPlanOrders = prod.table('mrp_plan_orders', {
+  id: identityId(),
+  companyId: companyId(),
+  planProductId: bigintString('plan_product_id').notNull(),
+  productionOrderId: bigintString('production_order_id').notNull(),
+  ...auditColumns(),
+});

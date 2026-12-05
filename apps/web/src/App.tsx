@@ -64,6 +64,7 @@ const JournalsPage = page(fin, 'JournalsPage');
 const PostingRulesPage = page(fin, 'PostingRulesPage');
 const ExchangeRatesPage = page(fin, 'ExchangeRatesPage');
 const CostRatesPage = page(fin, 'CostRatesPage');
+const BudgetsPage = page(fin, 'BudgetsPage');
 const InventoryAccountsPage = page(fin, 'InventoryAccountsPage');
 const FixedAssetsPage = page(fin, 'FixedAssetsPage');
 const ArDocumentsPage = page(fin, 'ArDocumentsPage');
@@ -85,6 +86,7 @@ const ApAgeingPage = page(purch, 'ApAgeingPage');
 const VendorLedgerPage = page(purch, 'VendorLedgerPage');
 const ProductionOrdersPage = page(prod, 'ProductionOrdersPage');
 const ExtraIssuesPage = page(prod, 'ExtraIssuesPage');
+const PlanningPage = page(prod, 'PlanningPage');
 const StockAdjustmentsPage = page(inv, 'StockAdjustmentsPage');
 const CycleCountsPage = page(inv, 'CycleCountsPage');
 const SpecsPage = page(qc, 'SpecsPage');
@@ -140,6 +142,7 @@ export function App() {
         <Route path="/sales/credit-hold" element={<RequirePermission anyOf={['sales.view']}><SalesOrdersPage key="hold" creditHold /></RequirePermission>} />
         <Route path="/prod/orders" element={<RequirePermission anyOf={['prod.view']}><ProductionOrdersPage /></RequirePermission>} />
         <Route path="/prod/extra-issues" element={<RequirePermission anyOf={['prod.view', 'fin.costing.view']}><ExtraIssuesPage /></RequirePermission>} />
+        <Route path="/prod/planning" element={<RequirePermission anyOf={['prod.view']}><PlanningPage /></RequirePermission>} />
         <Route path="/inv/adjustments" element={<RequirePermission anyOf={['inv.stock.view']}><StockAdjustmentsPage /></RequirePermission>} />
         <Route path="/inv/cycle-counts" element={<RequirePermission anyOf={['inv.stock.view']}><CycleCountsPage /></RequirePermission>} />
         <Route path="/sales/price-lookup" element={<RequirePermission anyOf={['master.view', 'sales.view']}><PriceLookupPage /></RequirePermission>} />
@@ -189,6 +192,7 @@ export function App() {
         <Route path="/fin/inventory-accounts" element={<RequirePermission anyOf={['fin.view', 'fin.report.view']}><InventoryAccountsPage /></RequirePermission>} />
         <Route path="/fin/assets" element={<RequirePermission anyOf={['fin.view']}><FixedAssetsPage /></RequirePermission>} />
         <Route path="/fin/cost-rates" element={<RequirePermission anyOf={['fin.view', 'prod.view']}><CostRatesPage /></RequirePermission>} />
+        <Route path="/fin/budgets" element={<RequirePermission anyOf={['fin.view']}><BudgetsPage /></RequirePermission>} />
         <Route path="/fin/journals" element={<RequirePermission anyOf={['fin.view']}><JournalsPage /></RequirePermission>} />
         <Route path="/fin/accounts" element={<RequirePermission anyOf={['fin.view', 'master.view']}><AccountsPage /></RequirePermission>} />
         <Route path="/fin/posting-rules" element={<RequirePermission anyOf={['fin.view', 'master.view']}><PostingRulesPage /></RequirePermission>} />

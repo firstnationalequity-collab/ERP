@@ -23,7 +23,7 @@ describe('permission-driven sidebar', () => {
     expect(keys(['core.audit.view', 'fin.view', 'dash.ceo.view'])).toEqual([
       'home', 'vendor-invoices', 'vendor-payments', 'letters-of-credit', 'debit-notes', 'vendor-ledger', 'ap-ageing', // fin.view reads payables (M3 tasks 5, 5b)
       'sales-invoices', 'credit-notes', 'customer-receipts', 'fbr-submissions',
-      'journals', 'accounts', 'inventory-accounts', 'fixed-assets', 'posting-rules', 'cost-centers', 'exchange-rates', 'cost-rates', 'periods', 'audit',
+      'journals', 'accounts', 'inventory-accounts', 'fixed-assets', 'posting-rules', 'cost-centers', 'exchange-rates', 'cost-rates', 'budgets', 'periods', 'audit',
     ]);
   });
 

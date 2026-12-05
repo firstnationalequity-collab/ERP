@@ -64,6 +64,8 @@ export const DEFAULT_SERIES = [
   { docType: 'LETTER_OF_CREDIT', name: 'Letter of credit', prefix: 'LOC', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   // Owner 2026-12-04 (FIN-06, 0091): fixed asset register numbers, e.g. FA-00001 (never reset).
   { docType: 'FIXED_ASSET', name: 'Fixed asset', prefix: 'FA', pattern: '{PREFIX}-{SEQ:5}', reset: 'NEVER' },
+  // PLN-03 (0107): material requirements plans, e.g. MRP-2627-00001 (format: agent default, PENDING OWNER).
+  { docType: 'MRP_PLAN', name: 'Material requirements plan', prefix: 'MRP', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
 ] as const;
 
 /**
@@ -123,6 +125,8 @@ export const DEFAULT_APPROVAL_RULES: {
   { docType: 'STOCK_ADJUSTMENT_GMP', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'AVL', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'RFQ_WAIVER', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'PURCHASE_MANAGER']] }] },
+  // PRC-04 (0106): an over-budget requisition adds a Finance Manager step after the department's.
+  { docType: 'PURCHASE_REQUISITION_OVER_BUDGET', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'FINANCE_MANAGER']] }] },
   { docType: 'MASTER_FORMULA', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'QA_MANAGER']] }] },
   { docType: 'BATCH_CLOSE', measure: 'NONE', bands: [{ lower: null, upper: null, steps: [[1, 'PRODUCTION_MANAGER']] }] },
 ];

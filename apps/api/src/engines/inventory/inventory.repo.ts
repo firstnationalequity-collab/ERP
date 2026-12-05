@@ -411,3 +411,32 @@ export async function positiveBalances(
     .where(and(eq(lots.companyId, companyId), sql`${stockBalances.qty} > 0`, lotIds ? inArray(stockBalances.lotId, lotIds) : undefined))
     .orderBy(asc(stockBalances.locationId), asc(lots.lotNo), asc(stockBalances.lotId));
 }
+
+/**
+ * Planning (0107): per item and owner (NULL = Albert), the free usable stock (APPROVED material / RELEASED FG lots,
+ * not expired or past retest on `asOf`, minus reservations) and the stock still in quality control (QUARANTINE,
+ * UNDER_TEST, minus reservations). usableAll ignores reservations (FG picked for a sales order still counts against
+ * that order's open quantity). Base units.
+ */
+export async function planningStock(q: Queryable, companyId: string, itemIds: string[], asOf: string) {
+  if (!itemIds.length) return [];
+  const { rows } = await q.execute<{ itemId: string; ownerCustomerId: string | null; usable: string; usableAll: string; pending: string }>(sql`
+    WITH free AS (
+      SELECT l.item_id, CASE WHEN l.owner_type = 'OWN' THEN NULL ELSE l.owner_customer_id END AS owner, l.status,
+             l.expiry_date, l.retest_date,
+             coalesce((SELECT sum(b.qty) FROM inv.stock_balances b WHERE b.lot_id = l.id), 0) AS on_hand,
+             greatest(coalesce((SELECT sum(b.qty) FROM inv.stock_balances b WHERE b.lot_id = l.id), 0)
+                    - coalesce((SELECT sum(r.qty) FROM inv.stock_reservations r WHERE r.lot_id = l.id AND r.qty > 0), 0), 0) AS qty
+        FROM inv.lots l
+       WHERE l.company_id = ${companyId} AND l.item_id = ANY(${`{${itemIds.join(',')}}`}::bigint[])
+         AND l.status IN ('APPROVED', 'RELEASED', 'QUARANTINE', 'UNDER_TEST')
+    )
+    SELECT item_id::text AS "itemId", owner::text AS "ownerCustomerId",
+           coalesce(sum(qty) FILTER (WHERE status IN ('APPROVED', 'RELEASED')
+             AND (expiry_date IS NULL OR expiry_date > ${asOf}::date) AND (retest_date IS NULL OR retest_date > ${asOf}::date)), 0)::numeric(18,4)::text AS usable,
+           coalesce(sum(on_hand) FILTER (WHERE status IN ('APPROVED', 'RELEASED')
+             AND (expiry_date IS NULL OR expiry_date > ${asOf}::date) AND (retest_date IS NULL OR retest_date > ${asOf}::date)), 0)::numeric(18,4)::text AS "usableAll",
+           coalesce(sum(qty) FILTER (WHERE status IN ('QUARANTINE', 'UNDER_TEST')), 0)::numeric(18,4)::text AS pending
+      FROM free GROUP BY item_id, owner`);
+  return rows;
+}

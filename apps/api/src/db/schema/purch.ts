@@ -47,6 +47,7 @@ export const purchaseRequisitions = purch.table('purchase_requisitions', {
   department: text('department'),
   notes: text('notes'),
   status: text('status').$type<PurchaseRequisitionStatus>().notNull(),
+  overBudget: boolean('over_budget'),
   ...auditColumns(),
 });
 
@@ -59,6 +60,9 @@ export const prLines = purch.table('pr_lines', {
   qty: numeric('qty', { precision: 18, scale: 4 }).notNull(),
   approvedStockQty: numeric('approved_stock_qty', { precision: 18, scale: 4 }),
   openPoQty: numeric('open_po_qty', { precision: 18, scale: 4 }),
+  estUnitCost: numeric('est_unit_cost', { precision: 18, scale: 6 }),
+  /** Set by the database from the item category's inventory account (0106); never written by the app. */
+  budgetAccountId: bigintString('budget_account_id'),
   notes: text('notes'),
   ...auditColumns(),
 });

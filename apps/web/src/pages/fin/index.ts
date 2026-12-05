@@ -8,3 +8,4 @@ export { ArDocumentsPage } from './ArDocumentsPage';
 export { ArReportsPage } from './ArReportsPage';
 export { FbrSubmissionsPage } from './FbrSubmissionsPage';
 export { FinanceReportsPage } from './FinanceReportsPage';
+export { BudgetsPage } from './BudgetsPage';

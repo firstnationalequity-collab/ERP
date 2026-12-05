@@ -29,7 +29,7 @@ import {
   type ProductionRequirementDto,
   type UpdateProductionOrderRequest,
 } from '@albert/shared';
-import { db, withTransaction, type Queryable } from '../../db/client';
+import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { AppError } from '../../core/errors';
 import { companyToday } from '../../core/dates';
 import { txContext, type AuthContext } from '../../core/auth/auth.service';
@@ -123,16 +123,24 @@ export async function getReleaseCheck(auth: AuthContext, id: string): Promise<Re
 // ---------------------------------------------------------------- writes
 
 export async function createProductionOrder(auth: AuthContext, input: CreateProductionOrderRequest): Promise<ProductionOrderDto> {
-  const id = await withTransaction(txContext(auth), async (tx) => {
-    const product = await activeProduct(tx, auth.companyId, input.productId);
-    const formula = await approvedFormula(tx, auth.companyId, product);
-    const header = headerValues(formula, product, input);
-    const order = await repo.insertOrder(tx, { ...header, batchNo: await nextDocNo(tx, BATCH_SERIES), productId: product.id });
-    await recordInitialStatus(tx, ProductionOrderMoves, { entityId: order.id, to: 'PLANNED', actor: auth });
-    await repo.replaceMaterials(tx, order.id, await materialLines(tx, auth.companyId, formula, header.batchSize));
-    return order.id;
-  });
+  const id = await withTransaction(txContext(auth), (tx) => createProductionOrderInTx(tx, auth, input));
   return getProductionOrder(auth, id);
+}
+
+/** A PLANNED batch inside the caller's transaction (also used by planning, 0107); returns its id. */
+export async function createProductionOrderInTx(tx: Tx, auth: AuthContext, input: CreateProductionOrderRequest): Promise<string> {
+  const product = await activeProduct(tx, auth.companyId, input.productId);
+  const formula = await approvedFormula(tx, auth.companyId, product);
+  const header = headerValues(formula, product, input);
+  const order = await repo.insertOrder(tx, { ...header, batchNo: await nextDocNo(tx, BATCH_SERIES), productId: product.id });
+  await recordInitialStatus(tx, ProductionOrderMoves, { entityId: order.id, to: 'PLANNED', actor: auth });
+  await repo.replaceMaterials(tx, order.id, await materialLines(tx, auth.companyId, formula, header.batchSize));
+  return order.id;
+}
+
+/** For planning (0107): the theoretical material lines (base units) of one batch of this formula and size. */
+export function formulaMaterialLines(q: Queryable, companyId: string, formula: ProductionFormulaRef, batchSize: string) {
+  return materialLines(q, companyId, formula, batchSize);
 }
 
 /** Changes a PLANNED batch; it then follows the product's APPROVED formula of today. */

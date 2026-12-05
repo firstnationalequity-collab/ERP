@@ -12,6 +12,7 @@
 //   exposure if all were released (getCreditExposure); the release writes a RELEASE credit check with that figure.
 // The DB re-checks all of it (sales.guard_sales_orders recomputes the exposure; sales.guard_sales_order_lines).
 import { Decimal } from 'decimal.js';
+import { sql } from 'drizzle-orm';
 import {
   SalesOrderStatus,
   type CreateSalesOrderRequest,
@@ -479,4 +480,20 @@ export async function cancelSalesOrder(auth: AuthContext, id: string, reason: st
     await transition(tx, SalesOrderMoves, { entityId: id, to: 'CANCELLED', actor: auth, reason });
   });
   return getSalesOrder(auth, id);
+}
+
+/**
+ * For planning (0107): the open quantity (ordered − dispatched, in the line's unit) of every line of a CONFIRMED or
+ * PARTIALLY_DELIVERED sales order due on or before `to`; due = the requested delivery date, else the order date.
+ */
+export async function openOrderDemand(q: Queryable, companyId: string, to: string) {
+  const { rows } = await q.execute<{ lineId: string; docNo: string; customerId: string; itemId: string; uomId: string; openQty: string; due: string }>(sql`
+    SELECT l.id::text AS "lineId", o.doc_no AS "docNo", o.customer_id::text AS "customerId", l.item_id::text AS "itemId",
+           l.uom_id::text AS "uomId", (l.qty - l.dispatched_qty)::numeric(18,4)::text AS "openQty",
+           coalesce(o.requested_delivery_date, o.order_date)::text AS due
+      FROM sales.sales_order_lines l JOIN sales.sales_orders o ON o.id = l.order_id
+     WHERE o.company_id = ${companyId} AND o.status IN ('CONFIRMED', 'PARTIALLY_DELIVERED') AND l.qty > l.dispatched_qty
+       AND coalesce(o.requested_delivery_date, o.order_date) <= ${to}::date
+     ORDER BY due, l.id`);
+  return rows;
 }

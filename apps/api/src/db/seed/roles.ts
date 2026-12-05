@@ -52,7 +52,7 @@ const roles: RoleSeed[] = [
     name: 'Finance Manager',
     keys: [
       'dash.department.view', 'fin.view', 'fin.report.view', 'fin.costing.view', 'sales.view', 'purch.view', 'inv.stock.view', 'master.view',
-      'fin.journal.approve', 'fin.journal.reverse', 'sales.order.credit_override', 'sales.quotation.approve', 'purch.po.approve',
+      'fin.budget.manage',       'fin.journal.approve', 'fin.journal.reverse', 'sales.order.credit_override', 'sales.quotation.approve', 'purch.po.approve',
       'inv.adjustment.approve', 'core.period.manage', 'core.period.close', 'fin.approval_rules.countersign',
       'fin.master.manage', 'fin.rate.manage', 'fin.cost_rate.manage', 'fin.inventory_account.map', 'purch.landed_cost.correct', 'fin.invoice.match_release',
       'fin.settings.manage', 'fin.opening.import',
@@ -93,7 +93,7 @@ const roles: RoleSeed[] = [
   {
     code: 'PLANNER',
     name: 'Planner',
-    keys: ['prod.view', 'sales.view', 'inv.stock.view', 'master.view', 'prod.order.manage'],
+    keys: ['prod.view', 'sales.view', 'inv.stock.view', 'master.view', 'prod.order.manage', 'prod.plan.manage', 'purch.pr.manage'],
   },
   {
     code: 'PRODUCTION_OPERATOR',

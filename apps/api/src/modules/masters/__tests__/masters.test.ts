@@ -252,6 +252,13 @@ describe('catalog masters: tax codes, UoM, categories, items, conversions', () =
     // Same value again is not a change: no countersign needed.
     expect((await patch('wm', url, { shelfLifeDays: 730 })).status).toBe(200);
     expect((await patch('wm', `/master/items/${ids.spare}`, { storageZone: 'COLD_2_8C' })).body.storageZone).toBe('COLD_2_8C');
+    // Storage ranges (Codex PR #10, 0103) are GMP fields too: service and database.
+    const range = { minTemperature: '15', maxTemperature: '25' };
+    expectError(await patch('wm', url, range), 403, 'COUNTERSIGN_REQUIRED');
+    await expect(rawSql(sql`UPDATE master.items SET min_temperature = 15, max_temperature = 25 WHERE id = ${ids.api}`))
+      .rejects.toThrow(/COUNTERSIGN_REQUIRED: changing an item storage range/);
+    expect((await patch('wm', url, { ...range, countersign: countersign('qam') })).body).toMatchObject({ minTemperature: '15.00', maxTemperature: '25.00' });
+    expect((await patch('wm', `/master/items/${ids.spare}`, range)).status).toBe(200);
   });
 
   it('adds unit conversions (never edited: deactivate and add a new one)', async () => {

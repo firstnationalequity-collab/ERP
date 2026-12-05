@@ -194,7 +194,7 @@ describe('daily exchange rates (fin.rate.manage, Finance Manager)', () => {
 
 // ------------------------------------------------------------------ requisitions (owner Q6)
 
-async function rfqFixture() {
+async function rfqFixture(creator = 'buyer') {
   const date = companyToday();
   const pr = await call('buyer', 'post', '/purch/prs', {
     prDate: date, department: 'Procurement', lines: [{ itemId: ids.spare!, qty: '10' }],
@@ -204,7 +204,7 @@ async function rfqFixture() {
   const prLineId = String(pr.body.lines[0].id);
   await submitAndApproveRequisition(prId);
   const input = { prId, lines: [{ prLineId, qty: '5' }], vendorIds: [ids.vendor!, ids.other!, ids.foreign!] };
-  const created = await call('buyer', 'post', '/purch/rfqs', input);
+  const created = await call(creator, 'post', '/purch/rfqs', input);
   expect({ status: created.status, error: created.body.error }).toEqual({ status: 201, error: undefined });
   const id = String(created.body.id);
   const recorded = { quoteNo: 'Q1', quoteDate: date, deliveryDate: null, currency: 'PKR', prices: { [prLineId]: '20' } };
@@ -767,4 +767,51 @@ describe('RFQ comparative statement and waiver', () => {
     expect(orderFromWaiver.status).toBe(201);
     expect((await call('buyer', 'post', '/purch/pos/' + orderFromWaiver.body.id + '/submit')).status).toBe(200);
   }));
+
+  it('refuses the RFQ creator as waiver approver even when someone else requested the waiver (service and database)', async () => {
+    const rfq = await rfqFixture('buyerpm');
+    expect((await call('buyer', 'post', `/purch/rfqs/${rfq.id}/request-waiver`, { reason: 'Single qualified source available' })).status).toBe(200);
+    const approval = await one("SELECT id FROM core.approvals WHERE doc_type='RFQ_WAIVER' AND doc_id=$1", [rfq.id]);
+    const self = await call('buyerpm', 'post', `/core/approvals/${approval}/approve`, sign('APPROVED'));
+    expect([self.status, self.body.error.code]).toEqual([403, 'SEGREGATION_OF_DUTIES']);
+    const step = await one("SELECT id FROM core.approval_steps WHERE approval_id=$1 AND status='PENDING'", [approval]);
+    await expect(inTx(users.buyerpm!, async () => {
+      const esign = await one(`INSERT INTO core.e_signatures (user_id, signer_username, signer_name, meaning, reason, record_table, record_id)
+        VALUES ($1, 'pr_buyerpm', 'Buyer PM', 'APPROVED', 'Approving my own RFQ', 'core.approvals', $2) RETURNING id`, [users.buyerpm, approval]);
+      await history('core.approval_steps', step, 'PENDING', 'APPROVED', users.buyerpm!);
+      await client.query("UPDATE core.approval_steps SET status='APPROVED', acted_by=$2, acted_at=now(), esign_id=$3 WHERE id=$1", [step, users.buyerpm, esign]);
+      await history('core.approvals', approval, 'PENDING', 'APPROVED', users.buyerpm!);
+      await client.query("UPDATE core.approvals SET status='APPROVED', decided_at=now() WHERE id=$1", [approval]);
+      await history('purch.rfqs', rfq.id, 'WAIVER_PENDING', 'WAIVED', users.buyerpm!);
+      await client.query("UPDATE purch.rfqs SET status='WAIVED' WHERE id=$1", [rfq.id]);
+    })).rejects.toThrow(/SEGREGATION_OF_DUTIES: the RFQ creator/);
+    expect((await call('pm', 'post', `/core/approvals/${approval}/approve`, sign('APPROVED'))).status).toBe(200);
+    expect((await call('buyer', 'get', `/purch/rfqs/${rfq.id}`)).body.status).toBe('WAIVED');
+  });
+});
+
+describe('requisition excess authorization: Purchase Manager e-signature, never the requisition creator', () => {
+  it('refuses the creator in the service and the database, and an insert without its signature', async () => {
+    const pr = await call('buyerpm', 'post', '/purch/prs', { prDate: PO_DATE, department: 'Procurement', lines: [{ itemId: ids.spare, qty: '3' }] });
+    expect(pr.status).toBe(201);
+    const submitted = await call('buyerpm', 'post', `/purch/prs/${pr.body.id}/submit`);
+    expect(submitted.body.status).toBe('PENDING_APPROVAL');
+    expect((await call('pm', 'post', `/core/approvals/${submitted.body.approvalId}/approve`, sign('APPROVED'))).status).toBe(200);
+    const lineId: string = pr.body.lines[0].id;
+    const url = `/purch/prs/${pr.body.id}/lines/${lineId}/authorize-excess`;
+    const own = await call('buyerpm', 'post', url, { qty: '1', ...sign('APPROVED', 'Pack size') });
+    expect([own.status, own.body.error.code]).toEqual([403, 'SEGREGATION_OF_DUTIES']);
+    await expect(inTx(users.buyerpm!, async () => {
+      const esign = await one(`INSERT INTO core.e_signatures (user_id, signer_username, signer_name, meaning, reason, record_table, record_id)
+        VALUES ($1, 'pr_buyerpm', 'Buyer PM', 'APPROVED', 'Pack size', 'purch.pr_lines', $2) RETURNING id`, [users.buyerpm, lineId]);
+      await client.query(`INSERT INTO purch.pr_excess_authorizations (pr_line_id, qty, esign_id, reason) VALUES ($1, 1, $2, 'Pack size')`, [lineId, esign]);
+    })).rejects.toThrow(/SEGREGATION_OF_DUTIES/);
+    await expect(inTx(users.pm!, async () => {
+      const esign = await one(`INSERT INTO core.e_signatures (user_id, signer_username, signer_name, meaning, reason, record_table, record_id)
+        VALUES ($1, 'pr_buyer', 'Buyer', 'APPROVED', 'Pack size', 'purch.pr_lines', $2) RETURNING id`, [users.buyer, lineId]);
+      await client.query(`INSERT INTO purch.pr_excess_authorizations (pr_line_id, qty, esign_id, reason) VALUES ($1, 1, $2, 'Pack size')`, [lineId, esign]);
+    })).rejects.toThrow(/APPROVED signature for this requisition line is required/);
+    const ok = await call('pm', 'post', url, { qty: '1', ...sign('APPROVED', 'Pack size') });
+    expect([ok.status, ok.body.lines[0].authorizedExcessQty]).toEqual([200, '1.0000']);
+  });
 });

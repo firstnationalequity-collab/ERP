@@ -24,6 +24,8 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 
 15. Open each department's reports and filter the dates. Check PR lead time and vendor deliveries against a PO and GRN. In Sales, compare open balances and OTIF with partial and completed deliveries. In Production, compare a planned batch with its verified output. As **demo.finance_manager**, reconcile margin, sales tax and withholding to posted journals, then export the reports to Excel.
 
+16. As **demo.finance_manager**, open Finance → Requisition budgets and set PKR 1,000 for Procurement on the spares account in the current period. As **demo.purchase_officer**, raise a Procurement requisition of 50 spares at 10 PKR: the drawer shows only "Within budget" (no figures). As demo.finance_manager, open it: budget 1,000, this requisition 500, remaining 500. Submit it; only the Purchase Manager step appears, and demo.purchase_manager now sees the figures. Raise a second one of 60 at 10: the officer sees "Over budget", Finance sees −100 in red. Submit it; My approvals shows the Purchase Manager step, then a Finance Manager step. Reject it: the requisition is DRAFT again without the OVER BUDGET tag, and the budget screen shows the 600 freed.
+
 ## Refusals to verify
 
 - A requisition needs a valid department, and its lines cannot be ordered while approval is pending.
@@ -31,3 +33,6 @@ Use the demo users with `DEV_DEMO_PASSWORD` after applying the migrations and ru
 - A user without Finance view access cannot load a voucher from a source document.
 - A GRN needs an inward gate pass and can only receive lines from that pass’s PO within the existing quantity tolerance.
 - Procurement cannot order beyond the remaining requisition quantity without signed excess or create a standalone PO unless it is non-GMP, the exception is enabled, and a reason is supplied.
+- A user without `fin.budget.manage` cannot set or change a budget, and nobody can change a budget's period, department or account or set one in a closed period.
+- A requisition with an unpriced line on a budgeted account cannot be submitted, and an over-budget one cannot become approved without the Finance Manager.
+- A requester, another buyer or another department's manager cannot see a requisition's budget figures; Finance and its approvers can.

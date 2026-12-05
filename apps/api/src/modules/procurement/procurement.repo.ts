@@ -89,7 +89,7 @@ export async function prLinesByIds(q: Queryable, companyId: string, ids: string[
 export async function replacePrLines(
   q: Queryable,
   prId: string,
-  lines: { lineNo: number; itemId: string; qty: string; notes: string | null; approvedStockQty: string; openPoQty: string }[],
+  lines: { lineNo: number; itemId: string; qty: string; notes: string | null; approvedStockQty: string; openPoQty: string; estUnitCost: string | null }[],
 ): Promise<void> {
   await q.delete(prLines).where(eq(prLines.prId, prId));
   if (lines.length > 0) await q.insert(prLines).values(lines.map((l) => ({ ...l, prId })));
@@ -228,4 +228,54 @@ export async function totalReceived(q: Queryable, poId: string): Promise<string>
     .from(poLines)
     .where(eq(poLines.poId, poId));
   return row?.n ?? '0';
+}
+
+// ---------------------------------------------------------------- budget check (PRC-04, 0106)
+
+export type RequisitionBudgetRow = {
+  accountId: string;
+  budgetId: string | null;
+  periodId: string | null;
+  budget: string | null;
+  committed: string;
+  requested: string;
+  unpriced: number;
+};
+
+/** Per budget account of the requisition: its department's budget in the period, others' commitments, this request. */
+export async function requisitionBudget(q: Queryable, prId: string): Promise<RequisitionBudgetRow[]> {
+  const { rows } = await q.execute<RequisitionBudgetRow>(sql`
+    SELECT x.account_id::text AS "accountId", x.budget_id::text AS "budgetId", x.period_id::text AS "periodId",
+           x.budget::numeric(18,2)::text AS "budget", x.committed::numeric(18,2)::text AS "committed",
+           x.requested::numeric(18,2)::text AS "requested", x.unpriced::int AS "unpriced"
+      FROM purch.requisition_budget(${prId}::bigint) x ORDER BY x.account_id`);
+  return rows;
+}
+
+
+/**
+ * Planning supply (0107): per item, what is still to come on purchase orders in force (DRAFT, PENDING_APPROVAL,
+ * APPROVED, PARTIALLY_RECEIVED: ordered − received) and on requisitions not yet ordered (DRAFT, PENDING_APPROVAL,
+ * SUBMITTED: requested − already on a PO that is not cancelled). Base units.
+ */
+export async function planningSupply(q: Queryable, companyId: string, itemIds: string[]) {
+  if (!itemIds.length) return new Map<string, { openPo: string; openPr: string }>();
+  const ids = `{${itemIds.join(',')}}`;
+  const { rows } = await q.execute<{ itemId: string; openPo: string; openPr: string }>(sql`
+    WITH po AS (
+      SELECT l.item_id, sum(greatest(l.qty - l.received_qty, 0)) AS qty
+        FROM purch.po_lines l JOIN purch.purchase_orders p ON p.id = l.po_id
+       WHERE p.company_id = ${companyId} AND l.item_id = ANY(${ids}::bigint[])
+         AND p.status IN ('DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_RECEIVED')
+       GROUP BY l.item_id
+    ), pr AS (
+      SELECT l.item_id, sum(greatest(l.qty - purch.committed_pr_qty(l.id), 0)) AS qty
+        FROM purch.pr_lines l JOIN purch.purchase_requisitions r ON r.id = l.pr_id
+       WHERE r.company_id = ${companyId} AND l.item_id = ANY(${ids}::bigint[])
+         AND r.status IN ('DRAFT', 'PENDING_APPROVAL', 'SUBMITTED')
+       GROUP BY l.item_id
+    )
+    SELECT i.id::text AS "itemId", coalesce(po.qty, 0)::numeric(18,4)::text AS "openPo", coalesce(pr.qty, 0)::numeric(18,4)::text AS "openPr"
+      FROM unnest(${ids}::bigint[]) AS i(id) LEFT JOIN po ON po.item_id = i.id LEFT JOIN pr ON pr.item_id = i.id`);
+  return new Map(rows.map((r) => [r.itemId, { openPo: r.openPo, openPr: r.openPr }]));
 }

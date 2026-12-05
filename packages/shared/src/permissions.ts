@@ -96,6 +96,7 @@ export const Permissions = {
   'prod.view': view('View production orders, stages, outputs'),
   'prod.order.manage': action('Create, release, cancel production orders'),
   'prod.settings.manage': qaAction('Manage production settings with QA countersign'),
+  'prod.plan.manage': action('Planning / MRP: demand forecasts, generate plans, create draft requisitions and planned batches from a plan (Planner; owner 2026-12-05 PLN-01/03/04, 0107)'),
   'prod.order.cancel_released': action('Cancel a RELEASED batch with nothing issued, with a reason; frees its reservations (Production Manager; owner 2026-12-01)'),
   'prod.stage.sign': action('Execute and sign batch stages, record yield and resource hours'),
   'prod.output.verify': qaAction('Verify a signed output/yield entry with e-signature (checker; creates the FG lot)'),
@@ -157,6 +158,7 @@ export const Permissions = {
   'fin.asset.manage': action('Fixed assets: register and capitalise assets, run monthly depreciation (Accountant; owner 2026-12-04 FIN-06, 0091)'),
   'fin.asset.dispose': action('Dispose of a fixed asset, with an e-signature (Finance Manager; 0091)'),
   'fin.asset.reverse': action('Reverse the latest depreciation run, with an e-signature (Finance Manager; 0091)'),
+  'fin.budget.manage': action('Set requisition budgets per department, account and fiscal period (Finance Manager; owner 2026-12-04 PRC-04, 0106)'),
   'fin.costing.view': view('Batch cost and margin'),
   'fin.report.view': view('Financial statements and ledgers'),
 

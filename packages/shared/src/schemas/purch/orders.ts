@@ -11,6 +11,7 @@ import {
 } from '../../enums';
 import { decimalString, unitRate } from '../master/masters';
 import { ESignRequest } from '../core/esign';
+import type { RequisitionBudgetLine, RequisitionBudgetStatus } from '../fin/budgets';
 
 const id = z.string().regex(/^\d+$/, 'Invalid id');
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date: YYYY-MM-DD');
@@ -24,7 +25,8 @@ const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Currency: 
 
 // ---------------------------------------------------------------- requisitions
 
-const prLine = z.object({ itemId: id, qty, notes: optText(500) }).strict();
+/** Estimated unit cost in PKR (PRC-04 budget check), NUMERIC(18,6); blank = the latest received lot cost, if any. */
+const prLine = z.object({ itemId: id, qty, estUnitCost: unitRate('Estimated unit cost').nullable().optional(), notes: optText(500) }).strict();
 
 const prFields = {
   prDate: isoDate,
@@ -134,6 +136,10 @@ export interface PrLineDto extends ItemRef {
   openPoQty: string | null;
   orderedQty: string;
   authorizedExcessQty: string;
+  /** PKR per base unit, NUMERIC(18,6); NULL when none was entered and no lot was received yet. */
+  estUnitCost: string | null;
+  /** qty × estUnitCost, 2 decimals. */
+  estValue: string | null;
   availableToOrder: string;
   notes: string | null;
   /** The PO this line was ordered on, if any. */
@@ -150,6 +156,12 @@ export interface PrDto {
   notes: string | null;
   status: PurchaseRequisitionStatus;
   approvalId: string | null;
+  /** Fixed at submission: the requisition was over budget and took a Finance approval step (PRC-04). */
+  overBudget: boolean | null;
+  /** Single requisition reads: the budget result now (DRAFT) or as it stands, for every reader. */
+  budgetStatus?: RequisitionBudgetStatus;
+  /** Per account: budget, committed by other requisitions, this one, remaining: only for fin.view holders and the requisition's approvers. */
+  budget?: RequisitionBudgetLine[];
   createdBy: string;
   createdByName: string;
   createdAt: string;
