@@ -12,6 +12,7 @@ import { databaseUrl } from '../../../config/env';
 import { runSeed } from '../../../db/seed/run';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
+import { setSettingForTest } from '../../../test/settings';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -214,12 +215,11 @@ async function rfqFixture(creator = 'buyer') {
 }
 
 async function withRfqThreshold(work: () => Promise<void>) {
-  await raw(`INSERT INTO core.settings(key,value) VALUES('purch.rfq.min_value','{"amount":"75"}')
-    ON CONFLICT(company_id,key) DO UPDATE SET value=excluded.value`);
+  await setSettingForTest('purch.rfq.min_value', { amount: '75' });
   try {
     await work();
   } finally {
-    await raw("UPDATE core.settings SET value='null' WHERE key='purch.rfq.min_value'");
+    await setSettingForTest('purch.rfq.min_value', null);
   }
 }
 
@@ -428,8 +428,7 @@ it('permits standalone non-GMP POs only with the setting and a reason', async ()
   const spare = localPo(ids.vendor!, [{ itemId: ids.spare!, qty: '1', unitPrice: '10' }]);
   const reason = 'Emergency replacement';
   expect((await call('buyer', 'post', '/purch/pos', { ...spare, noPrReason: reason })).status).toBe(400);
-  await raw(`INSERT INTO core.settings (key,value) VALUES ('purch.po.allow_without_pr','true')
-    ON CONFLICT (company_id,key) DO UPDATE SET value=EXCLUDED.value`);
+  await setSettingForTest('purch.po.allow_without_pr', true);
   try {
     expect((await call('buyer', 'post', '/purch/pos', spare)).status).toBe(400);
     const ok = await call('buyer', 'post', '/purch/pos', { ...spare, noPrReason: reason });
@@ -438,7 +437,7 @@ it('permits standalone non-GMP POs only with the setting and a reason', async ()
     const material = localPo(ids.vendor!, [{ itemId: ids.rm!, qty: '1', unitPrice: '10' }]);
     expect((await call('buyer', 'post', '/purch/pos', { ...material, noPrReason: reason })).status).toBe(400);
   } finally {
-    await raw(`UPDATE core.settings SET value='false' WHERE key='purch.po.allow_without_pr'`);
+    await setSettingForTest('purch.po.allow_without_pr', false);
   }
 });
 
@@ -658,8 +657,7 @@ describe('purchase orders: cancel', () => {
 
 describe('BULK / FG purchase setting (owner 2026-11-25, answer 6)', () => {
   const setAllow = (on: boolean) =>
-    raw(`INSERT INTO core.settings (key, value) VALUES ('purch.allow_bulk_fg_purchase', $1::jsonb)
-         ON CONFLICT (company_id, key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(on)]);
+    setSettingForTest('purch.allow_bulk_fg_purchase', on);
 
   it('refuses FG on a PO while purch.allow_bulk_fg_purchase is off (default), allows it when on; the database agrees', async () => {
     const fgPo = () => call('buyer', 'post', '/purch/pos', localPo(ids.other!, [{ itemId: ids.fg!, qty: '1', unitPrice: '1' }]));

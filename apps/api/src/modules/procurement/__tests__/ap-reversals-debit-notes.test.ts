@@ -15,6 +15,7 @@ import { companyToday } from '../../../core/dates';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { rejectLotForTest } from '../../../test/lot-fixtures';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
+import { setSettingForTest } from '../../../test/settings';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -335,9 +336,9 @@ describe('WHT: base per code and filer / non-filer rates (owner 2026-11-26, answ
     const after = await call('ap', 'get', `/purch/vendor-payments/${p.body.id}`);
     expect(after.body).toMatchObject({ status: 'APPROVED', filerWarningAckByName: 'Test ap5b_md' });
     // A wider setting makes the same check fresh: no warning.
-    await raw(`INSERT INTO core.settings (key, value) VALUES ('purch.vendor.filer_check_max_days', '365') ON CONFLICT (company_id, key) DO UPDATE SET value = '365'`, [], users.fm!);
+    await setSettingForTest('purch.vendor.filer_check_max_days', 365);
     expect((await call('ap', 'post', '/purch/vendor-payments', { vendorId: v, paymentDate: PAY_DATE, allocations: [{ invoiceId: inv.id, amount: '1' }] })).body.filerCheckStale).toBe(false);
-    await raw(`UPDATE core.settings SET value = '30' WHERE key = 'purch.vendor.filer_check_max_days'`, [], users.fm!);
+    await setSettingForTest('purch.vendor.filer_check_max_days', 30);
   });
 
   it('posting needs the bank reference or cheque number (owner answer 5); the DB refuses one without it', async () => {

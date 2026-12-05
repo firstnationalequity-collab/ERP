@@ -14,6 +14,7 @@ import { permissionKeysForUser } from '../../../core/auth/auth.repo';
 import type { Actor } from '../../../core/transition/transition';
 import { reserve, transfer } from '../../../engines/inventory';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
+import { setSettingForTest } from '../../../test/settings';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -525,8 +526,7 @@ describe('GRN database guards (0027)', () => {
 const reverse = (who: string, grnId: string, body: object = sign('REVERSED')) =>
   call(who, 'post', `/purch/grns/${grnId}/reverse`, body).set('Idempotency-Key', `grn-rev-${++keyNo}`);
 const setShelfPct = (pct: number) =>
-  raw(`INSERT INTO core.settings (key, value) VALUES ('purch.grn.min_shelf_life_pct', $1::jsonb)
-       ON CONFLICT (company_id, key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(pct)]);
+  setSettingForTest('purch.grn.min_shelf_life_pct', pct);
 const countersignBy = (who: string) => ({ countersign: { username: `grn_${who}`, password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'QC need reviewed' } });
 
 async function actorOf(who: string): Promise<Actor> {

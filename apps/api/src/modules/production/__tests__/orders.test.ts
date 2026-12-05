@@ -15,6 +15,7 @@ import { createLot, postMovement } from '../../../engines/inventory';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
 import { moveLotForTest } from '../../../test/lot-fixtures';
+import { setSettingForTest } from '../../../test/settings';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -775,13 +776,13 @@ describe('extra issue beyond the lot plan (owner 03-12-2026; 0075)', () => {
   });
 
   it('within the setting no deviation is needed: at 100 % the line may take its planned quantity again', async () => {
-    await inTx('1', () => client.query(`INSERT INTO core.settings (key, value) VALUES ('prod.extra_issue.deviation_pct', '100') ON CONFLICT (company_id, key) DO UPDATE SET value = '100'`));
+    await setSettingForTest('prod.extra_issue.deviation_pct', 100);
     try {
       // Extra issues so far 1.5 of a 2.0000 plan: 0.4 more is within 100 %, 0.2 more beyond it is not.
       expectOk(await extra('store', body(ids.xLot2!, '0.4')), 201);
       expectError(await extra('store', body(ids.xLot2!, '0.2')), 422, 'DEVIATION_REQUIRED');
     } finally {
-      await inTx('1', () => client.query(`UPDATE core.settings SET value = '5' WHERE key = 'prod.extra_issue.deviation_pct'`));
+      await setSettingForTest('prod.extra_issue.deviation_pct', 5);
     }
   });
 });

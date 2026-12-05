@@ -23,6 +23,7 @@ import { createGrnThroughGate } from '../../../test/gate-pass-fixtures';
 
 import { arCustomer, arDelivery, arGet, arGetPdf, arPost, arProductFixture, arSign, assertArOk, postArFixtureInvoice } from '../../../test/ar-delivery-fixtures';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
+import { setSettingForTest } from '../../../test/settings';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -950,10 +951,7 @@ it('tracks procurement through payment and keeps unbilled dispatches until an in
 }, 60_000);
 
 it('uses configured expiry and slow-stock horizons in dashboard counts and drilldowns', async () => {
-  const set = (key: string, days: number) => inTx('1', () => client.query(
-    'INSERT INTO core.settings (key,value) VALUES ($1,to_jsonb($2::integer)) ON CONFLICT (company_id,key) DO UPDATE SET value=EXCLUDED.value',
-    [key, days],
-  ));
+  const set = (key: string, days: number) => setSettingForTest(key, days);
   await set('inv.alert.near_expiry_days', 1);
   await set('inv.alert.slow_moving_days', 1);
   const before = await arGet('wm', '/dashboard');

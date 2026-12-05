@@ -32,6 +32,11 @@ export function registerSetting<T>(def: SettingDefinition<T>): void {
   registry.set(def.key, def as SettingDefinition<unknown>);
 }
 
+/** The declared settings: key, group and GMP flag (tests compare them with core.setting_rules(), 0113). */
+export function settingDefinitions(): { key: string; group: SettingGroup; gmp: boolean }[] {
+  return [...registry.values()].map((def) => ({ key: def.key, group: def.group, gmp: def.gmp ?? false }));
+}
+
 /** Read a setting in a service (inside its transaction, so it sees the same snapshot). */
 export async function getSetting<T>(q: Queryable, companyId: string, key: string): Promise<T> {
   const def = registry.get(key);
@@ -77,14 +82,16 @@ export async function updateSetting(auth: AuthContext, key: string, input: Updat
   const proof = def.gmp && input.countersign
     ? await verifyWitness(auth, input.countersign, meta, JSON.stringify([key, parsed.data, input.reason]))
     : undefined;
+  const jsonValue = parsed.data === null ? sql`'null'::jsonb` : parsed.data;
   await withTransaction(txContext(auth, input.reason), async (tx) => {
     if (proof && !(await permissionKeysForUser(tx, proof.userId)).includes('qa.settings.countersign')) {
       throw new AppError('FORBIDDEN', 'The countersigner needs QA settings countersign permission');
     }
     const [row] = await tx
       .insert(settings)
-      .values({ key, value: parsed.data })
-      .onConflictDoUpdate({ target: [settings.companyId, settings.key], set: { value: parsed.data } })
+      // A JSON null (e.g. purch.rfq.min_value cleared) is written as jsonb 'null', not SQL NULL (the column is NOT NULL).
+      .values({ key, value: jsonValue })
+      .onConflictDoUpdate({ target: [settings.companyId, settings.key], set: { value: jsonValue } })
       .returning({ id: settings.id });
     if (proof) await recordSignature(tx, proof, { table: 'core.settings', id: row!.id }, ['APPROVED']);
   });

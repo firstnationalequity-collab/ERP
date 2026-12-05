@@ -1,7 +1,6 @@
 // Audit trail viewer (rule 6, §7.1) and company settings.
 import pg from 'pg';
 import request from 'supertest';
-import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app';
 import { databaseUrl } from '../config/env';
@@ -10,7 +9,8 @@ import { runSeed } from '../db/seed/run';
 import { authenticateToken, txContext } from '../core/auth/auth.service';
 import { recordSignature, verifySignature } from '../core/esign/esign.service';
 import { fieldChanges, listAuditTables } from '../core/audit/audit.service';
-import { getSetting, registerSetting } from '../core/settings/app-settings.service';
+import { getSetting } from '../core/settings/app-settings.service';
+import '../modules/inventory/inventory.settings';
 import { createTestUser, TEST_PASSWORD } from '../test/factories';
 import { ownFiscalPeriods } from '../test/clock';
 
@@ -24,14 +24,8 @@ const ids: Record<string, string> = {};
 
 const get = (who: string, url: string) => request(app).get(`/api/v1/core${url}`).set('Authorization', `Bearer ${tokens[who]}`);
 
-registerSetting({
-  key: 'test.tolerance_pct',
-  group: 'SYSTEM',
-  type: 'PERCENT',
-  description: 'Test tolerance in percent',
-  schema: z.number().min(0).max(10),
-  defaultValue: 2,
-});
+// A declared SYSTEM setting (inv.abc.a_pct, 1–99, default 80): the database refuses undeclared keys (0113).
+const KEY = 'inv.abc.a_pct';
 
 beforeAll(async () => {
   await client.connect();
@@ -174,10 +168,10 @@ describe('settings', () => {
   it('lists declared settings with their defaults', async () => {
     const res = await get('admin', '/settings');
     expect(res.body).toContainEqual({
-      key: 'test.tolerance_pct',
-      description: 'Test tolerance in percent',
-      value: 2,
-      defaultValue: 2,
+      key: KEY,
+      description: expect.any(String),
+      value: 80,
+      defaultValue: 80,
       isDefault: true,
       group: 'SYSTEM',
       type: 'PERCENT',
@@ -187,21 +181,21 @@ describe('settings', () => {
   });
 
   it('changes a setting with a reason (audited) and services read the new value', async () => {
-    const res = await put('admin', 'test.tolerance_pct', { value: 5, reason: 'Supplier agreement' });
+    const res = await put('admin', KEY, { value: 5, reason: 'Supplier agreement' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ value: 5, isDefault: false });
     const admin = await authenticateToken(tokens.admin!);
-    expect(await withTransaction(txContext(admin), (tx) => getSetting<number>(tx, admin.companyId, 'test.tolerance_pct'))).toBe(5);
+    expect(await withTransaction(txContext(admin), (tx) => getSetting<number>(tx, admin.companyId, KEY))).toBe(5);
     const audit = await client.query(`SELECT reason FROM core.audit_log WHERE table_name = 'core.settings' ORDER BY id DESC LIMIT 1`);
     expect(audit.rows[0]).toEqual({ reason: 'Supplier agreement' });
   });
 
   it('refuses invalid values, unknown keys, missing reasons and non-admins', async () => {
-    expect((await put('admin', 'test.tolerance_pct', { value: 50, reason: 'Too much' })).status).toBe(400);
-    expect((await put('admin', 'test.tolerance_pct', { value: 'x', reason: 'Wrong type' })).status).toBe(400);
+    expect((await put('admin', KEY, { value: 100, reason: 'Too much' })).status).toBe(400);
+    expect((await put('admin', KEY, { value: 'x', reason: 'Wrong type' })).status).toBe(400);
     expect((await put('admin', 'test.unknown_key', { value: 1, reason: 'Unknown' })).status).toBe(404);
-    expect((await put('admin', 'test.tolerance_pct', { value: 3 })).status).toBe(400);
-    expect((await put('ceo', 'test.tolerance_pct', { value: 3, reason: 'CEO' })).status).toBe(403);
+    expect((await put('admin', KEY, { value: 3 })).status).toBe(400);
+    expect((await put('ceo', KEY, { value: 3, reason: 'CEO' })).status).toBe(403);
   });
 
   it('never deletes a setting row', async () => {

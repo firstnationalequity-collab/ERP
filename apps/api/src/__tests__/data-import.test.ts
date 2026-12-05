@@ -253,6 +253,60 @@ it('reconciles opening stock to GL and refuses legacy release without evidence o
   await glEqualsLedger();
 });
 
+// Review of PR #11: the dry run belongs to its user; the go-live date is fixed after the first opening import;
+// an opening invoice exists only inside its import; a legacy APPROVED material lot needs an independent QC signature.
+it('binds a dry run to the user who ran it and fixes the go-live date after the first opening import', async () => {
+  const customerId = await arCustomer('3000');
+  const body = await openingInvoices(customerId, 'LEGACY-BOUND');
+  const path = '/core/data-import/OPENING_CUSTOMER_INVOICES';
+  const check = await arPost('fm', `${path}/dry-run`, body);
+  assertArOk(check);
+  await createTestUser({ username: 'import_fm2', roleCodes: ['FINANCE_MANAGER'] });
+  const login = await request(app).post('/api/v1/core/auth/login').send({ username: 'import_fm2', password: TEST_PASSWORD });
+  assertArOk(login);
+  const other = await request(app).post(`/api/v1${path}/import`).set('Authorization', `Bearer ${login.body.accessToken as string}`)
+    .set('Idempotency-Key', 'bound-dry-run').send({ ...body, checkId: check.body.checkId });
+  expect({ status: other.status, code: other.body.error?.code }).toEqual({ status: 400, code: 'VALIDATION_FAILED' });
+  const moved = await arPut('fm', '/core/settings/fin.opening_date', { value: '2026-11-29', reason: 'Try to move the go-live date' });
+  expect({ status: moved.status, code: moved.body.error?.code }).toEqual({ status: 409, code: 'RECORD_LOCKED' });
+});
+
+it('refuses an opening invoice written outside its import transaction (database)', async () => {
+  const customerId = await arCustomer('3100');
+  await expect(withTransaction(systemContext('Direct opening invoice'), (tx) => tx.execute(sql`
+    INSERT INTO fin.ar_documents (doc_no, kind, status, customer_id, doc_date, total, origin, opening_import_id, legacy_invoice_no, legacy_original_pkr)
+    VALUES ('DIRECT-OPEN', 'SALES_INVOICE', 'DRAFT', ${customerId}, ${TEST_TODAY}, 10, 'OPENING',
+      (SELECT id FROM core.data_import_runs WHERE kind = 'OPENING_CUSTOMER_INVOICES' ORDER BY id LIMIT 1), 'DIRECT', 10)`)))
+    .rejects.toThrow(/must belong to this import transaction/);
+});
+
+it('carries a legacy APPROVED material lot only with evidence and an independent QC signature', async () => {
+  const [material] = (await db.execute<{ itemId: string; locationId: string }>(sql`
+    SELECT l.item_id::text AS "itemId", b.location_id::text AS "locationId" FROM inv.stock_balances b
+      JOIN inv.lots l ON l.id = b.lot_id JOIN master.items i ON i.id = l.item_id
+     WHERE i.type = 'RM' AND i.status = 'ACTIVE' AND l.owner_type = 'OWN' ORDER BY l.id LIMIT 1`)).rows;
+  if (!material) throw new Error('No RM lot in stock to take the item and location from');
+  const evidence = await request(app).post('/api/v1/core/attachments/core.companies/1').set('Authorization', `Bearer ${adminToken}`)
+    .set('Content-Type', 'application/pdf').set('X-File-Name', 'legacy-coa.pdf').send(Buffer.from('%PDF-1.4\nlegacy QC record'));
+  assertArOk(evidence, 201);
+  const body = await openingStock(material.itemId, material.locationId, 'APPROVED', String(evidence.body.id));
+  const stock = `${base}/OPENING_STOCK`;
+  const preview = await request(app).post(`${stock}/dry-run`).set('Authorization', auth()).send(body);
+  expect(preview.body).toMatchObject({ checkId: expect.any(String), errors: [] });
+  const commit = (authorization: object, key: string) => request(app).post(`${stock}/import`).set('Authorization', auth())
+    .set('Idempotency-Key', key).send({ ...body, checkId: preview.body.checkId, authorization });
+  const finance = { username: 'ar_flow_fm', password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Reviewed opening values' };
+  const qa = { ...finance, username: 'opening_quality', reason: 'QA is not QC' };
+  await createTestUser({ username: 'opening_qc', roleCodes: ['QC_MANAGER'] });
+  const qc = { ...finance, username: 'opening_qc', reason: 'Verified the legacy CoA' };
+  const qaOnly = await commit({ finance, qa }, 'stock-approved-qa-only');
+  expect(qaOnly.body.error.details.errors).toMatchObject([{ row: 2, code: 'WITNESS_REQUIRED' }]);
+  expect((await commit({ finance, qc: finance }, 'stock-approved-same-person')).body.error.code).toBe('SEGREGATION_OF_DUTIES');
+  assertArOk(await commit({ finance, qc }, 'stock-approved-qc'), 201);
+  expect((await db.execute(sql`SELECT status FROM inv.lots WHERE lot_no = 'LEGACY-APPROVED'`)).rows).toEqual([{ status: 'APPROVED' }]);
+  await glEqualsLedger();
+});
+
 it('refuses opening import once the configured go-live period is closed', async () => {
   const customerId = await arCustomer('5000');
   const body = await openingInvoices(customerId, 'LEGACY-CLOSED');

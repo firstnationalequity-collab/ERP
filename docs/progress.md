@@ -22,8 +22,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 **Working rule (owner 27-11, CLAUDE.md 11–12):** don't wait for answers; build the recommended answer, add a line to `docs/verification-list.md` and a PENDING OWNER row in decisions.md; stop only for a rule change, a hard-to-migrate structure change, or a failure you cannot fix.
 
 **M10 part A** (owner brief 03-12: code only, deployment is the company's job; choices in decisions.md "M10 item n", verification list Management):
-- [x] 1–8 (details in progress-log 03-12): HTTP security, rate limits, `parseEnv` + `bootstrap-admin`, `/health` `/ready`, backup / restore scripts (CI restore test), Dockerfiles + prod compose, web code split + chunk budget, route-permissions test (every route: login + key).
-- [ ] Part B (owner to decide, verification list): Sentry, S3 attachment driver, staging deploy by the company; then M10 Done-when "staging identical to production".
+- [x] 1–8 done (progress-log 03-12). [ ] Part B (owner to decide, verification list): Sentry, S3 attachment driver, staging deploy by the company; then M10 Done-when "staging identical to production".
 
 **Core enhancements** (owner 03-12; stock / posting / approval engines, so built here, not by Codex; choices in decisions.md "Core enhancement n"; demo `docs/demo/M10-core.md`, item 4 `docs/demo/M10-core-inventory.md`):
 - [x] 1. Inventory account per item category (0074): `fin.inventory_account_map`, Finance → Inventory accounts, reclass journal on remap, valuation per account. Test fixtures create categories with `mappedCategorySql()` (test/inventory-accounts.ts).
@@ -45,11 +44,13 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 - [x] Bank reconciliation (FIN-02, 0108): Finance → Bank reconciliation: import / enter lines, auto + manual match, unmatched lists, statement, month lock (Finance Manager).
 - [x] Controlled-substance register (API-06, 0109): QA → Controlled substances: annual quotas, quota report, register per lot; POs / GRNs over the quota refused (service + DB).
 
-**Dev safety 05-12** (owner brief; choices decisions.md "Dev safety n"):
-- [x] 1. `pnpm dev` runs db:migrate + db:seed first; the API refuses to start "Database is N migrations behind — run pnpm db:migrate"; `pnpm dev:fresh` (install, migrate, seed, seed:dev, seed:demo-data, dev); README.
-- [x] 2. "Every screen loads" test (`__tests__/every-screen-loads.test.ts`, in `pnpm test` / CI): each role's demo user calls every GET list/report route of the route table (`test/route-table.ts`) on the demo data: 200 with the key, 403 without; inputs per route in `SCREEN_INPUT`, exceptions with reasons in `NOT_A_SCREEN`.
+**Dev safety 05-12** done (progress-log 05-12): `pnpm dev` migrates + seeds; API refuses a DB behind its migrations; "every screen loads" test in CI (`test/route-table.ts`, `SCREEN_INPUT` / `NOT_A_SCREEN`).
 
-**Owner 04-12 / 05-12:** LC, fixed assets, IPC, printed-packaging, planning, bank reconciliation and controlled-substance defaults stay PENDING OWNER on the verification list (no change now). Settings must be editable in the app: **Codex is building Admin → Settings** (today only the `/core/settings` API); new settings must appear there.
+**Owner 04-12 / 05-12:** LC, fixed assets, IPC, printed-packaging, planning, bank reconciliation and controlled-substance defaults stay PENDING OWNER on the verification list (no change now). Dev-safety defaults (unreachable DB warns and starts; same check in production) stay PENDING OWNER.
+
+**PR #11 review 05-12** (Codex Admin → Settings + Excel import, merged; choices decisions.md "PR #11 review", PENDING OWNER):
+- [x] 1. Reviewed; fix 0113: `core.settings` DB guard (`core.setting_rules()` = code registry: type/range, reason, group key, GMP QA countersign). New settings: register in code AND add a row to `core.setting_rules()` (test fails otherwise); tests change settings with `setSettingForTest` (test/settings.ts), never raw SQL. Next free migration 0114.
+- [ ] 2. Demo data: approved price list + released FG lot/batch so price lookup and traceability join every-screen-loads.
 
 **Open questions for the owner:** see `docs/verification-list.md` (QC / QA sections hold the M4 defaults with how to verify; standing go-live items under Finance / QA / Management).
 

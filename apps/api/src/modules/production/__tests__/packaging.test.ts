@@ -17,6 +17,7 @@ import { createLot, postMovement } from '../../../engines/inventory';
 import { createTestUser, TEST_PASSWORD } from '../../../test/factories';
 import { mappedCategorySql } from '../../../test/inventory-accounts';
 import { packagingSubject, withinTolerance } from '../packaging.service';
+import { setSettingForTest } from '../../../test/settings';
 
 const app = createApp();
 const client = new pg.Client({ connectionString: databaseUrl });
@@ -74,7 +75,7 @@ async function dbError(userId: string, work: () => Promise<unknown>): Promise<st
   return 'no error';
 }
 const setTolerance = (pct: string) =>
-  inTx('1', () => client.query(`INSERT INTO core.settings (key, value) VALUES ('prod.packaging.tolerance_pct', $1::jsonb) ON CONFLICT (company_id, key) DO UPDATE SET value = $1::jsonb`, [pct]));
+  setSettingForTest('prod.packaging.tolerance_pct', JSON.parse(pct) as number);
 
 async function item(code: string, type: string, baseUom: string, shelfLifeMonths: number | null = null, printed = false): Promise<string> {
   const id = await inTx(userIds.wm!, async () => {
