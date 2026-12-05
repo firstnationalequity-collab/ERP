@@ -10,7 +10,7 @@ import { getSetting, registerSetting } from '../../core/settings/app-settings.se
  */
 export const EXTRA_ISSUE_DEVIATION_PCT = 'prod.extra_issue.deviation_pct';
 registerSetting({
-  key: EXTRA_ISSUE_DEVIATION_PCT,
+  key: EXTRA_ISSUE_DEVIATION_PCT, group: 'PRODUCTION', type: 'PERCENT', gmp: true,
   description: "Extra issues above this per cent of a material line's planned quantity need an OPEN deviation of the batch (0–100)",
   schema: z.number().min(0).max(100),
   defaultValue: 5,
@@ -24,7 +24,7 @@ export const extraIssueDeviationPct = (q: Queryable, companyId: string) => getSe
  */
 export const PACKAGING_TOLERANCE_PCT = 'prod.packaging.tolerance_pct';
 registerSetting({
-  key: PACKAGING_TOLERANCE_PCT,
+  key: PACKAGING_TOLERANCE_PCT, group: 'PRODUCTION', type: 'PERCENT', gmp: true,
   description: 'Printed packaging reconciles within this per cent of the issued quantity; outside it an OPEN deviation of the batch is named (0–100)',
   schema: z.number().min(0).max(100),
   defaultValue: 0,
@@ -38,6 +38,8 @@ export const packagingTolerancePct = (q: Queryable, companyId: string) => getSet
 export const MRP_LEAD_DAYS = 'prod.mrp.lead_days';
 registerSetting({
   key: MRP_LEAD_DAYS,
+  group: 'PRODUCTION',
+  type: 'DAYS',
   description: 'Planning: days a planned batch starts before its FG is first needed; its materials are needed that day (0–365)',
   schema: z.number().int().min(0).max(365),
   defaultValue: 14,

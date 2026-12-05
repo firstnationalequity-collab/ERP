@@ -28,7 +28,7 @@ export async function downloadAttachment(a: AttachmentDto): Promise<void> {
 }
 
 /** A list of files (read-only inside an approval); with onVoid, each live file gets a Void action. */
-export function AttachmentList({ items, onVoid }: { items: AttachmentDto[]; onVoid?(a: AttachmentDto): void }) {
+export function AttachmentList({ items, onVoid, showIds }: { items: AttachmentDto[]; onVoid?(a: AttachmentDto): void; showIds?: boolean }) {
   const { message } = App.useApp();
   return (
     <List
@@ -63,7 +63,7 @@ export function AttachmentList({ items, onVoid }: { items: AttachmentDto[]; onVo
               )
             }
             description={
-              `${formatBytes(a.sizeBytes)} · ${a.uploadedBy}, ${formatDateTime(a.uploadedAt)}${a.description ? ` · ${a.description}` : ''}` +
+              `${showIds ? `Attachment ID ${a.id} · ` : ''}${formatBytes(a.sizeBytes)} · ${a.uploadedBy}, ${formatDateTime(a.uploadedAt)}${a.description ? ` · ${a.description}` : ''}` +
               (a.voided ? ` · voided by ${a.voided.by}, ${formatDateTime(a.voided.at)}: ${a.voided.reason}` : '')
             }
           />
@@ -77,7 +77,9 @@ export function AttachmentList({ items, onVoid }: { items: AttachmentDto[]; onVo
  * List + upload for one record. `gmp`: the record is GMP evidence, so voiding a file also needs a QA Manager
  * e-signature (owner 2026-11-25, answer 1).
  */
-export function AttachmentsPanel({ recordTable, recordId, canUpload, gmp = false }: { recordTable: string; recordId: string; canUpload: boolean; gmp?: boolean }) {
+export function AttachmentsPanel({ recordTable, recordId, canUpload, gmp = false, showIds }: {
+  recordTable: string; recordId: string; canUpload: boolean; gmp?: boolean; showIds?: boolean;
+}) {
   const { message } = App.useApp();
   const qc = useQueryClient();
   const key = ['attachments', recordTable, recordId];
@@ -104,7 +106,7 @@ export function AttachmentsPanel({ recordTable, recordId, canUpload, gmp = false
 
   return (
     <>
-      <AttachmentList items={list.data ?? []} onVoid={canUpload ? setVoiding : undefined} />
+      <AttachmentList items={list.data ?? []} onVoid={canUpload ? setVoiding : undefined} showIds={showIds} />
       <ESignModal
         open={gmp && voiding !== null}
         title={`Void ${voiding?.fileName ?? ''}`}

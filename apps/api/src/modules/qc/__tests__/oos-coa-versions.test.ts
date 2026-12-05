@@ -433,7 +433,10 @@ describe('certificate of analysis: header from settings and correction as a new 
   const issue = (lotId: string) => call('qcm', 'post', '/qc/coas', { lotId, ...sig('APPROVED', 'CoA for the customer file') });
   const reissue = (who: string, id: string, meaning = 'APPROVED', password = TEST_PASSWORD) =>
     call(who, 'post', `/qc/coas/${id}/reissue`, sig(meaning, 'Manufacturer name misspelt on version 1', password));
-  const setting = (key: string, value: unknown) => call('admin', 'put', `/core/settings/${key}`, { value, reason: 'CoA header test' });
+  const setting = (key: string, value: unknown) => call('admin', 'put', `/core/settings/${key}`, {
+    value, reason: 'CoA header test',
+    countersign: { username: 'oos_qa', password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Verified header' },
+  });
 
   it('prints the company name, address and DRAP licence from settings, with the logo when one is set', async () => {
     expect((await setting('company.name', 'Albert Pharmaceuticals (Pvt) Ltd')).status).toBe(200);

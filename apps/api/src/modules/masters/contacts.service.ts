@@ -1,5 +1,5 @@
 import type { PartyContactDto, PartyContactInput, PartyContactKind } from '@albert/shared';
-import { db, withTransaction, type Queryable } from '../../db/client';
+import { db, inTransaction, type Queryable, type Tx } from '../../db/client';
 import { txContext, type AuthContext } from '../../core/auth/auth.service';
 import { AppError } from '../../core/errors';
 import { findCustomer, findVendor } from './masters.repo';
@@ -19,9 +19,9 @@ export async function listContacts(auth: AuthContext, kind: PartyContactKind, pa
   return (await repo.list(db, auth.companyId, kind, partyId)).map(dto);
 }
 
-export async function writeContact(auth: AuthContext, kind: PartyContactKind, partyId: string, input: PartyContactInput, contactId?: string) {
+export async function writeContact(auth: AuthContext, kind: PartyContactKind, partyId: string, input: PartyContactInput, contactId?: string, transaction?: Tx) {
   if (!auth.permissions.has(manageKeys[kind])) throw new AppError('FORBIDDEN', 'Missing contact management permission');
-  return withTransaction(txContext(auth, contactId ? 'edit party contact' : 'add party contact'), async (tx) => {
+  return inTransaction(transaction, txContext(auth, contactId ? 'edit party contact' : 'add party contact'), async (tx) => {
     await assertParty(tx, auth.companyId, kind, partyId, true);
     if (contactId && !await repo.find(tx, auth.companyId, kind, partyId, contactId)) throw new AppError('NOT_FOUND', 'Contact not found');
     if (input.isPrimary) await repo.removePrimary(tx, auth.companyId, kind, partyId, contactId);

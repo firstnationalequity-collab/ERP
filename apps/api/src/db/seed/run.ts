@@ -51,6 +51,8 @@ export const DEFAULT_SERIES = [
   { docType: 'DELIVERY_ORDER', name: 'Delivery order', prefix: 'DO', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'RETURN_RECEIPT', name: 'Customer return receipt', prefix: 'SR', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'SALES_INVOICE', name: 'Sales invoice', prefix: 'SI', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'OPENING_AR', name: 'Opening customer invoice', prefix: 'OAR', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
+  { docType: 'OPENING_AP', name: 'Opening vendor invoice', prefix: 'OAP', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'CREDIT_NOTE', name: 'Customer credit note', prefix: 'CN', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'CUSTOMER_RECEIPT', name: 'Customer receipt', prefix: 'CR', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },
   { docType: 'DEVIATION', name: 'QA deviation', prefix: 'DEV', pattern: '{PREFIX}-{FY}-{SEQ:5}', reset: 'FISCAL_YEAR' },

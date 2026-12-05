@@ -26,6 +26,8 @@ const get = (who: string, url: string) => request(app).get(`/api/v1/core${url}`)
 
 registerSetting({
   key: 'test.tolerance_pct',
+  group: 'SYSTEM',
+  type: 'PERCENT',
   description: 'Test tolerance in percent',
   schema: z.number().min(0).max(10),
   defaultValue: 2,
@@ -38,6 +40,8 @@ beforeAll(async () => {
     ['admin', 'SYSTEM_ADMIN'],
     ['ceo', 'CEO'],
     ['qam', 'QA_MANAGER'],
+    ['qam2', 'QA_MANAGER'],
+    ['pm', 'PRODUCTION_MANAGER'],
     ['planner', 'PLANNER'],
     ['fm', 'FINANCE_MANAGER'],
   ] as const) {
@@ -175,6 +179,10 @@ describe('settings', () => {
       value: 2,
       defaultValue: 2,
       isDefault: true,
+      group: 'SYSTEM',
+      type: 'PERCENT',
+      input: 'NUMBER',
+      requiresCountersign: false,
     });
   });
 
@@ -198,5 +206,33 @@ describe('settings', () => {
 
   it('never deletes a setting row', async () => {
     await expect(client.query(`DELETE FROM core.settings`)).rejects.toThrow(/APPEND_ONLY/);
+  });
+
+  it('lists and updates only the settings assigned to a manager’s group', async () => {
+    const finance = await get('fm', '/settings');
+    expect(finance.status).toBe(200);
+    expect(finance.body).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'fin.credit_note_threshold', type: 'PKR' })]));
+    expect(finance.body.every((row: { group: string }) => row.group === 'FINANCE')).toBe(true);
+    expect((await put('admin', 'fin.credit_note_threshold', { value: '12', reason: 'Reviewed limit' })).status).toBe(403);
+    expect((await put('fm', 'fin.credit_note_threshold', { value: '12.501', reason: 'Reviewed limit' })).status).toBe(400);
+    expect((await put('fm', 'fin.credit_note_threshold', { value: '12.50', reason: 'Reviewed limit' })).status).toBe(200);
+    expect((await put('fm', 'fin.rate.max_age_days', { value: 1.5, reason: 'Reviewed rate age' })).status).toBe(400);
+    expect((await put('admin', 'purch.po.allow_without_pr', { value: 'yes', reason: 'Reviewed exception' })).status).toBe(400);
+    expect((await get('ceo', '/settings')).status).toBe(403);
+  });
+
+  it('requires a separate QA countersigner and records their signature on the audited setting', async () => {
+    const request = { value: 3, reason: 'Approved reconciliation limit' };
+    const witness = (username: string) => ({ username, password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Reviewed GMP impact' });
+    expect((await put('pm', 'prod.packaging.tolerance_pct', request)).status).toBe(403);
+    expect((await put('pm', 'prod.packaging.tolerance_pct', { ...request, countersign: witness('u_fm') })).status).toBe(403);
+    expect((await put('qam', 'purch.grn.min_shelf_life_pct', { ...request, countersign: witness('u_qam') })).status).toBe(403);
+    expect((await put('qam', 'purch.grn.min_shelf_life_pct', { ...request, countersign: witness('u_qam2') })).status).toBe(200);
+    expect((await put('pm', 'prod.packaging.tolerance_pct', { ...request, countersign: witness('u_qam') })).status).toBe(200);
+    const audit = await client.query(`SELECT a.reason, e.user_id::text, e.meaning FROM core.settings s
+      JOIN core.audit_log a ON a.table_name='core.settings' AND a.record_id=s.id::text
+      JOIN core.e_signatures e ON e.record_table='core.settings' AND e.record_id=s.id::text
+      WHERE s.key='prod.packaging.tolerance_pct'`);
+    expect(audit.rows).toEqual([{ reason: request.reason, user_id: ids.qam, meaning: 'APPROVED' }]);
   });
 });

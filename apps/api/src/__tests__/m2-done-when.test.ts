@@ -17,6 +17,10 @@ import { runSeed } from '../db/seed/run';
 import { permissionKeysForUser } from '../core/auth/auth.repo';
 import type { Actor } from '../core/transition/transition';
 import { verifyWitness } from '../core/esign/esign.service';
+import { dryRunImport, runImport } from '../core/data-import/data-import.service';
+import { openingStockTemplate } from '../core/data-import/opening-stock-workbook';
+import { templateWorkbook } from '../core/data-import/workbook';
+import { updateSetting } from '../core/settings/app-settings.service';
 import { createTestUser, TEST_PASSWORD } from '../test/factories';
 import { rejectLotForTest } from '../test/lot-fixtures';
 import { batchReleaseFixture } from '../test/batch-release-fixtures';
@@ -323,6 +327,21 @@ describe('M2 Done when', () => {
   });
 
   it('5. GL inventory = Σ ledger movement values after every movement type (per inventory account)', async () => {
+    const meta = { ip: null, userAgent: 'vitest' };
+    const importActor = (name: string) => ({ ...actors[name]!, username: `d_${name}`, sessionId: '0', mustChangePassword: false, passwordExpired: false });
+    await updateSetting(importActor('fm'), 'fin.opening_date', { value: DATE, reason: 'Opening inventory reconciliation' }, meta);
+    const bytes = await templateWorkbook(openingStockTemplate.columns,
+      { itemId: ids.apiOk, locationId: ids.loc1, lotNo: 'DW-OPENING', status: 'QUARANTINE', qty: '10', unitCost: '3.50' });
+    const input = { fileName: 'opening-lot.xlsx', file: bytes.toString('base64') };
+    const auth = importActor('wm');
+    const check = await dryRunImport(auth, 'OPENING_STOCK', input);
+    expect(check.errors).toEqual([]);
+    if (!check.checkId) throw new Error('Opening dry run did not return a check ID');
+    await runImport(auth, 'OPENING_STOCK', { ...input, checkId: check.checkId, authorization: { finance: {
+      username: 'd_fm', password: TEST_PASSWORD, meaning: 'APPROVED', reason: 'Verified legacy value',
+    } } }, meta);
+    await expectGlEqualsLedger('OPENING_RECEIPT');
+
     // RECEIPT — RM and API (API on its own stock account).
     const rmA = await newLot('store', { itemId: ids.rmOk, lotNo: 'DW-A', unitCost: '3.33' });
     await postDoc('store', [{ lotId: rmA.id, qty: '100' }], 'GRN'); // 333.00

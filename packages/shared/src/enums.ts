@@ -42,7 +42,7 @@ export type LotStatus = (typeof LotStatus)[number];
  * How a lot came to exist (inv.lots.source, 0017). RECEIPT, OUTPUT and SALES_RETURN movements go only into lots of
  * their own source. A SALES_RETURN lot is created in HOLD, linked to the original lot (owner 2026-11-18, Q9).
  */
-export const LotSource = ['GRN', 'PRODUCTION_OUTPUT', 'SALES_RETURN'] as const;
+export const LotSource = ['GRN', 'PRODUCTION_OUTPUT', 'SALES_RETURN', 'OPENING'] as const;
 export type LotSource = (typeof LotSource)[number];
 
 /**
@@ -83,11 +83,12 @@ export const StockMovementType = [
   'ROUNDING_SWEEP', // value only (qty 0, no location): clears the paisa left on an empty lot; posting engine only (0016)
   'VALUE_ADJUSTMENT', // value only (qty 0, no location): raises or lowers a lot's value and unit cost (owner Q8, 0017)
   'SAMPLE_ISSUE', // QC sample out of a QUARANTINE / UNDER_TEST lot, qc.result.enter only; reason_code = QcSampleType (owner 2026-11-27, 0035)
+  'OPENING_RECEIPT',
 ] as const;
 export type StockMovementType = (typeof StockMovementType)[number];
 
 /** Movement types that add stock to a location (the rest remove it). SQL: inv.is_inbound, tested equal. */
-export const InboundMovementTypes: readonly StockMovementType[] = ['RECEIPT', 'ISSUE_RETURN', 'OUTPUT', 'SALES_RETURN', 'TRANSFER_IN', 'ADJUSTMENT_IN'];
+export const InboundMovementTypes: readonly StockMovementType[] = ['RECEIPT', 'ISSUE_RETURN', 'OUTPUT', 'SALES_RETURN', 'TRANSFER_IN', 'ADJUSTMENT_IN', 'OPENING_RECEIPT'];
 
 export const BatchStatus = [
   'PLANNED',
@@ -436,6 +437,9 @@ export const PostingEvent = [
   'ASSET_ACQUISITION',
   'DEPRECIATION',
   'ASSET_DISPOSAL',
+  'OPENING_STOCK',
+  'OPENING_AR',
+  'OPENING_AP',
 ] as const;
 export type PostingEvent = (typeof PostingEvent)[number];
 
@@ -477,6 +481,7 @@ export const AccountRole = [
   'FIXED_ASSET_CLEARING', // cost of an asset capitalised, until Finance clears it against the supplier's bill. Placeholder 2140
   'ASSET_DISPOSAL_GAIN', // placeholder 4400
   'ASSET_DISPOSAL_LOSS', // placeholder 6610
+  'OPENING_BALANCE_EQUITY',
 ] as const;
 export type AccountRole = (typeof AccountRole)[number];
 
@@ -521,6 +526,9 @@ export const PostingEventRoles: Readonly<Record<PostingEvent, readonly AccountRo
   ASSET_ACQUISITION: ['FIXED_ASSET_COST', 'ACCUMULATED_DEPRECIATION', 'FIXED_ASSET_CLEARING'],
   DEPRECIATION: ['DEPRECIATION_EXPENSE', 'ACCUMULATED_DEPRECIATION'],
   ASSET_DISPOSAL: ['ACCUMULATED_DEPRECIATION', 'BANK', 'ASSET_DISPOSAL_LOSS', 'ASSET_DISPOSAL_GAIN', 'FIXED_ASSET_COST'],
+  OPENING_STOCK: ['INVENTORY', 'OPENING_BALANCE_EQUITY'],
+  OPENING_AR: ['ACCOUNTS_RECEIVABLE', 'OPENING_BALANCE_EQUITY'],
+  OPENING_AP: ['ACCOUNTS_PAYABLE', 'OPENING_BALANCE_EQUITY'],
 };
 
 /** Roles resolved from the line's asset category (0091), like INVENTORY from the item category. */

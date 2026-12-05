@@ -24,7 +24,7 @@ import {
   type UpdateVendorRequest,
   type VendorDto,
 } from '@albert/shared';
-import { db, withTransaction, type Tx } from '../../db/client';
+import { db, inTransaction, withTransaction, type Tx } from '../../db/client';
 import { customers, vendors } from '../../db/schema/masters';
 import { AppError } from '../../core/errors';
 import { companyToday } from '../../core/dates';
@@ -119,8 +119,8 @@ export async function getCustomer(auth: AuthContext, id: string): Promise<Custom
   return stamped(found(await repo.findCustomer(db, auth.companyId, id), 'Customer'));
 }
 
-export async function createCustomer(auth: AuthContext, input: CreateCustomerRequest): Promise<CustomerDto> {
-  const row = await withTransaction(txContext(auth), async (tx) => {
+export async function createCustomer(auth: AuthContext, input: CreateCustomerRequest, transaction?: Tx): Promise<CustomerDto> {
+  const row = await inTransaction(transaction, txContext(auth), async (tx) => {
     const created = await repo.insertCustomer(tx, { ...input, status: 'DRAFT' });
     await recordInitialStatus(tx, CustomerMoves, { entityId: created.id, to: 'DRAFT', actor: auth });
     return created;
@@ -150,8 +150,8 @@ export async function listAddresses(auth: AuthContext, customerId: string): Prom
   return (await repo.listAddresses(db, auth.companyId, customerId)).map(stamped);
 }
 
-export async function createAddress(auth: AuthContext, customerId: string, input: CreateAddressRequest): Promise<AddressDto> {
-  const row = await withTransaction(txContext(auth), async (tx) => {
+export async function createAddress(auth: AuthContext, customerId: string, input: CreateAddressRequest, transaction?: Tx): Promise<AddressDto> {
+  const row = await inTransaction(transaction, txContext(auth), async (tx) => {
     found(await repo.findCustomer(tx, auth.companyId, customerId, true), 'Customer');
     if (input.isDefault) await repo.clearDefaultAddress(tx, customerId, input.type);
     return repo.insertAddress(tx, { customerId, ...input });
@@ -218,8 +218,8 @@ export async function getVendor(auth: AuthContext, id: string): Promise<VendorDt
   return stamped(found(await repo.findVendor(db, auth.companyId, id), 'Vendor'));
 }
 
-export async function createVendor(auth: AuthContext, input: CreateVendorRequest): Promise<VendorDto> {
-  const row = await withTransaction(txContext(auth), async (tx) => {
+export async function createVendor(auth: AuthContext, input: CreateVendorRequest, transaction?: Tx): Promise<VendorDto> {
+  const row = await inTransaction(transaction, txContext(auth), async (tx) => {
     await assertVendorTax(tx, auth.companyId, input);
     const created = await repo.insertVendor(tx, { ...input, status: 'DRAFT' });
     await recordInitialStatus(tx, VendorMoves, { entityId: created.id, to: 'DRAFT', actor: auth });

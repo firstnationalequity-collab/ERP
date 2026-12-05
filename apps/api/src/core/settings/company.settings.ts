@@ -20,25 +20,25 @@ export const COMPANY_DRAP_LICENCE = 'company.drap_licence_no';
 export const COMPANY_LOGO = 'company.logo';
 
 registerSetting({
-  key: COMPANY_NAME,
+  key: COMPANY_NAME, group: 'SYSTEM', type: 'TEXT', gmp: true,
   description: 'Company legal name printed on documents (CoA header)',
   schema: z.string().trim().min(1).max(200),
   defaultValue: 'Albert Pharmaceuticals',
 });
 registerSetting({
-  key: COMPANY_ADDRESS,
+  key: COMPANY_ADDRESS, group: 'SYSTEM', type: 'TEXT', gmp: true,
   description: 'Company address printed on documents (CoA header)',
   schema: z.string().trim().min(1).max(500),
   defaultValue: '[Company address — set in Settings: company.address]',
 });
 registerSetting({
-  key: COMPANY_DRAP_LICENCE,
+  key: COMPANY_DRAP_LICENCE, group: 'SYSTEM', type: 'TEXT', gmp: true,
   description: 'DRAP drug manufacturing licence number printed on documents (CoA header)',
   schema: z.string().trim().min(1).max(100),
   defaultValue: '[DRAP licence no. — set in Settings: company.drap_licence_no]',
 });
 registerSetting({
-  key: COMPANY_LOGO,
+  key: COMPANY_LOGO, group: 'SYSTEM', type: 'TEXT',
   description: 'Company logo on documents: id of a PNG / JPEG attached to the company (core.companies), or empty for none',
   // A digit-only JSON string reads back from jsonb as a number, so both are accepted and normalised to the id string.
   // Empty = no logo (a setting is never null: core.settings.value is NOT NULL).

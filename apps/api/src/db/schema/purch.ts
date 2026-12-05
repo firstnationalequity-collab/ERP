@@ -249,6 +249,9 @@ export const vendorInvoices = purch.table('vendor_invoices', {
   reversedAt: tstz('reversed_at'),
   reversalDate: date('reversal_date', { mode: 'string' }),
   reversalReason: text('reversal_reason'),
+  origin: text('origin').$type<'NATIVE' | 'OPENING'>().notNull().default('NATIVE'),
+  openingImportId: bigintString('opening_import_id'),
+  legacyOriginalPkr: numeric('legacy_original_pkr', { precision: 18, scale: 2 }),
   ...auditColumns(),
 });
 

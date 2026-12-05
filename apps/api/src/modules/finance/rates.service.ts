@@ -14,7 +14,7 @@ import { getSetting, registerSetting } from '../../core/settings/app-settings.se
 /** Owner 2026-11-25 (answer 3): how old the latest rate may be, in days, before a document is refused. */
 export const RATE_MAX_AGE_SETTING = 'fin.rate.max_age_days';
 registerSetting({
-  key: RATE_MAX_AGE_SETTING,
+  key: RATE_MAX_AGE_SETTING, group: 'FINANCE', type: 'DAYS',
   description: 'A document uses the latest exchange rate on or before its date, no older than this many days (else RATE_MISSING)',
   schema: z.number().int().min(0).max(31),
   defaultValue: 3,

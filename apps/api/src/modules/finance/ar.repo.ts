@@ -30,6 +30,14 @@ export const allocations = (q: Queryable, id: string) => q.select().from(arAlloc
 export async function insertDocument(tx: Tx, row: typeof arDocuments.$inferInsert) {
   return (await tx.insert(arDocuments).values(row).returning())[0]!;
 }
+export async function openingReferenceTaken(q: Queryable, companyId: string, customerId: string, reference: string) {
+  const [found] = await q.select({ id: arDocuments.id }).from(arDocuments).where(and(
+    eq(arDocuments.companyId, companyId), eq(arDocuments.customerId, customerId), eq(arDocuments.origin, 'OPENING'),
+    sql`${arDocuments.status}<>'REVERSED'`,
+    sql`upper(btrim(${arDocuments.legacyInvoiceNo}))=upper(btrim(${reference}))`,
+  )).limit(1);
+  return Boolean(found);
+}
 export const insertInvoiceLines = (tx: Tx, lines: (typeof arInvoiceLines.$inferInsert)[]) => tx.insert(arInvoiceLines).values(lines);
 export const insertCreditLines = (tx: Tx, lines: (typeof arCreditLines.$inferInsert)[]) => tx.insert(arCreditLines).values(lines);
 export const insertAllocations = (tx: Tx, lines: (typeof arAllocations.$inferInsert)[]) => tx.insert(arAllocations).values(lines);

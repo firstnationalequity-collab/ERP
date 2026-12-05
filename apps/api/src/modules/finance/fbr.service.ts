@@ -39,6 +39,7 @@ function channel(runtime: FbrRuntime) {
 export async function enqueueFbr(tx: Tx, actor: Actor, documentId: string, credit = false, runtime = fbrRuntime) {
   const active = channel(runtime);
   if (!active) return;
+  if ((await document(tx, actor.companyId, documentId))?.origin === 'OPENING') return;
   const row = await repo.insertSubmission(tx, documentId, active);
   if (row) await recordInitialStatus(tx, credit ? creditQueueMoves : invoiceQueueMoves, { entityId: row.id, to: 'PENDING', actor });
 }

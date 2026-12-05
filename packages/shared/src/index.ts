@@ -56,3 +56,4 @@ export * from './schemas/qa/deviations';
 export * from './schemas/qa/release';
 export * from './schemas/qa/controlled';
 export * from './schemas/inv/adjustments';
+export * from './schemas/core/data-import';

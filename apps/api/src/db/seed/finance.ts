@@ -66,6 +66,7 @@ export const PLACEHOLDER_ACCOUNTS: readonly AccountSeed[] = [
   { code: '3000', name: 'Equity', type: 'EQUITY', header: true },
   { code: '3100', name: 'Share capital', type: 'EQUITY', parent: '3000' },
   { code: '3200', name: 'Retained earnings', type: 'EQUITY', parent: '3000' },
+  { code: '3900', name: 'Opening balance equity', type: 'EQUITY', parent: '3000' },
   { code: '4000', name: 'Income', type: 'INCOME', header: true },
   { code: '4100', name: 'Sales - own products', type: 'INCOME', parent: '4000' },
   { code: '4200', name: 'Conversion revenue - toll manufacturing', type: 'INCOME', parent: '4000' },
@@ -132,6 +133,7 @@ export const PLACEHOLDER_ROLE_ACCOUNTS: Readonly<Record<AccountRole, string>> = 
   FIXED_ASSET_CLEARING: '2140',
   ASSET_DISPOSAL_GAIN: '4400',
   ASSET_DISPOSAL_LOSS: '6610',
+  OPENING_BALANCE_EQUITY: '3900',
 };
 
 /** PLACEHOLDER asset categories (0091; methods and rates: Finance to confirm). */

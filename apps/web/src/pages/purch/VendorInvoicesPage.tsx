@@ -64,7 +64,7 @@ export function VendorInvoicesPage() {
           { key: 'docNo', title: 'Number' },
           { key: 'vendorName', title: 'Vendor', render: (r) => `${r.vendorCode} — ${r.vendorName}`, exportValue: (r) => r.vendorCode },
           { key: 'vendorInvoiceNo', title: "Vendor's no." },
-          { key: 'invoiceType', title: 'Type', render: (r) => (r.invoiceType === 'GOODS' ? `Goods · ${r.poDocNo ?? ''}` : 'Charges') },
+          { key: 'invoiceType', title: 'Type', render: (r) => r.origin === 'OPENING' ? 'Opening balance' : r.invoiceType === 'GOODS' ? `Goods · ${r.poDocNo ?? ''}` : 'Charges' },
           { key: 'invoiceDate', title: 'Date', render: (r) => formatDate(r.invoiceDate), exportValue: (r) => formatDate(r.invoiceDate) },
           { key: 'dueDate', title: 'Due', render: (r) => formatDate(r.dueDate), exportValue: (r) => formatDate(r.dueDate) },
           { key: 'totalAmount', title: 'Total', render: (r) => `${r.currency} ${formatDecimal(r.totalAmount)}`, exportValue: (r) => r.totalAmount, exportFormat: 'money' },
@@ -354,7 +354,8 @@ function InvoiceDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
           <Descriptions size="small" column={2} bordered>
             <Descriptions.Item label="Vendor">{inv.vendorCode} — {inv.vendorName}</Descriptions.Item>
             <Descriptions.Item label="Status"><StatusTag status={inv.status} /></Descriptions.Item>
-            <Descriptions.Item label="Type">{inv.invoiceType === 'GOODS' ? `Goods · PO ${inv.poDocNo}` : 'Charges (landed-cost clearing)'}</Descriptions.Item>
+            <Descriptions.Item label="Type">{inv.origin === 'OPENING' ? 'Opening balance' : inv.invoiceType === 'GOODS' ? `Goods · PO ${inv.poDocNo}` : 'Charges (landed-cost clearing)'}</Descriptions.Item>
+            {inv.origin === 'OPENING' && <Descriptions.Item label="Original amount (PKR)">{formatDecimal(inv.legacyOriginalPkr)}</Descriptions.Item>}
             <Descriptions.Item label="Vendor's number">{inv.vendorInvoiceNo}</Descriptions.Item>
             <Descriptions.Item label="Invoice date">{formatDate(inv.invoiceDate)}</Descriptions.Item>
             <Descriptions.Item label="Due">{formatDate(inv.dueDate)}</Descriptions.Item>
@@ -375,7 +376,7 @@ function InvoiceDrawer({ id, onClose, onChanged }: { id: string; onClose(): void
             <Descriptions.Item label="Entered by">{inv.createdByName}</Descriptions.Item>
             {inv.notes && <Descriptions.Item label="Notes">{inv.notes}</Descriptions.Item>}
           </Descriptions>
-          {['POSTED', 'REVERSED'].includes(inv.status) && <FinancialImpact sourceType="VENDOR_INVOICE" sourceId={inv.id} />}
+          {['POSTED', 'REVERSED'].includes(inv.status) && <FinancialImpact sourceType={inv.origin === 'OPENING' ? 'OPENING_AP' : 'VENDOR_INVOICE'} sourceId={inv.id} />}
           <Typography.Title level={5} style={{ marginTop: 16 }}>Lines</Typography.Title>
           <Table rowKey="id" size="small" pagination={false} dataSource={inv.lines} columns={lineCols} />
         </>

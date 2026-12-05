@@ -39,7 +39,7 @@ import type {
   UpdateWarehouseRequest,
   WarehouseDto,
 } from '@albert/shared';
-import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
+import { db, inTransaction, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { addDays, companyToday } from '../../core/dates';
 import {
   itemCategories,
@@ -187,8 +187,8 @@ export async function listUoms(auth: AuthContext, query: MasterListQuery): Promi
 export async function getUom(auth: AuthContext, id: string): Promise<UomDto> {
   return stamped(found(await repo.findUom(db, auth.companyId, id), 'Unit of measure'));
 }
-export async function createUom(auth: AuthContext, input: CreateUomRequest): Promise<UomDto> {
-  return stamped(await withTransaction(txContext(auth), (tx) => repo.insertUom(tx, input)));
+export async function createUom(auth: AuthContext, input: CreateUomRequest, transaction?: Tx): Promise<UomDto> {
+  return stamped(await inTransaction(transaction, txContext(auth), (tx) => repo.insertUom(tx, input)));
 }
 export async function updateUom(auth: AuthContext, id: string, input: UpdateNameRequest): Promise<UomDto> {
   await withTransaction(txContext(auth), async (tx) => {
@@ -241,8 +241,8 @@ export async function getConversion(auth: AuthContext, id: string): Promise<Conv
   return stamped(found(await repo.findConversion(db, auth.companyId, id), 'Unit conversion'));
 }
 /** Conversions are never edited (documents may have used the factor): deactivate and add a new one. */
-export async function createConversion(auth: AuthContext, input: CreateConversionRequest): Promise<ConversionDto> {
-  const row = await withTransaction(txContext(auth), async (tx) => {
+export async function createConversion(auth: AuthContext, input: CreateConversionRequest, transaction?: Tx): Promise<ConversionDto> {
+  const row = await inTransaction(transaction, txContext(auth), async (tx) => {
     if (input.itemId) await assertReference(tx, 'master.items', auth.companyId, input.itemId, 'Item');
     await assertReference(tx, 'master.uoms', auth.companyId, input.fromUomId, 'From unit');
     await assertReference(tx, 'master.uoms', auth.companyId, input.toUomId, 'To unit');
@@ -261,8 +261,8 @@ export async function listWarehouses(auth: AuthContext, query: MasterListQuery):
 export async function getWarehouse(auth: AuthContext, id: string): Promise<WarehouseDto> {
   return stamped(found(await repo.findWarehouse(db, auth.companyId, id), 'Warehouse'));
 }
-export async function createWarehouse(auth: AuthContext, input: CreateWarehouseRequest): Promise<WarehouseDto> {
-  return stamped(await withTransaction(txContext(auth), (tx) => repo.insertWarehouse(tx, input)));
+export async function createWarehouse(auth: AuthContext, input: CreateWarehouseRequest, transaction?: Tx): Promise<WarehouseDto> {
+  return stamped(await inTransaction(transaction, txContext(auth), (tx) => repo.insertWarehouse(tx, input)));
 }
 export async function updateWarehouse(auth: AuthContext, id: string, input: UpdateWarehouseRequest): Promise<WarehouseDto> {
   await withTransaction(txContext(auth), async (tx) => {
@@ -314,8 +314,8 @@ export async function listLocations(auth: AuthContext, query: MasterListQuery): 
 export async function getLocation(auth: AuthContext, id: string): Promise<LocationDto> {
   return stamped(found(await repo.findLocation(db, auth.companyId, id), 'Location'));
 }
-export async function createLocation(auth: AuthContext, input: CreateLocationRequest): Promise<LocationDto> {
-  const row = await withTransaction(txContext(auth), async (tx) => {
+export async function createLocation(auth: AuthContext, input: CreateLocationRequest, transaction?: Tx): Promise<LocationDto> {
+  const row = await inTransaction(transaction, txContext(auth), async (tx) => {
     await assertReference(tx, 'master.warehouses', auth.companyId, input.warehouseId, 'Warehouse');
     return repo.insertLocation(tx, input);
   });
@@ -482,21 +482,21 @@ export async function listPriceLists(auth: AuthContext, query: MasterListQuery):
     query,
   );
 }
-export async function getPriceList(auth: AuthContext, id: string): Promise<PriceListDto> {
-  const row = found(await repo.findPriceList(db, auth.companyId, id), 'Price list');
-  const approvalsOf = await latestApprovalIds(db, auth.companyId, PRICE_LIST_TABLE, [id]);
-  const lines = await repo.priceListLinesOf(db, id);
+export async function getPriceList(auth: AuthContext, id: string, q: Queryable = db): Promise<PriceListDto> {
+  const row = found(await repo.findPriceList(q, auth.companyId, id), 'Price list');
+  const approvalsOf = await latestApprovalIds(q, auth.companyId, PRICE_LIST_TABLE, [id]);
+  const lines = await repo.priceListLinesOf(q, id);
   return {
     ...stamped(row),
     approvalId: approvalsOf.get(id) ?? null,
-    lines: await Promise.all(lines.map((l) => priceListLineDto(db, row, l))),
+    lines: await Promise.all(lines.map((l) => priceListLineDto(q, row, l))),
   };
 }
 
 // ---------------------------------------------------------------- drafting
 
-export async function createPriceList(auth: AuthContext, input: CreatePriceListRequest): Promise<PriceListDto> {
-  const row = await withTransaction(txContext(auth), async (tx) => {
+export async function createPriceList(auth: AuthContext, input: CreatePriceListRequest, transaction?: Tx): Promise<PriceListDto> {
+  const row = await inTransaction(transaction, txContext(auth), async (tx) => {
     refuseBackdated(input.validFrom, companyToday());
     if (input.customerId) await assertReference(tx, 'master.customers', auth.companyId, input.customerId, 'Customer');
     const created = await repo.insertPriceList(tx, {
@@ -511,7 +511,7 @@ export async function createPriceList(auth: AuthContext, input: CreatePriceListR
     await recordInitialStatus(tx, PriceListMoves, { entityId: created.id, to: 'DRAFT', actor: auth });
     return created;
   });
-  return getPriceList(auth, row.id);
+  return getPriceList(auth, row.id, transaction);
 }
 
 export async function updatePriceList(auth: AuthContext, id: string, input: UpdatePriceListRequest): Promise<PriceListDto> {
@@ -556,8 +556,8 @@ export async function updatePriceList(auth: AuthContext, id: string, input: Upda
   return getPriceList(auth, id);
 }
 
-export async function addPriceListLine(auth: AuthContext, priceListId: string, input: CreatePriceListLineRequest): Promise<PriceListLineDto> {
-  const { row, list } = await withTransaction(txContext(auth), async (tx) => {
+export async function addPriceListLine(auth: AuthContext, priceListId: string, input: CreatePriceListLineRequest, transaction?: Tx): Promise<PriceListLineDto> {
+  const { row, list } = await inTransaction(transaction, txContext(auth), async (tx) => {
     const l = await lockedList(tx, auth.companyId, priceListId);
     assertLinesEditable(l, companyToday());
     if (!l.isActive) throw new AppError('VALIDATION_FAILED', 'The price list is not active');
@@ -566,7 +566,7 @@ export async function addPriceListLine(auth: AuthContext, priceListId: string, i
     await checkLineMrp(tx, l, input);
     return { row: await repo.insertPriceListLine(tx, { priceListId, ...input }), list: l };
   });
-  return priceListLineDto(db, list, row);
+  return priceListLineDto(transaction ?? db, list, row);
 }
 
 export async function updatePriceListLine(auth: AuthContext, lineId: string, input: UpdatePriceListLineRequest): Promise<PriceListLineDto> {

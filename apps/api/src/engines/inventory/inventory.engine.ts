@@ -32,6 +32,7 @@ import { Decimal } from 'decimal.js';
 import {
   InboundMovementTypes,
   LotStatus,
+  OpeningLotStatuses,
   QcSampleType,
   ValueAdjustmentReason,
   type LotSource,
@@ -72,6 +73,7 @@ export const LotCreationKeys = {
   GRN: 'purch.grn.post',
   PRODUCTION_OUTPUT: 'prod.output.verify',
   SALES_RETURN: 'fg.delivery.manage',
+  OPENING: 'inv.opening.import',
 } as const satisfies Record<LotSource, PermissionKey>;
 
 /**
@@ -170,7 +172,7 @@ export async function closeDisposedLot(tx: Tx, actor: Actor, movement: PostedMov
 
 export interface NewLot {
   /** SALES_RETURN lots are made by createReturnLot(). */
-  source: Exclude<LotSource, 'SALES_RETURN'>;
+  source: Exclude<LotSource, 'SALES_RETURN' | 'OPENING'>;
   itemId: string;
   lotNo: string;
   mfrBatchNo?: string;
@@ -224,6 +226,57 @@ export async function createLot(tx: Tx, actor: Actor, input: NewLot): Promise<Lo
     }),
   );
   await recordInitialStatus(tx, map, { entityId: lot.id, to: lot.status, actor });
+  return lot;
+}
+
+type OpeningLotStatus = (typeof OpeningLotStatuses)[number];
+const openingLotMoves = defineTransitions<LotStatus>({
+  entityTable: LOT_TABLE, statuses: LotStatus,
+  moves: OpeningLotStatuses.map((to) => ({ from: null, to, permission: LotCreationKeys.OPENING })),
+});
+
+type OpeningLot = Omit<NewLot, 'source'> & { status: OpeningLotStatus; evidenceId?: string };
+
+export async function validateOpeningLot(tx: Tx, actor: Actor, input: OpeningLot, on: string) {
+  if (!actor.permissions.has(LotCreationKeys.OPENING)) throw new AppError('FORBIDDEN', 'Warehouse Manager opening import permission is required');
+  assertRate(input.unitCost, 'Unit cost');
+  const item = await stockItem(tx, actor.companyId, input.itemId);
+  if (item.status !== 'ACTIVE') throw new AppError('VALIDATION_FAILED', 'Opening stock needs an active item');
+  if (input.ownerCustomerId) {
+    await assertTollCustomer(tx, actor.companyId, input.ownerCustomerId);
+    if (!new Decimal(input.unitCost).isZero()) throw new AppError('VALIDATION_FAILED', 'Customer-owned stock carries no value');
+  }
+  if (input.mfgDate && (input.mfgDate > on || (input.expiryDate && input.mfgDate >= input.expiryDate))) {
+    throw new AppError('VALIDATION_FAILED', 'Manufacturing date must precede expiry and cannot follow go-live');
+  }
+  if (input.retestDate && input.expiryDate && input.retestDate > input.expiryDate) {
+    throw new AppError('VALIDATION_FAILED', 'Retest date cannot follow expiry');
+  }
+  if (input.status !== 'QUARANTINE' && !input.evidenceId) throw new AppError('VALIDATION_FAILED', 'This legacy disposition needs evidence');
+  if ((input.status === 'APPROVED' && !['RM', 'PM', 'API', 'EXCIPIENT'].includes(item.type)) ||
+      (input.status === 'RELEASED' && item.type !== 'FG')) {
+    throw new AppError('INVALID_TRANSITION', 'Only a material is approved and only finished goods are released');
+  }
+  const useDate = on > companyToday() ? on : companyToday();
+  if (input.status === 'APPROVED' || input.status === 'RELEASED') {
+    if (!input.expiryDate || input.expiryDate <= useDate || (input.retestDate && input.retestDate <= useDate)) {
+      throw new AppError('LOT_EXPIRED', 'Carried approval or release needs a current expiry and retest date');
+    }
+  }
+  if (input.status === 'RELEASED' && !input.mfrBatchNo) throw new AppError('VALIDATION_FAILED', 'A released opening lot needs its legacy batch number');
+  if (await repo.lotNumberExists(tx, actor.companyId, item.id, input.lotNo)) throw new AppError('ALREADY_EXISTS', 'This item already has that lot');
+}
+
+export async function createOpeningLot(tx: Tx, actor: Actor, input: OpeningLot, openingImportId: string, on: string): Promise<Lot> {
+  await validateOpeningLot(tx, actor, input, on);
+  const lot = await guarded(() => repo.insertLot(tx, {
+    source: 'OPENING', itemId: input.itemId, lotNo: input.lotNo, status: input.status,
+    mfrBatchNo: input.mfrBatchNo, manufacturer: input.manufacturer, mfgDate: input.mfgDate, expiryDate: input.expiryDate,
+    retestDate: input.retestDate, assayPct: input.assayPct, waterPct: input.waterPct, unitCost: unitRate(input.unitCost),
+    ownerType: input.ownerCustomerId ? 'CUSTOMER' : 'OWN', ownerCustomerId: input.ownerCustomerId,
+    openingImportId, legacyEvidenceId: input.evidenceId,
+  }));
+  await recordInitialStatus(tx, openingLotMoves, { entityId: lot.id, to: lot.status, actor, reason: 'Opening stock import' });
   return lot;
 }
 
@@ -1086,7 +1139,9 @@ async function lockLotOrFail(tx: Tx, companyId: string, lotId: string): Promise<
   return lot;
 }
 
-const InboundSource: Partial<Record<StockMovementType, LotSource>> = { RECEIPT: 'GRN', OUTPUT: 'PRODUCTION_OUTPUT', SALES_RETURN: 'SALES_RETURN' };
+const InboundSource: Partial<Record<StockMovementType, LotSource>> = {
+  RECEIPT: 'GRN', OUTPUT: 'PRODUCTION_OUTPUT', SALES_RETURN: 'SALES_RETURN', OPENING_RECEIPT: 'OPENING',
+};
 
 /** DD-MM-YYYY for messages. */
 const dmy = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;

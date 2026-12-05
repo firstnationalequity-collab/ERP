@@ -55,6 +55,7 @@ const roles: RoleSeed[] = [
       'fin.budget.manage', 'fin.bank.lock', 'fin.journal.approve', 'fin.journal.reverse', 'sales.order.credit_override', 'sales.quotation.approve', 'purch.po.approve',
       'inv.adjustment.approve', 'core.period.manage', 'core.period.close', 'fin.approval_rules.countersign',
       'fin.master.manage', 'fin.rate.manage', 'fin.cost_rate.manage', 'fin.inventory_account.map', 'purch.landed_cost.correct', 'fin.invoice.match_release',
+      'fin.settings.manage', 'fin.opening.import',
       'fin.fbr.retry', 'fin.invoice.reverse', 'fin.receipt.reverse', 'fin.credit_note.approve', 'fin.credit_note.reverse', 'fin.payment.reverse', 'fin.debit_note.approve', 'fin.debit_note.reverse', 'fin.lc.reverse', 'fin.asset.dispose', 'fin.asset.reverse',
     ],
   },
@@ -86,7 +87,7 @@ const roles: RoleSeed[] = [
     name: 'Warehouse Manager',
     keys: [
       'dash.department.view', 'qa.trace.view', 'inv.stock.view', 'purch.view', 'prod.view', 'fg.view', 'master.view',
-      'inv.adjustment.request', 'purch.grn.reverse', 'fg.gatepass.approve', 'fg.delivery.manage', 'inv.lot.dispose', 'master.location.manage', 'master.item.manage',
+      'inv.adjustment.request', 'purch.grn.reverse', 'fg.gatepass.approve', 'fg.delivery.manage', 'inv.lot.dispose', 'master.location.manage', 'master.item.manage', 'inv.opening.import',
     ],
   },
   {
@@ -107,7 +108,7 @@ const roles: RoleSeed[] = [
   {
     code: 'PRODUCTION_MANAGER',
     name: 'Production Manager',
-    keys: ['dash.department.view', 'prod.view', 'qa.view', 'inv.stock.view', 'master.view', 'prod.batch.approve_close', 'prod.extra_issue.approve', 'prod.order.cancel_released', 'qa.deviation.manage', 'master.formula.manage', 'master.production_line.manage'],
+    keys: ['dash.department.view', 'prod.view', 'qa.view', 'inv.stock.view', 'master.view', 'prod.batch.approve_close', 'prod.extra_issue.approve', 'prod.order.cancel_released', 'qa.deviation.manage', 'master.formula.manage', 'master.production_line.manage', 'prod.settings.manage'],
   },
   {
     code: 'QC_ANALYST',
@@ -132,6 +133,7 @@ const roles: RoleSeed[] = [
       'qa.deviation.manage', 'qa.deviation.close', 'qa.batch.release', 'qa.lot.hold', 'qa.lot.witness', 'qa.lot.reject_fg',
       'qa.access.countersign', 'master.avl.approve', 'master.formula.approve', 'inv.adjustment.approve',
       'qa.product.countersign', 'master.item.approve', 'qa.attachment.countersign', 'qa.controlled.manage',
+      'qa.settings.manage', 'qa.settings.countersign',
     ],
   },
   {
