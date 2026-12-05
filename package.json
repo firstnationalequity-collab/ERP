@@ -6,7 +6,9 @@
     "node": ">=26 <27"
   },
   "scripts": {
-    "dev": "pnpm -r --parallel --filter ./apps/* dev",
+    "dev": "pnpm db:migrate && pnpm db:seed && pnpm dev:apps",
+    "dev:apps": "pnpm -r --parallel --filter ./apps/* dev",
+    "dev:fresh": "pnpm install && pnpm db:migrate && pnpm db:seed && pnpm db:seed:dev && pnpm db:seed:demo-data && pnpm dev:apps",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",

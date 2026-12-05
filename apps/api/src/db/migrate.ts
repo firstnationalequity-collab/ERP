@@ -32,6 +32,27 @@ export async function migrationStatus(q: Pick<pg.Pool, 'query'>): Promise<Migrat
   };
 }
 
+/** Startup check: the message the API stops with when the database lacks migrations of this build. */
+export function migrationsBehindMessage(pending: number): string {
+  return `Database is ${pending} migration${pending === 1 ? '' : 's'} behind — run pnpm db:migrate (production image: node dist/migrate.js)`;
+}
+
+/**
+ * Dev safety (owner 05-12): the message the API refuses to start with when the database lacks migrations of this
+ * build, or null when every migration is applied. A database without core.schema_migrations is behind by every
+ * file. Any other error (database unreachable) is thrown to the caller.
+ */
+export async function migrationsBehind(q: Pick<pg.Pool, 'query'>): Promise<string | null> {
+  let pending: number;
+  try {
+    pending = (await migrationStatus(q)).pending.length;
+  } catch (err) {
+    if ((err as { code?: string }).code !== '42P01') throw err; // undefined_table: never migrated
+    pending = (await migrationFiles()).length;
+  }
+  return pending === 0 ? null : migrationsBehindMessage(pending);
+}
+
 export async function migrate(connectionString = databaseUrl): Promise<string[]> {
   const client = new pg.Client({ connectionString });
   await client.connect();

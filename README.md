@@ -15,9 +15,19 @@ pnpm install
 pnpm db:up                    # starts PostgreSQL 16 in Docker (also creates albert_erp_test)
 pnpm db:migrate               # applies apps/api/src/db/migrations/*.sql
 pnpm test                     # health test + database guard tests
-pnpm dev                      # API on :4000, web on :5173
+pnpm dev                      # migrates, seeds reference data, then API on :4000, web on :5173
 ```
 Open http://localhost:5173 — it should say "API status: ok".
+
+## Everyday development
+- `pnpm dev` first runs `pnpm db:migrate` and `pnpm db:seed` (both idempotent: they only add what is missing),
+  then starts the API and the web app (`pnpm dev:apps` starts them without those two steps).
+- `pnpm dev:fresh` — after a `git pull` or on a new machine: `pnpm install`, `db:migrate`, `db:seed`,
+  `db:seed:dev` (demo users), `db:seed:demo-data` (sample documents), then starts the API and the web app.
+  The database must be running (`pnpm db:up`) and `.env` must set `DEV_DEMO_PASSWORD`.
+- The API refuses to start on a database that lacks migrations of the code you are running, with
+  `Database is N migrations behind — run pnpm db:migrate`. Run it (or `pnpm dev`) and start again.
+  The production image applies them with `node dist/migrate.js` before the API starts.
 
 ## Seeding
 - `pnpm db:seed` — the real seed, safe everywhere (idempotent; acts as SYSTEM): permissions, roles from
