@@ -66,6 +66,7 @@ import * as igps from './gate-passes.service';
 import * as imports from './import-records.service';
 import { CreateImportRecord, ImportMovement } from '@albert/shared';
 import * as lcs from './lcs.service';
+import * as controlledQuotas from './controlled.service';
 
 const IdParam = z.object({ id: z.string().regex(/^\d+$/, 'Invalid id') });
 const idOf = (req: Request) => IdParam.parse(req.params).id;
@@ -363,4 +364,9 @@ r.post('/lcs/:id/postings', LC_MANAGE, idempotent(), asyncHandler(async (req, re
 r.post('/lcs/:id/postings/:postingId/reverse', requirePermission(lcs.LC_REVERSE), idempotent(), asyncHandler(async (req, res) => {
   const p = LcIdParams.parse(req.params);
   res.json(await lcs.reverseLcPosting(authOf(req), p.id, p.postingId, ReverseLcPostingRequest.parse(req.body), requestMeta(req)));
+}));
+
+// Controlled-substance quota report (API-06, 0109): quota, received, open orders, remaining per item for a year.
+r.get('/controlled-quotas/report', requireAnyPermission('purch.view', 'qa.view', 'inv.stock.view'), asyncHandler(async (req, res) => {
+  res.json(await controlledQuotas.quotaReport(authOf(req), z.object({ year: z.coerce.number().int().min(2000).max(2100) }).strict().parse(req.query).year));
 }));

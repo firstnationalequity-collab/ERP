@@ -98,6 +98,7 @@ const OosPage = page(qc, 'OosPage');
 const ExpiredLotsPage = page(qa, 'ExpiredLotsPage');
 const DeviationsPage = page(qa, 'DeviationsPage');
 const BatchReleasePage = page(qa, 'BatchReleasePage');
+const ControlledSubstancesPage = page(qa, 'ControlledSubstancesPage');
 const TraceabilityPage = page(qa, 'TraceabilityPage');
 const DocumentTrackingPage = page(() => import('./pages/DocumentTrackingPage'), 'DocumentTrackingPage');
 const DepartmentReportsPage = page(() => import('./pages/DepartmentReportsPage'), 'DepartmentReportsPage');
@@ -182,6 +183,7 @@ export function App() {
         <Route path="/qa/expired-lots" element={<RequirePermission anyOf={['qa.view']}><ExpiredLotsPage /></RequirePermission>} />
         <Route path="/qa/deviations" element={<RequirePermission anyOf={['qa.view']}><DeviationsPage /></RequirePermission>} />
         <Route path="/qa/batches" element={<RequirePermission anyOf={['qa.view']}><BatchReleasePage /></RequirePermission>} />
+        <Route path="/qa/controlled" element={<RequirePermission anyOf={['qa.view', 'inv.stock.view', 'purch.view']}><ControlledSubstancesPage /></RequirePermission>} />
         <Route path="/fin/exchange-rates" element={<RequirePermission anyOf={['fin.view', 'purch.view']}><ExchangeRatesPage /></RequirePermission>} />
         <Route path="/fin/fbr-submissions" element={<RequirePermission anyOf={['fin.view']}><FbrSubmissionsPage /></RequirePermission>} />
         <Route path="/fin/sales-invoices" element={<RequirePermission anyOf={['fin.view']}><ArDocumentsPage key="sales-invoices" resource="sales-invoices" /></RequirePermission>} />

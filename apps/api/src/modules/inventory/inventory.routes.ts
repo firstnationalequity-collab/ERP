@@ -4,7 +4,9 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { AdjustmentListQuery, CreateCycleCountRequest, EnterCountsRequest, ReasonRequest, StockAdjustmentRequest } from '@albert/shared';
-import { requirePermission } from '../../core/rbac/require-permission';
+import { requireAnyPermission, requirePermission } from '../../core/rbac/require-permission';
+import { ControlledRegisterQuery } from '@albert/shared';
+import { getControlledRegister } from './controlled-register.service';
 import { asyncHandler, authOf } from '../../core/auth/middleware';
 import { idempotent } from '../../core/idempotency/idempotency';
 import * as adjustments from './adjustments.service';
@@ -49,4 +51,9 @@ r.post('/cycle-counts/:id/submit', COUNT, once, asyncHandler(async (req, res) =>
 r.post('/cycle-counts/:id/propose', REQUEST, once, asyncHandler(async (req, res) => { res.json(await counts.proposeAdjustment(authOf(req), idOf(req))); }));
 r.post('/cycle-counts/:id/cancel', REQUEST, once, asyncHandler(async (req, res) => {
   res.json(await counts.cancelCount(authOf(req), idOf(req), ReasonRequest.parse(req.body).reason));
+}));
+
+// Controlled-substance register (API-06, 0109): from the stock ledger; stores and QA.
+r.get('/controlled-register', requireAnyPermission('inv.stock.view', 'qa.view'), asyncHandler(async (req, res) => {
+  res.json(await getControlledRegister(authOf(req), ControlledRegisterQuery.parse(req.query)));
 }));

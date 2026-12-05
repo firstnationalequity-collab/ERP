@@ -85,6 +85,7 @@ Design context: `docs/architecture.md` §3 and §4.
 | `qa.deviation.manage` | action | Raise and investigate deviations | existing |
 | `qa.deviation.close` | action | Close deviations | existing |
 | `qa.batch.release` | action | Release or reject batches; release FG lots; re-release return lots (e-signature + assessment reason) | existing (owner 2026-11-18: also return-lot re-release) |
+| `qa.controlled.manage` | action | Keep the annual quota per controlled substance (quantity, authority quota letter / permit no.); purchase orders and receipts over the remaining quota are refused. QA-controlled | new (owner 2026-12-05 API-06, 0109; QA Manager) |
 | `qa.lot.hold` | action | Place or lift HOLD on a lot | new |
 | `qa.lot.witness` | action | Witness e-signature for lot destruction / return | accepted (owner 2026-11-17) |
 | `qa.lot.reject_fg` | action | Reject finished-goods and return lots (HOLD / EXPIRED → REJECTED), e-signature required; QA-controlled | new (owner 2026-11-18; EXPIRED owner 2026-11-30) |
@@ -157,7 +158,7 @@ Every role except SYSTEM also holds `core.approval.inbox` (not repeated below). 
 | 16 | QC Analyst | `qa.trace.view`, `qc.view`, `inv.stock.view`, `master.view` | `qc.result.enter`, `qc.spec.manage` |
 | 17 | QC Manager | `dash.department.view`, `qa.trace.view`, `qc.view`, `inv.stock.view`, `master.view` | `purch.pr.approve`, `qc.result.review`, `qc.lot.change_status`, `qc.coa.issue`, `qc.spec.approve`, `qc.oos.close`, `qc.lot.correct_dates` |
 | 18 | QA Officer | `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `master.view` | `qa.deviation.manage`, `qa.line_clearance.verify` |
-| 19 | QA Manager | `dash.department.view`, `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `inv.stock.view`, `master.view`, `core.audit.view` | `purch.pr.approve`, `qa.deviation.manage`, `qa.deviation.close`, `qa.batch.release`, `qa.lot.hold`, `qa.lot.witness`, `qa.lot.reject_fg`, `qa.access.countersign`, `master.avl.approve`, `master.formula.approve`, `inv.adjustment.approve` (second approver for adjustments), `qa.product.countersign`, `master.item.approve`, `qa.attachment.countersign`, `qa.settings.manage`, `qa.settings.countersign` |
+| 19 | QA Manager | `dash.department.view`, `qa.trace.view`, `qa.view`, `qc.view`, `prod.view`, `inv.stock.view`, `master.view`, `core.audit.view` | `purch.pr.approve`, `qa.deviation.manage`, `qa.deviation.close`, `qa.batch.release`, `qa.lot.hold`, `qa.lot.witness`, `qa.lot.reject_fg`, `qa.access.countersign`, `master.avl.approve`, `master.formula.approve`, `inv.adjustment.approve` (second approver for adjustments), `qa.product.countersign`, `master.item.approve`, `qa.attachment.countersign`, `qa.controlled.manage`, `qa.settings.manage`, `qa.settings.countersign` |
 | 20 | System Admin | `core.audit.view` | `core.user.manage`, `core.role.manage`, `core.settings.manage` (admin keys only) |
 | 21 | CFO | `dash.department.view`, `fin.view`, `fin.report.view`, `fin.costing.view`, `purch.view`, `master.view`, `inv.stock.view` | `fin.payment.approve` (vendor payment step 1), `inv.adjustment.approve` (stock adjustments above PKR 100,000, after Finance + QA Managers; core enhancement 4) |
 | 22 | Director | `fin.view`, `fin.report.view`, `purch.view`, `master.view` | `fin.payment.approve` (vendor payment step 2) |

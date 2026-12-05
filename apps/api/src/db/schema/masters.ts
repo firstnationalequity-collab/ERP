@@ -313,3 +313,15 @@ export const productMrps = master.table('product_mrps', {
   countersignEsignId: bigintString('countersign_esign_id').notNull(),
   ...auditColumns(),
 });
+
+// ---- 0109_controlled_substances.sql (owner 2026-12-05, API-06)
+export const controlledQuotas = master.table('controlled_quotas', {
+  id: identityId(),
+  companyId: companyId(),
+  itemId: bigintString('item_id').notNull(),
+  quotaYear: integer('quota_year').notNull(),
+  quotaQty: numeric('quota_qty', { precision: 18, scale: 4 }).notNull(),
+  authorityRef: text('authority_ref').notNull(),
+  notes: text('notes'),
+  ...auditColumns(),
+});

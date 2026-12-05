@@ -36,6 +36,7 @@ import { db, withTransaction, type Queryable, type Tx } from '../../db/client';
 import { AppError } from '../../core/errors';
 import { companyToday } from '../../core/dates';
 import { lockGatePassForReceipt } from './gate-passes.service';
+import { assertGrnWithinQuota } from './controlled.service';
 import { txContext, type AuthContext, type RequestMeta } from '../../core/auth/auth.service';
 import { recordSignature, verifySignature } from '../../core/esign/esign.service';
 import { defineTransitions, recordInitialStatus, transition } from '../../core/transition/transition';
@@ -470,6 +471,8 @@ export async function postGrn(auth: AuthContext, id: string): Promise<GrnDto> {
     await repo.lockPoLines(tx, po.id);
     const lines = await repo.grnLinesOf(tx, [id]);
     if (lines.length === 0) throw new AppError('VALIDATION_FAILED', `GRN ${grn.docNo} has no lines`);
+    // Controlled substances: received in the year + this GRN within the quota (API-06, 0109; the DB re-checks).
+    await assertGrnWithinQuota(tx, auth.companyId, grn);
     // Everything checked again as it is now (AVL at receipt, tolerance, vendor, dates).
     await prepare(
       tx,

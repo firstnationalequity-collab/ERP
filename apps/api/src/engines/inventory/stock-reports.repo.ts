@@ -106,3 +106,38 @@ export async function ownStockValueByCategory(q: Queryable, companyId: string, t
     GROUP BY i.category_id`);
   return rows;
 }
+
+/**
+ * Controlled-substance register (API-06, 0109): the item's lots with their opening quantity at `from` and every
+ * movement from `from` to `to` with the lot's running balance. Transfers between locations (TRANSFER_OUT / _IN, net
+ * zero on the lot) and value-only rows (qty 0) are left out. Lots with neither stock at `from` nor movements are left out.
+ */
+export async function controlledRegister(q: Queryable, companyId: string, itemId: string, from: string, to: string) {
+  const { rows } = await q.execute<{
+    lotId: string; lotNo: string; status: string; ownerType: string; opening: string;
+    movementId: string | null; date: string | null; movementType: string | null; refDocType: string | null; refDocId: string | null;
+    qty: string | null; balance: string | null; createdBy: string | null;
+  }>(sql`
+    WITH mv AS (
+      SELECT m.id, m.lot_id, m.movement_date, m.movement_type, m.ref_doc_type, m.ref_doc_id, m.qty, m.created_by,
+             sum(m.qty) OVER (PARTITION BY m.lot_id ORDER BY m.movement_date, m.id ROWS UNBOUNDED PRECEDING) AS balance
+        FROM inv.stock_movements m JOIN inv.lots l ON l.id = m.lot_id
+       WHERE m.company_id = ${companyId} AND l.item_id = ${itemId} AND m.movement_date <= ${to}::date AND m.qty <> 0
+         AND m.movement_type NOT IN ('TRANSFER_OUT', 'TRANSFER_IN')
+    ),
+    opening AS (
+      SELECT lot_id, coalesce(sum(qty) FILTER (WHERE movement_date < ${from}::date), 0) AS qty,
+             count(*) FILTER (WHERE movement_date >= ${from}::date) AS moves
+        FROM mv GROUP BY lot_id
+    )
+    SELECT l.id::text AS "lotId", l.lot_no AS "lotNo", l.status, l.owner_type AS "ownerType", o.qty::text AS opening,
+           mv.id::text AS "movementId", mv.movement_date::text AS date, mv.movement_type AS "movementType",
+           mv.ref_doc_type AS "refDocType", mv.ref_doc_id::text AS "refDocId", mv.qty::text AS qty, mv.balance::text AS balance,
+           mv.created_by::text AS "createdBy"
+      FROM opening o JOIN inv.lots l ON l.id = o.lot_id
+      LEFT JOIN mv ON mv.lot_id = o.lot_id AND mv.movement_date >= ${from}::date
+     WHERE o.qty <> 0 OR o.moves > 0
+     ORDER BY l.lot_no, l.id, mv.movement_date, mv.id
+     LIMIT 20001`);
+  return rows;
+}
