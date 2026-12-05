@@ -45,7 +45,7 @@ Current milestone: **M10 — Hardening and staging**, part A (security and opera
 **Last core items 05-12** (owner-approved; next free migration after these: 0110; demos `docs/demo/M10-core-planning.md`, `-bank.md`, `-controlled.md`; choices PENDING OWNER on the verification list):
 - [x] Planning / MRP (PLN-01/03/04, 0107): Production → Planning (MRP): forecasts, read-only plans, one-click DRAFT requisition + PLANNED batches.
 - [x] Bank reconciliation (FIN-02, 0108): Finance → Bank reconciliation: import / enter lines, auto + manual match, unmatched lists, statement, month lock (Finance Manager).
-- [ ] Controlled-substance register (API-06, 0109).
+- [x] Controlled-substance register (API-06, 0109): QA → Controlled substances: annual quotas, quota report, register per lot; POs / GRNs over the quota refused (service + DB).
 
 **Owner 04-12:** LC, fixed assets, IPC and printed-packaging defaults stay PENDING OWNER on the verification list (no change now). Settings must be editable in the app: **Codex is building Admin → Settings** (today only the `/core/settings` API); new settings must appear there.
 

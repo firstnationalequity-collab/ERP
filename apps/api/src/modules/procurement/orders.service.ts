@@ -27,6 +27,7 @@ import { assertAvlApproved, assertPurchItems, assertPurchVendor, purchItems, pur
 import { rateOn } from '../finance/rates.service';
 import * as repo from './procurement.repo';
 import { assertPoRfq } from './rfqs.repo';
+import { assertPoWithinQuota } from './controlled.service';
 import { userNames } from '../../core/access/access.service';
 import { allowBulkFgPurchase, allowPoWithoutPr } from './procurement.settings';
 // Cycle with requisitions.service (it creates POs): used only inside functions, never at module load.
@@ -71,6 +72,8 @@ async function assertOrderable(q: Queryable, companyId: string, po: repo.PoRow):
   const lines = await repo.poLinesOf(q, [po.id]);
   const items = await assertPurchItems(q, companyId, lines.map((l) => l.itemId), { allowBulkFg: await allowBulkFgPurchase(q, companyId) });
   await assertAvlApproved(q, companyId, vendor, [...items.values()]);
+  // Controlled substances: within the year's remaining quota (API-06, 0109; the DB re-checks).
+  await assertPoWithinQuota(q, companyId, po);
 }
 
 registerApprovalHandler(PO_APPROVAL_DOC_TYPE, {

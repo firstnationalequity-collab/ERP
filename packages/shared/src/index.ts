@@ -54,4 +54,5 @@ export * from './schemas/prod/bmrs';
 export * from './schemas/prod/planning';
 export * from './schemas/qa/deviations';
 export * from './schemas/qa/release';
+export * from './schemas/qa/controlled';
 export * from './schemas/inv/adjustments';

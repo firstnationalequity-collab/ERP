@@ -47,6 +47,8 @@ import {
   type PermissionKey,
 } from '@albert/shared';
 import { requireAnyPermission, requirePermission } from '../../core/rbac/require-permission';
+import { ControlledQuotaQuery, CreateControlledQuotaRequest, UpdateControlledQuotaRequest } from '@albert/shared';
+import * as controlled from './controlled.service';
 import { asyncHandler, authOf, requestMeta } from '../../core/auth/middleware';
 import * as catalog from './catalog.service';
 import * as itemsSvc from './items.service';
@@ -324,3 +326,16 @@ r.patch('/price-list-lines/:id', requirePermission('master.price.manage'), async
   res.json(await catalog.updatePriceListLine(authOf(req), idOf(req), UpdatePriceListLineRequest.parse(req.body)));
 }));
 activeFlagRoutes('price-list-lines', 'master.price.manage');
+
+// Controlled substances (API-06, 0109): quotas kept by the QA Manager; read by masters, QA, purchasing and stores.
+const CONTROLLED_VIEW = requireAnyPermission(VIEW, 'qa.view', 'purch.view', 'inv.stock.view');
+r.get('/controlled-items', CONTROLLED_VIEW, asyncHandler(async (req, res) => { res.json(await controlled.listControlledItems(authOf(req))); }));
+r.get('/controlled-quotas', CONTROLLED_VIEW, asyncHandler(async (req, res) => {
+  res.json(await controlled.listQuotas(authOf(req), ControlledQuotaQuery.parse(req.query)));
+}));
+r.post('/controlled-quotas', requirePermission(controlled.QUOTA_KEY), asyncHandler(async (req, res) => {
+  res.status(201).json(await controlled.createQuota(authOf(req), CreateControlledQuotaRequest.parse(req.body)));
+}));
+r.patch('/controlled-quotas/:id', requirePermission(controlled.QUOTA_KEY), asyncHandler(async (req, res) => {
+  res.json(await controlled.updateQuota(authOf(req), idOf(req), UpdateControlledQuotaRequest.parse(req.body)));
+}));
